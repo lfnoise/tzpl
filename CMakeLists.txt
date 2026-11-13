@@ -46,6 +46,9 @@ option(TZPL_BUILD_BENCHMARKS        "Build benchmarks"                          
 option(TZPL_BUILD_OSC               "Build OSC (Open Sound Control) support"              OFF)
 option(TZPL_BUILD_NATS              "Build NATS messaging support"                       OFF)
 option(TZPL_BUILD_GUI               "Build with GUI support (Dear ImGui + GLFW)"         ON)
+option(TZPL_NO_COMPILER             "No C++ compiler at run time: defSynth only resolves precompiled defs" OFF)
+set(TZPL_STATIC_PLUGINS_DIR "" CACHE PATH
+    "Directory of synthc static-plugin sources (<name>_static.cpp) to link into the apps")
 option(TZPL_BUILD_APP_JUCE          "Build the JUCE GUI application (tzpl_app_juce)"     OFF)
 
 # The Dear ImGui GUI backend (app/src/app_gui.mm) is Metal/Cocoa-only. On

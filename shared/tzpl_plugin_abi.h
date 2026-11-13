@@ -493,6 +493,25 @@ typedef struct tzpl_SharedInput {
     volatile float vals[TZPL_SHARED_INPUT_SLOTS];
 } tzpl_SharedInput;
 
+/* ---------------------------------------------------------------------------
+ * Static plugins: a def linked into the host instead of loaded from a dylib,
+ * for platforms with no C++ compiler or no dlopen. A dylib exports its entry
+ * points under fixed symbol names; a static plugin exports ONE symbol, a
+ * tzpl_StaticPlugin named tzplp_<defName>, holding the same entry points.
+ * synthc emits it in static mode (compileToCpp, staticPlugin = true). The
+ * host collects the plugins it links in a table of pointers and registers
+ * them with the engine (registerStaticPlugins). Optional entries are null. */
+typedef struct tzpl_StaticPlugin {
+    int64_t abiVersion;                           /* TZPL_PLUGIN_ABI_VERSION it was built with */
+    tzpl_LoadSynthDefFun load;
+    tzpl_LoadBufferDefsFun loadBufferDefs;         /* optional */
+    tzpl_LoadSampleBankDefsFun loadSampleBankDefs; /* optional */
+    tzpl_LoadTagsFun loadTags;                     /* optional */
+    tzpl_SwapSampleBankFun swapSampleBank;         /* optional */
+    const tzpl_SharedInput** sharedInput;          /* optional: the plugin's pointer, for
+                                                     the host to aim at its table */
+} tzpl_StaticPlugin;
+
 #ifdef __cplusplus
 }
 #endif

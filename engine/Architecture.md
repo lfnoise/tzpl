@@ -344,6 +344,20 @@ builds name their libraries `<name>_synth_rN.dylib`, a new revision for each bui
 bridge loads them by path. `getPluginFileDesc` reads a library's def without registering it
 (the app's plugin browser).
 
+### Static Plugins
+
+Where plugins cannot be compiled or `dlopen`ed at run time (iOS, the web), defs are linked into
+the host. A dylib exports its entry points under fixed names, which is why it holds one def; a
+static plugin exports one symbol instead, a `tzpl_StaticPlugin` named `tzplp_<def>` (plugin ABI
+header) that points at the same entry points. synthc emits this form in static mode.
+
+The host hands the engine a table of them once (`setStaticPlugins(table, count)`), and
+`registerStaticPlugins(e)` registers them on an engine. They pass the same ABI-version and array
+checks as a dylib, and a plugin's shared-input pointer is aimed at the engine's table. The app
+generates its table from `-DTZPL_STATIC_PLUGINS_DIR=<dir>` (`app/CMakeLists.txt`); the sources in
+that directory come from running any def-defining script with `TZPL_STATIC_PLUGIN_OUT=<dir>`.
+`integration-tests/static_plugins_e2e.sh` exercises the whole path.
+
 ### Signal Types and Type Checking
 
 Connections require type compatibility:

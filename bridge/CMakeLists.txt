@@ -83,6 +83,10 @@ target_link_libraries(tzpl_synthdef_compiler_bridge
 target_compile_definitions(tzpl_synthdef_compiler_bridge PRIVATE
     TZPL_PLUGIN_CXX="${CMAKE_CXX_COMPILER}")
 
+if(TZPL_NO_COMPILER)
+    target_compile_definitions(tzpl_synthdef_compiler_bridge PRIVATE TZPL_NO_COMPILER=1)
+endif()
+
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     target_compile_options(tzpl_synthdef_compiler_bridge PRIVATE -O1)
 endif()

@@ -703,6 +703,56 @@ void addSynthDef(Engine* e, tzpl_SynthDef const& def, void* dlHandle,
     e->graphGeneration_.fetch_add(1, std::memory_order_release);
 }
 
+// What a static plugin's entry points returned, kept for the process: the
+// lists are allocated by the plugin and every engine's NodeDefInfo points
+// into them.
+namespace {
+struct StaticPluginEntry {
+    tzpl_StaticPlugin const* plugin;
+    tzpl_SynthDef def;
+    tzpl_BufferDefList bufs{0, nullptr};
+    tzpl_TagList tags{0, nullptr};
+    tzpl_SampleBankDefList banks{0, nullptr};
+};
+std::mutex gStaticPluginMutex;
+std::vector<StaticPluginEntry> gStaticPlugins;
+}
+
+void setStaticPlugins(tzpl_StaticPlugin const* const* table, int count) {
+    std::lock_guard<std::mutex> lck(gStaticPluginMutex);
+    gStaticPlugins.clear();
+    for (int i = 0; i < count; ++i) {
+        tzpl_StaticPlugin const* p = table[i];
+        if (!p || !p->load) continue;
+        if (p->abiVersion > TZPL_PLUGIN_ABI_VERSION || p->abiVersion < TZPL_PLUGIN_ABI_MIN_VERSION) {
+            fprintf(stderr, "*** ERROR: static plugin %d has ABI version %lld; this engine "
+                    "supports %d to %d\n", i, (long long)p->abiVersion,
+                    TZPL_PLUGIN_ABI_MIN_VERSION, TZPL_PLUGIN_ABI_VERSION);
+            continue;
+        }
+        StaticPluginEntry entry{p, p->load()};
+        if (p->loadBufferDefs) entry.bufs = p->loadBufferDefs();
+        if (p->loadTags) entry.tags = p->loadTags();
+        if (p->loadSampleBankDefs) entry.banks = p->loadSampleBankDefs();
+        if (!validSynthDefArrays(entry.def, &entry.bufs, &entry.tags, &entry.banks)) {
+            fprintf(stderr, "*** ERROR: refusing malformed static plugin '%s'\n",
+                    entry.def.name ? entry.def.name : "?");
+            continue;
+        }
+        // The plugin's shared-input pointer: aim it at the engine's table
+        // (what dlsym("tzpl_sharedInput") does for a dylib).
+        if (p->sharedInput) *p->sharedInput = &gSharedInput;
+        gStaticPlugins.push_back(entry);
+    }
+}
+
+int registerStaticPlugins(Engine* e) {
+    std::lock_guard<std::mutex> lck(gStaticPluginMutex);
+    for (StaticPluginEntry const& s : gStaticPlugins)
+        addSynthDef(e, s.def, nullptr, &s.bufs, &s.tags, &s.banks, s.plugin->swapSampleBank);
+    return (int)gStaticPlugins.size();
+}
+
 void listNodeDefs(Engine* e, std::vector<std::string>& names) {
     std::lock_guard<std::mutex> lck(e->nrt_lock_);
     for (u32 bin = 0; bin < kHashBins; ++bin) {

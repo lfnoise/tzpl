@@ -172,6 +172,15 @@ void addSynthDef(Engine* e, tzpl_SynthDef const& def, void* dlHandle = nullptr,
                  tzpl_SampleBankDefList const* banks = nullptr,
                  tzpl_SwapSampleBankFun swapSampleBank = nullptr);
 
+// Static plugins (tzpl_StaticPlugin in the plugin ABI): defs linked into the
+// host, for platforms with no compiler or no dlopen. setStaticPlugins names
+// the host's table once, at startup (the table must outlive the process's
+// engines); registerStaticPlugins then registers every plugin in it on an
+// engine, through the same ABI and array checks a dylib passes, and returns
+// how many it registered. Without a table it registers nothing.
+void setStaticPlugins(tzpl_StaticPlugin const* const* table, int count);
+int registerStaticPlugins(Engine* e);
+
 // A graph def: a graph of nodes defined ahead of time and instantiated, all at
 // once, as ONE node -- a subgraph node -- by newNode(name, id). In the outer
 // graph it is an ordinary node (connect, setInput by inlet name, crossfades,

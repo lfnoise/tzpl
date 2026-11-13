@@ -4,6 +4,7 @@
 -- engine via FFI. The public entry point is defSynth.
 
 import synthdef.*;
+import audio_engine as ae;
 import std.result.*;
 import synthc.ir.*;
 import synthc.importer.*;
@@ -23,15 +24,18 @@ enum CompileResult {
 -- generated source, or an "error: ..." string if import/analysis failed.
 -- The serial code generator (block-engine M4) computes every node per
 -- sample inside process(off, n); rewrites on, channel SIMD width 4.
+--
+-- staticPlugin: emit a plugin to LINK into the host instead of a dylib (see
+-- tzpl_StaticPlugin in the plugin ABI, and synthc/static.x).
 fn compileToCpp(g SignalGraph, name String, applyRewrites Bool = true, simdWidth Int = 4,
-                tags [String] = [String]()) String {
+                tags [String] = [String](), staticPlugin Bool = false) String {
 	let ctx = g importGraph(name, applyRewrites, tags) analyzeForCodegen;
 	if (ctx.errors length > 0) {
 		var msg = "error: " $ name $ " analysis:";
 		for (e : ctx.errors) { msg = msg $ "\n  " $ e; }
 		return msg;
 	}
-	genCpp(ctx, name, simdWidth)
+	genCpp(ctx, name, simdWidth, staticPlugin)
 }
 
 -- Print the analysis dump of each (name, graph function), for the golden
@@ -101,7 +105,8 @@ fn defSynth(synthFun GraphFn, synthName String) Future<String> =
 async fn defSynth(synthFun GraphFn, synthName String, tags [String]) String {
 	match (defSynthChecked(synthFun, synthName, tags) await) {
 		ok(cpp): {
-			println(synthName $ " compiled successfully (synthc).");
+			if (cpp isEmpty) { println(synthName $ ": using the precompiled def."); }
+			else { println(synthName $ " compiled successfully (synthc)."); }
 			cpp
 		}
 		err(msg): { panic(msg); "" }
@@ -147,15 +152,50 @@ fn defSynthXChecked(synthFun GraphFn, synthName String) Future<Result<String, St
 fn defSynthXChecked(synthFun GraphFn, synthName String, tags [String]) Future<Result<String, String>> =
 	defSynthChecked(synthFun, synthName, tags);
 
+-- Write a graph as a static plugin source, <dir>/<name>_static.cpp.
+fn exportStaticPlugin(g SignalGraph, synthName String, tags [String], dir String) Result<String, String> {
+	let cpp = compileToCpp(g, synthName, true, 4, tags, true);
+	if (cpp startsWith("error:")) {
+		return Result<String, String>.err("compiling " $ synthName $ " (synthc) failed: " $ cpp);
+	}
+	let path = dir $ "/" $ synthName $ "_static.cpp";
+	if (!writeFile(path, cpp)) {
+		return Result<String, String>.err("exporting " $ synthName $ ": cannot write " $ path);
+	}
+	Result<String, String>.ok(cpp)
+}
+
 -- Graph-level fallible entry: compile and load an already-built SignalGraph.
 -- For callers (like live.proxy) that build the graph themselves in order to
 -- scan it before compiling -- avoids running the graph function twice.
 fn defSynthGraphChecked(g SignalGraph, synthName String) Future<Result<String, String>> =
 	defSynthGraphChecked(g, synthName, [String]());
 
+--
+-- Two modes need no C++ compiler here:
+--
+--   Export (TZPL_STATIC_PLUGIN_OUT=<dir> in the environment): write the def
+--   as a static plugin, <dir>/<name>_static.cpp, and register nothing. A
+--   script that defines a library of defs is then, unchanged, the generator
+--   for the plugins a host links in (CMake: TZPL_STATIC_PLUGINS_DIR).
+--
+--   No compiler (compilerAvailable() is false: iOS, the web): the def must
+--   already be registered under this name -- a static plugin. It is matched
+--   by NAME only; the graph is not compared with the one that was shipped.
+--   Resolves to ok("") (there is no generated source).
 async fn defSynthGraphChecked(g SignalGraph, synthName String, tags [String]) Result<String, String> {
-	let cpp = compileToCpp(g, synthName, true, 4,
-	                       mergeSynthTags(tags, defaultSynthTags()));
+	let allTags = mergeSynthTags(tags, defaultSynthTags());
+	match (getEnv("TZPL_STATIC_PLUGIN_OUT")) {
+		Option.some(dir): { return exportStaticPlugin(g, synthName, allTags, dir); }
+		Option.none: {}
+	}
+	if (!compilerAvailable()) {
+		if (ae.hasSynthDef(synthName)) { return Result<String, String>.ok(""); }
+		return Result<String, String>.err(
+			"defSynth " $ synthName $ ": there is no C++ compiler on this platform and no "
+			$ "precompiled def of that name. Patch one from precompiled defs with defGraph (graphdef.x).");
+	}
+	let cpp = compileToCpp(g, synthName, true, 4, allTags);
 	if (cpp startsWith("error:")) {
 		return Result<String, String>.err("compiling " $ synthName $ " (synthc) failed: " $ cpp);
 	}

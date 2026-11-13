@@ -160,6 +160,23 @@ Status:
   (which allows loops); `ugen(def, args)` is the one-call form. Operators on `G` and the
   ugen-named wrappers wait for the ugen library (milestone 4), since there are no
   primitive-op defs to map them to yet.
+- Milestone 3 is implemented:
+  - `tzpl_StaticPlugin` in `shared/tzpl_plugin_abi.h`: the one symbol a static plugin exports
+    (`tzplp_<def>`), holding its entry points. synthc's static mode
+    (`compileToCpp(..., staticPlugin = true)`) makes the entry points file-local and emits it.
+  - Export: with `TZPL_STATIC_PLUGIN_OUT=<dir>` in the environment, `defSynth` writes
+    `<dir>/<def>_static.cpp` and registers nothing, so any script that defines a library of
+    defs (`examples/effect_synthdefs.x`) is the generator, unchanged.
+  - Build: `-DTZPL_STATIC_PLUGINS_DIR=<dir>` compiles those sources into the apps and generates
+    the table (`app/CMakeLists.txt`); `setStaticPlugins` / `registerStaticPlugins` register it
+    on every engine. This is a second configure, since the export needs a host `tzpl_app`.
+  - `-DTZPL_NO_COMPILER=ON` (or `TZPL_NO_COMPILER=1` in the environment, to try it on a
+    desktop build): `defSynth` resolves a def that is already registered, by name only, and
+    otherwise fails with an error that points at `defGraph`.
+  - `integration-tests/static_plugins_e2e.sh` runs all of it and requires a render on the
+    static build to be sample-identical to the dylib build.
+  - Not done: compiling the `dlopen` calls out of the engine and bridge (needed for wasm, not
+    for iOS), and a hash check that the script's graph matches the shipped def.
 - The rest is planned.
 
 0. `devplans/SUBGRAPH_PLAN.md`: this design, checked in.

@@ -26,6 +26,7 @@
 #include <fstream>
 #include <sstream>
 #include <cstdlib>
+#include <mutex>
 #include <cctype>
 #include <unistd.h>
 #include <csignal>
@@ -408,7 +409,18 @@ static void runREPL(VM& vm, Compiler& compiler, const VMTarget& target,
 
 // Register built-in test plugins on an engine. Used both for the live engine
 // and for every per-render NRT engine (via AppContext::initEngine).
+#ifdef TZPL_STATIC_PLUGINS
+// The table CMake generates from TZPL_STATIC_PLUGINS_DIR.
+extern "C" const tzpl_StaticPlugin* const tzpl_staticPlugins[];
+extern "C" const int tzpl_numStaticPlugins;
+#endif
+
 static void registerBuiltinDefs(engine::Engine* e) {
+#ifdef TZPL_STATIC_PLUGINS
+    static std::once_flag once;
+    std::call_once(once, [] { engine::setStaticPlugins(tzpl_staticPlugins, tzpl_numStaticPlugins); });
+#endif
+    engine::registerStaticPlugins(e);
     engine::createSineNode(e);
     engine::createAddOpNode(e);
     engine::createMulOpNode(e);

@@ -6336,7 +6336,7 @@ fn genSwapSampleBankFun(ctx Ctx, name String) String {
 		bi = bi + 1;
 	}
 	s = s $ "\t}\n\treturn old;\n}\n\n";
-	s = s $ "extern \"C\" tzpl_SampleBank* swapSampleBank(tzpl_SynthData* p, int64_t bankID, tzpl_SampleBank* newBank) {\n";
+	s = s $ _entryLinkage() $ "tzpl_SampleBank* swapSampleBank(tzpl_SynthData* p, int64_t bankID, tzpl_SampleBank* newBank) {\n";
 	s = s $ "\treturn %^_swapSampleBank((%^*)p, bankID, newBank);\n" fmt(name, name);
 	s = s $ "}\n\n";
 	s
@@ -6398,8 +6398,9 @@ fn _noteDefaults(ctx Ctx) [Float] {
 fn genLoad(ctx Ctx, name String) String {
 	-- ABI version stamp: the version of tzpl_plugin_abi.h the plugin was
 	-- compiled against. Loaders refuse plugins they do not understand.
-	var s = "extern \"C\" int64_t tzpl_abi_version = TZPL_PLUGIN_ABI_VERSION;\n\n";
-	s = s $ "extern \"C\" tzpl_SynthDef load() {\n\ttzpl_SynthDef def = {};\n";
+	-- (A static plugin carries the version in its tzpl_StaticPlugin instead.)
+	var s = `cgStatic ? "" : "extern \"C\" int64_t tzpl_abi_version = TZPL_PLUGIN_ABI_VERSION;\n\n";
+	s = s $ _entryLinkage() $ "tzpl_SynthDef load() {\n\ttzpl_SynthDef def = {};\n";
 	s = s $ "\tdef.name = \"%^\";\n" fmt(name);
 	s = s $ "\tdef.funs = %^_funs;\n" fmt(name);
 	s = s $ "\tdef.num_ins = %^;\n" fmt(ctx.inlets length);
@@ -6447,7 +6448,7 @@ fn genLoadBufferDefs(ctx Ctx) String {
 		}
 		n = n + 1;
 	}
-	var s = "extern \"C\" tzpl_BufferDefList loadBufferDefs() {\n";
+	var s = _entryLinkage() $ "tzpl_BufferDefList loadBufferDefs() {\n";
 	s = s $ "\ttzpl_BufferDefList list;\n";
 	s = s $ "\tlist.num_buffers = %^;\n" fmt(ctx.bufSerials length);
 	s = s $ "\tlist.buffers = (tzpl_BufferDef*)calloc(list.num_buffers, sizeof(tzpl_BufferDef));\n";
@@ -6466,7 +6467,7 @@ fn genLoadBufferDefs(ctx Ctx) String {
 -- byte-for-byte.
 fn genLoadSampleBankDefs(ctx Ctx) String {
 	if (ctx.bankSerials length == 0) { return ""; }
-	var s = "extern \"C\" tzpl_SampleBankDefList loadSampleBankDefs() {\n";
+	var s = _entryLinkage() $ "tzpl_SampleBankDefList loadSampleBankDefs() {\n";
 	s = s $ "\ttzpl_SampleBankDefList list;\n";
 	s = s $ "\tlist.num_banks = %^;\n" fmt(ctx.bankSerials length);
 	s = s $ "\tlist.banks = (tzpl_SampleBankDef*)calloc(list.num_banks, sizeof(tzpl_SampleBankDef));\n";
@@ -6484,7 +6485,7 @@ fn genLoadSampleBankDefs(ctx Ctx) String {
 -- byte-for-byte.
 fn genLoadTags(ctx Ctx) String {
 	if (ctx.tags length == 0) { return ""; }
-	var s = "extern \"C\" tzpl_TagList loadTags() {\n";
+	var s = _entryLinkage() $ "tzpl_TagList loadTags() {\n";
 	s = s $ "\tstatic const char* tags[] = {";
 	var i = 0;
 	for (t : ctx.tags) {
@@ -6507,8 +6508,30 @@ fn _portSerial(ctx Ctx, n NIdx) Int = match (ctx.kind[n]) {
 ---------------------------------------------------------------------------
 -- Top-level driver
 
-fn genCpp(ctx Ctx, name String, simdWidth Int = 0) String {
+-- A plugin's entry points (load, loadBufferDefs, ...) are exported under
+-- fixed C names from a dylib, which is why a dylib holds one def. In static
+-- mode they are file-local and the file exports one symbol instead, a
+-- tzpl_StaticPlugin named tzplp_<name> (genStaticPlugin), so any number of
+-- defs link into one binary.
+fn _entryLinkage() String = `cgStatic ? "static " : "extern \"C\" ";
+
+-- Static mode: the one exported symbol, pointing at the entry points this
+-- def has.
+fn genStaticPlugin(ctx Ctx, name String) String {
+	var s = "extern \"C\" const tzpl_StaticPlugin tzplp_%^ = {\n" fmt(name);
+	s = s $ "\tTZPL_PLUGIN_ABI_VERSION,\n\tload,\n";
+	s = s $ "\t%^,\n" fmt(ctx.bufSerials length > 0 ? "loadBufferDefs" : "nullptr");
+	s = s $ "\t%^,\n" fmt(ctx.bankSerials length > 0 ? "loadSampleBankDefs" : "nullptr");
+	s = s $ "\t%^,\n" fmt(ctx.tags length > 0 ? "loadTags" : "nullptr");
+	s = s $ "\t%^,\n" fmt(ctx.bankSerials length > 0 ? "swapSampleBank" : "nullptr");
+	s = s $ "\t%^,\n" fmt(ctx _usesSharedInput ? "&tzpl_sharedInput" : "nullptr");
+	s = s $ "};\n";
+	s
+}
+
+fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false) String {
 	-- Context dynamic vars (declared here so they exist before any gen call).
+	var `cgStatic Bool = staticPlugin;
 	var `cgIndent Int = 1;
 	var `cgInInit Bool = false;
 	var `cgRoot Int = 0;
@@ -6621,7 +6644,7 @@ fn genCpp(ctx Ctx, name String, simdWidth Int = 0) String {
 	-- the loader can repoint it at the engine's process-global table.
 	if (ctx _usesSharedInput) {
 		s = s $ "static tzpl_SharedInput tzpl_sharedInputFallback = {};\n";
-		s = s $ "extern \"C\" tzpl_SharedInput const* tzpl_sharedInput = &tzpl_sharedInputFallback;\n\n";
+		s = s $ _entryLinkage() $ "tzpl_SharedInput const* tzpl_sharedInput = &tzpl_sharedInputFallback;\n\n";
 	}
 
 	s = s $ "extern tzpl_SynthFuns %^_funs;\n\n" fmt(name);
@@ -6651,6 +6674,7 @@ fn genCpp(ctx Ctx, name String, simdWidth Int = 0) String {
 	s = s $ genLoadBufferDefs(ctx);
 	s = s $ genLoadSampleBankDefs(ctx);
 	s = s $ genLoadTags(ctx);
+	if (staticPlugin) { s = s $ genStaticPlugin(ctx, name); }
 	-- Channel map tables used by the code above go before the struct.
 	let tables = `cgTables join;
 	if (tables length > 0) {
