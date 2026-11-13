@@ -149,8 +149,18 @@ sample banks (milestone 4 exposes them by name).
 
 ## Milestones (one PR each)
 
-Status: milestone 1 is implemented (`engine/src/tzpl_subgraph.*`, tests in
-`integration-tests/src/test_block_engine.cpp`, `testSubgraphs`). The rest is planned.
+Status:
+
+- Milestone 1 is implemented (`engine/src/tzpl_subgraph.*`, tests in
+  `integration-tests/src/test_block_engine.cpp`, `testSubgraphs`).
+- Milestone 2 is implemented: `defineGraphRaw` / `graphDefError` / `hasSynthDef` /
+  `defPortNames` / `defPortData` in the bridge, `defInputs` / `defOutputs` in
+  `bridge/modules/audio_engine.x`, the builder in `lang/modules/graphdef.x`, and
+  `integration-tests/run_graphdef_test.sh`. The builder's core is `node` / `input` / `out`
+  (which allows loops); `ugen(def, args)` is the one-call form. Operators on `G` and the
+  ugen-named wrappers wait for the ugen library (milestone 4), since there are no
+  primitive-op defs to map them to yet.
+- The rest is planned.
 
 0. `devplans/SUBGRAPH_PLAN.md`: this design, checked in.
 1. **Engine subgraph nodes.** `tzpl_subgraph.*`, `defineGraph`, `runList` refactor, `borrowed_`

@@ -46,6 +46,7 @@
 #include <cmath>
 #include <fstream>
 #include <sstream>
+#include <format>
 
 // Both tzpl and engine define i64/f64/etc. in different ways.
 // engine: namespace engine { using i64 = long; }
@@ -851,6 +852,160 @@ static void ffi_listSynthDefs(ts::VM& vm, u16 dst, u16, u16) {
         arr->push(s);
     }
     vm.reg(dst).o = arr;
+}
+
+// fn hasSynthDef(name String) Bool
+static void ffi_hasSynthDef(ts::VM& vm, u16 dst, u16, u16 argBase) {
+    engine::Engine* eng = getEngine(vm);
+    engine::DefDesc d;
+    vm.reg(dst).i = eng && engine::getDefDesc(eng, regString(vm, argBase), d) ? 1 : 0;
+}
+
+// fn defPortNames(name String, outs Bool) [String]
+// The def's input (or output) port names, in port order; empty if no such def.
+static void ffi_defPortNames(ts::VM& vm, u16 dst, u16, u16 argBase) {
+    engine::Engine* eng = getEngine(vm);
+    bool outs = vm.reg(argBase + 1).i != 0;
+    engine::DefDesc d;
+    auto* arr = new ts::ObjArray(vm.arrayType(vm.stringType()));
+    if (eng && engine::getDefDesc(eng, regString(vm, argBase), d)) {
+        for (auto const& p : outs ? d.outs : d.ins) arr->push(new ts::StringObj(p.name));
+    }
+    vm.reg(dst).o = arr;
+}
+
+// fn defPortData(name String, outs Bool) [Float]
+// kDefPortFields numbers per port: rank, 4 dims (those in use first, then
+// 1s), element type, hasSpec, spec lo / hi / init, warp, kind.
+// audio_engine.x (defInputs / defOutputs) turns these into DefPort structs.
+static constexpr int kDefPortFields = 12;
+static void ffi_defPortData(ts::VM& vm, u16 dst, u16, u16 argBase) {
+    engine::Engine* eng = getEngine(vm);
+    bool outs = vm.reg(argBase + 1).i != 0;
+    engine::DefDesc d;
+    auto* arr = new ts::PodArray<f64>(vm.arrayType(vm.floatType()));
+    if (eng && engine::getDefDesc(eng, regString(vm, argBase), d)) {
+        auto const& ports = outs ? d.outs : d.ins;
+        arr->v.reserve(ports.size() * kDefPortFields);
+        for (auto const& p : ports) {
+            int rank = (int)p.type.shape.rank;
+            arr->v.push_back(rank);
+            for (int i = 0; i < TZPL_MAX_RANK; ++i)
+                arr->v.push_back(i < rank ? p.type.shape.dims[TZPL_MAX_RANK - rank + i] : 1);
+            arr->v.push_back((int)p.type.elem);
+            arr->v.push_back(p.hasSpec ? 1. : 0.);
+            arr->v.push_back(p.spec.lo);
+            arr->v.push_back(p.spec.hi);
+            arr->v.push_back(p.spec.init);
+            arr->v.push_back((int)p.spec.warp);
+            arr->v.push_back((int)p.spec.kind);
+        }
+    }
+    vm.reg(dst).o = arr;
+}
+
+// What the last failed defineGraphRaw on this thread reported.
+static thread_local std::string tGraphError;
+
+// fn defineGraphRaw(name String, nodes [String],
+//                   links [Int],          -- srcNode, srcPort, dstNode, dstPort each
+//                   valueAddrs [Int],     -- node, port, count each
+//                   valueData [Float],    -- the counts' values, concatenated
+//                   inletNames [String],
+//                   inletDsts [Int],      -- inlet, node, port each
+//                   inletSpecs [Float],   -- hasSpec, lo, hi, init, warp each inlet
+//                   outletNames [String],
+//                   outlets [Int],        -- node, port each
+//                   tags [String]) Int
+// A GraphDefDesc, flattened (see engine::defineGraph). graphdef.x builds it.
+static void ffi_defineGraphRaw(ts::VM& vm, u16 dst, u16, u16 argBase) {
+    engine::Engine* eng = getEngine(vm);
+    tGraphError.clear();
+    if (!eng) { vm.reg(dst).i = tzpl_errAudioNotInitialized; return; }
+
+    auto strings = [&](int a) {
+        std::vector<std::string> out;
+        auto* arr = vm.reg(argBase + a).o;
+        usize n = ts::arraySize(arr);
+        for (usize i = 0; i < n; ++i) out.emplace_back(ts::stringData(ts::arrayGetObj(arr, i)));
+        return out;
+    };
+    auto ints = [&](int a) {
+        std::vector<int> out;
+        auto* arr = vm.reg(argBase + a).o;
+        usize n = ts::arraySize(arr);
+        for (usize i = 0; i < n; ++i) out.push_back((int)ts::arrayGetInt(arr, i));
+        return out;
+    };
+    auto floats = [&](int a) {
+        std::vector<double> out;
+        auto* arr = vm.reg(argBase + a).o;
+        usize n = ts::arraySize(arr);
+        for (usize i = 0; i < n; ++i) out.push_back(ts::arrayGetFloat(arr, i));
+        return out;
+    };
+    auto malformed = [&](char const* what) {
+        tGraphError = std::format("defineGraphRaw: malformed {}", what);
+        vm.reg(dst).i = tzpl_errInternal;
+    };
+
+    engine::GraphDefDesc d;
+    d.name = regString(vm, argBase);
+    d.nodes = strings(1);
+    auto links = ints(2);
+    if (links.size() % 4) return malformed("links");
+    for (usize i = 0; i < links.size(); i += 4)
+        d.links.push_back({links[i], links[i + 1], links[i + 2], links[i + 3]});
+
+    auto vaddrs = ints(3);
+    auto vdata = floats(4);
+    if (vaddrs.size() % 3) return malformed("valueAddrs");
+    usize at = 0;
+    for (usize i = 0; i < vaddrs.size(); i += 3) {
+        int count = vaddrs[i + 2];
+        if (count < 0 || at + (usize)count > vdata.size()) return malformed("valueData");
+        d.values.push_back({vaddrs[i], vaddrs[i + 1],
+                            std::vector<engine::f64>(vdata.begin() + at, vdata.begin() + at + count)});
+        at += (usize)count;
+    }
+
+    auto inletNames = strings(5);
+    auto inletDsts = ints(6);
+    auto inletSpecs = floats(7);
+    if (inletDsts.size() % 3) return malformed("inletDsts");
+    if (inletSpecs.size() != inletNames.size() * 5) return malformed("inletSpecs");
+    for (usize i = 0; i < inletNames.size(); ++i) {
+        engine::GraphDefDesc::Inlet in;
+        in.name = inletNames[i];
+        if (inletSpecs[i * 5] != 0.) {
+            in.hasSpec = true;
+            in.spec.lo = inletSpecs[i * 5 + 1];
+            in.spec.hi = inletSpecs[i * 5 + 2];
+            in.spec.init = inletSpecs[i * 5 + 3];
+            in.spec.warp = (tzpl_ControlWarp)(int)inletSpecs[i * 5 + 4];
+            in.spec.kind = tzpl_ckContinuous;
+        }
+        d.inlets.push_back(std::move(in));
+    }
+    for (usize i = 0; i < inletDsts.size(); i += 3) {
+        int k = inletDsts[i];
+        if (k < 0 || k >= (int)d.inlets.size()) return malformed("inletDsts");
+        d.inlets[k].dsts.push_back({inletDsts[i + 1], inletDsts[i + 2]});
+    }
+
+    auto outletNames = strings(8);
+    auto outlets = ints(9);
+    if (outlets.size() != outletNames.size() * 2) return malformed("outlets");
+    for (usize i = 0; i < outletNames.size(); ++i)
+        d.outlets.push_back({outletNames[i], outlets[i * 2], outlets[i * 2 + 1]});
+    d.tags = strings(10);
+
+    vm.reg(dst).i = engine::defineGraph(eng, d, &tGraphError);
+}
+
+// fn graphDefError() String -- why the last defineGraphRaw failed ("" if it did not)
+static void ffi_graphDefError(ts::VM& vm, u16 dst, u16, u16) {
+    vm.reg(dst).o = new ts::StringObj(tGraphError);
 }
 
 // ---------------------------------------------------------------------------
@@ -2062,6 +2217,15 @@ void registerAudioEngineFFI(ts::Compiler& compiler) {
     // Introspection
     ts::Type* StringArray = reinterpret_cast<ts::Type*>(compiler.arrayType(String));
     reg("listSynthDefs",    StringArray, {},  ffi_listSynthDefs);
+    reg("hasSynthDef",      Bool, {String},                 ffi_hasSynthDef);
+    reg("defPortNames",     StringArray, {String, Bool},    ffi_defPortNames);
+    reg("defPortData",      FloatArray, {String, Bool},     ffi_defPortData);
+
+    // Graph defs (subgraph nodes); graphdef.x is the front end.
+    reg("defineGraphRaw",   Int, {String, StringArray, IntArray, IntArray, FloatArray,
+                                  StringArray, IntArray, FloatArray, StringArray, IntArray,
+                                  StringArray},             ffi_defineGraphRaw);
+    reg("graphDefError",    String, {},                     ffi_graphDefError);
 
     // Silo VM management (NRT only)
     reg("attachVM",         Int, {Int},            ffi_attachVM);

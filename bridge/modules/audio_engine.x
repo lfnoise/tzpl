@@ -214,3 +214,42 @@ fn spawn(clock Int, c Coroutine<Float>) Int {
         if (r isSome) { r unwrap } else { 0.0 - 1.0 }
     })
 }
+
+-- A def's ports (any def: a compiled synthdef, a built-in, a graph def).
+--   defInputs("lpf") / defOutputs("lpf")   the ports, in port order
+--   hasSynthDef("lpf")                     is a def of that name registered
+-- shape is the dims in use, outermost first ([] for a scalar); elem is the
+-- element type (0 i32, 1 i64, 2 f32, 3 f64). lo/hi/init are the port's
+-- control spec when hasSpec; init is the value an unconnected input holds.
+struct DefPort {
+    name String,
+    shape [Int],
+    elem Int,
+    hasSpec Bool,
+    lo Float,
+    hi Float,
+    init Float,
+}
+
+fn _defPorts(def String, outs Bool) [DefPort] {
+    let names = defPortNames(def, outs);
+    let data = defPortData(def, outs);
+    var ports = [DefPort]();
+    var i = 0;
+    while (i < names length) {
+        let at = i * 12;
+        let rank = data[at] toInt;
+        var dims = [Int]();
+        var k = 0;
+        while (k < rank) { dims push!(data[at + 1 + k] toInt); k = k + 1; }
+        ports push!(DefPort {
+            name: names[i], shape: dims, elem: data[at + 5] toInt,
+            hasSpec: data[at + 6] != 0.0,
+            lo: data[at + 7], hi: data[at + 8], init: data[at + 9] });
+        i = i + 1;
+    }
+    ports
+}
+
+fn defInputs(def String) [DefPort] = _defPorts(def, false);
+fn defOutputs(def String) [DefPort] = _defPorts(def, true);
