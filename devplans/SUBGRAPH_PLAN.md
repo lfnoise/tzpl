@@ -1,0 +1,193 @@
+# Subgraph nodes + precompiled ugen library (compiler-free platforms)
+
+## Context
+
+On iOS and the web there is no C++ compiler at run time, so `defSynth` (synthc -> clang -> dlopen)
+cannot work. Those platforms must run from a library of precompiled plugins. To keep
+SuperCollider-style flexibility there, the library has to include individual unit generators as
+plugins, and the engine has to be able to run a predefined graph of them as one node: defined
+ahead of time, sorted at definition time, instantiated all at once, patched at the top level like
+any other node, with no extra copy at the boundary.
+
+## Feasibility: yes
+
+Nothing in the engine has groups or subgraphs today, but the block engine's design makes this a
+contained change. No plugin ABI change is needed.
+
+- A plugin never holds buffer pointers. It holds a pointer to its port's channel-pointer *table*
+  (`tzpl_InPort{chans, isConst, version}`) and re-reads it on every `process` call. Connections
+  only rewrite table entries (`Silo::connect`, `engine/src/tzpl_silo.cpp:488`).
+- **Outer -> inner, no copy.** Before the inner nodes run, each boundary input copies the
+  subgraph inlet's channel *pointers* and const/version flags into its own table. That is the
+  same per-channel bookkeeping `InPort::render` already does for every connected input
+  (`tzpl_node.cpp:178`). The inner plugin then reads the outer source's buffers directly. All
+  outer behaviour on the inlet (connect, unlink, mixers, xfaders, value stages, feedback edges)
+  is picked up for free, because it all acts on the inlet's table.
+- **Inner -> outer, no copy.** The subgraph node's `OutPort` arrays (`bufs_`, `isConst_`,
+  `version_`) *are* the producing inner node's arrays. An outer `connect` copies those pointers,
+  so the destination reads the inner plugin's output buffer directly.
+- **Sort at definition time.** Inner nodes never enter the silo's node tables or its sorted list.
+  The outer sort sees one node. The inner order is a fixed array.
+- Node start/free splits, mid-block graph edits (`runToEdit`), `replaceNode`, crossfades, taps on
+  the subgraph's outlets, and the app's topology shadow all work unchanged, because they act on
+  the outer `Node`.
+
+Known costs, all inherent to the ugen-node model rather than to nesting:
+
+- No fusion across ugens. Each inner node is an indirect call and a 64-sample buffer pass.
+- A feedback loop between inner nodes runs a sample at a time (or a block late in `block` mode).
+- An outer feedback cycle through a subgraph runs the whole subgraph a sample at a time.
+- Port shapes are fixed per plugin, so the ugen library needs width variants.
+
+## Design
+
+### Engine: graph defs and subgraph nodes
+
+New files `engine/src/tzpl_subgraph.hpp/.cpp`, modelled on `tzpl_mixer.cpp`.
+
+**Definition (NRT, once).** `defineGraph(Engine*, GraphDefDesc const&)` in
+`tzpl_client_interface`. The description is: a name; inner nodes (def name each); inner links
+(src node/port -> dst node/port); fixed values for inner inputs; inlets (name, optional
+spec override, list of inner inputs they feed); outlets (name, inner output).
+
+It validates and precomputes:
+
+- Resolves each inner def name to a `NodeDef*` and retains it, so a later redefinition of a ugen
+  does not change an existing graph def (same supersede/refcount rule as `addNodeDef`,
+  `tzpl_node.cpp:557`).
+- Type-checks links with `connectableTypes` / `broadcastsTo` and precomputes each link's
+  `srcMap` with `tzpl::broadcastChannel`. Rejects: a second source into one inner input (the
+  language layer emits an explicit `+` node), a link that would need a fold adapter, nested
+  graph defs (one level only), an outlet fed straight from an inlet.
+- Sorts: depth-first from the outlets with Tarjan's components, the same algorithm as
+  `Silo::sortVisitNode` (`tzpl_silo.cpp:751`) but over indices. Stores the order, cycle group
+  lengths, and which links close a cycle. Inner nodes not reachable from an outlet are dropped
+  with a warning.
+- Synthesizes a `NodeDefInfo` (exposed ports only; an inlet takes the type and spec of the first
+  inner input it feeds) and registers it through `addNodeDef` under the graph def's name, with a
+  `graph_` pointer on the `NodeDef`. So `newNode`, `getDefDesc`, `listSynthDefs`, the plugin
+  browser and the graph view treat it as an ordinary def.
+
+**Instantiation (NRT, in `applyNewNode`).** `Node(Engine*, Silo*, NodeDef*, nodeID)` branches
+when `def->graph_` is set:
+
+- Builds the outer node's ports from the synthesized info. Its `synth` is a
+  `SubgraphData : tzpl_SynthData` holding the inner node array and the boundary tables.
+- Builds each inner node as a hidden node (`nodeID == -1`, `started_ = true`), holding a
+  reference to its def so buffers and banks are released correctly in `~Node`.
+- Applies the precomputed links: sets `srcPort_`, `srcMap_`, `chanPtrs_`, `fbEdge_` and chains
+  the nodes through `sorted_next` with `sccLen_` on each cycle's first node.
+- Applies fixed input values (stage value + buffer fill, as `setupSynth` does for `spec.init`).
+- Aliases each outlet: the outer `OutPort` takes the inner port's arrays, marked `borrowed_`
+  (new flag on `OutPort`; `~Node` skips freeing borrowed arrays). `abiOuts_` is updated to match.
+
+**Running (RT).** `Subgraph_process(synth, off, n)` runs the inner list over `[off, off+n)`
+with the silo's own loop: `Silo::runNodes(lo, hi)` became `runList(Node* head, lo, hi)`, which
+handles plain nodes (`runRange`) and cycle groups (`runCycle`). An inner input fed by an inlet
+has `InPort::outerIn_` set; its `render` copies the inlet's channel pointers, `isConst` and
+`version` (through `srcMap_`, so an inlet can broadcast into a wider inner input).
+
+Other function-table entries: `reset` resets every inner node; `resetVoice` forwards to the one
+voiced inner node; `free` deletes the inner nodes (runs on the NRT side, as for any node).
+
+**Voices.** A graph def may expose one voiced inner node's `notes` input as its own `notes`
+inlet. The synthesized def copies `voiced` / `maxVoices` / `noteDefaults`, so the engine voicer
+lives on the outer node and `noteOn` / `playNote` work by the subgraph's node ID.
+
+**Not in the first version:** editing inside an instance, addressing inner nodes (set/tap),
+inner fan-in mixers, per-channel routing between inner nodes (it is nearly free here and would
+give SC-style multichannel expansion from mono ugens; a good follow-on), inner buffers and
+sample banks (milestone 4 exposes them by name).
+
+### Static plugin registry (no dlopen, no compiler)
+
+- synthc "static mode" (`lang/modules/synthc/codegen.x`, the `genLoad*` functions and preamble
+  around :6339-6625): emit `<name>_load`, `<name>_loadBufferDefs`, `<name>_loadTags`,
+  `<name>_sharedInput` and so on, in place of the seven fixed `extern "C"` names. Everything
+  else in generated code is already name-prefixed.
+- A batch script (pattern: `integration-tests/scripts/fx_compile_all.x`, `compile.x:dumpCorpus`)
+  calls `compileToCpp` for each library def, writes the `.cpp` files, and emits
+  `tzpl_static_plugins.cpp` with a table of entry points.
+- `registerStaticPlugins(Engine*)` in `tzpl_client_interface.cpp`: per entry run
+  `validSynthDefArrays`, point the shared-input slot at the engine table (today only done when
+  `dlHandle` is non-null, :632), call `addSynthDef(e, def, nullptr, ...)`. Called next to
+  `registerBuiltinDefs` (`app/src/main.cpp:411`, `:818`).
+- CMake option `TZPL_STATIC_PLUGINS` builds the generated sources with the flags from
+  `compileFlags()` (`bridge/src/tzpl_synth_build.cpp:191`). `TZPL_NO_COMPILER` guards the
+  dlopen / clang paths; with it set, `defSynth` resolves a name already registered or fails
+  with a clear error.
+
+### Ugen plugin library
+
+- `lang/modules/ugenlib/manifest.x`: one entry per ugen: the function and overload, port names
+  and `ControlSpec`s, which arguments are frozen per variant (interpolation kind, table sizes),
+  which become init-time inputs (`maxDelayTime`), outlet names for tuple returns, widths.
+- A generator wraps each entry in a graph function (`inlet` / `control` -> ugen -> `outlet`) per
+  width and feeds it to the static pipeline. Names follow `_wire<N>`: `lpf_1`, `lpf_2`.
+- Coverage: the ~50 unary and 28 binary primitive ops as generic nodes; the signal-typed ugens
+  of `common_ugens.x` and `filters.x`; the `effects.x` ugen layer. Whole defs for what cannot be
+  a single node: the 27 `fx*` effects, the 6 instrument factories, anything built on `voicer`,
+  `if_` / `for_`, `chain`, `pull`, `spectralChain`.
+- Widths 1 and 2 first. A wider source into a narrower input makes the engine insert a fold
+  node that sums, so the language layer must pick the matching width or reject, never fold
+  silently.
+- Constant inputs cost little: generated plugins already skip parameter-only work when an
+  input's `isConst` / `version` is unchanged.
+
+### Language surface
+
+- `bridge/modules/audio_engine.x` + `tzpl_audio_engine_ffi.cpp`: `defineGraph(...)` FFI, and a
+  `defPorts(name)` query (port names, types, specs), which scripts lack today.
+- `lang/modules/graphdef.x`: a builder with its own signal type (an inner node output). Operators
+  map to the primitive-op nodes; numeric arguments become fixed input values; `inlet` /
+  `control` / `outlet` declare the boundary; `defGraph(name, fn)` builds and registers.
+- A generated wrapper module (from the same manifest) gives the ugens the names and argument
+  orders of `common_ugens.x`, so a patch written for `defSynth` moves to `defGraph` mostly by
+  changing imports.
+- `live` module: a `p <- graphDef` path that skips compilation; control names come from
+  `defPorts`.
+
+## Milestones (one PR each)
+
+Status: milestone 1 is implemented (`engine/src/tzpl_subgraph.*`, tests in
+`integration-tests/src/test_block_engine.cpp`, `testSubgraphs`). The rest is planned.
+
+0. `devplans/SUBGRAPH_PLAN.md`: this design, checked in.
+1. **Engine subgraph nodes.** `tzpl_subgraph.*`, `defineGraph`, `runList` refactor, `borrowed_`
+   outputs, `Node` ctor branch. Tests in `integration-tests/src/test_block_engine.cpp` with the
+   existing test plugins. Docs: `engine/Architecture.md`, `engine/CLAUDE.md`.
+   Branch after PR #23 merges (it touches `tzpl_silo.cpp` / `tzpl_node.hpp`).
+2. **Language `defineGraph` + `graphdef.x`** over the defs that exist today (test plugins and any
+   `defSynth` def), with `defPorts`. NRT integration test.
+3. **Static registry.** synthc static mode, batch generator, `registerStaticPlugins`, CMake
+   options. Test: a build with `TZPL_NO_COMPILER` plays `fxReverb` from the static table.
+4. **Ugen library.** Manifest, generator, wrapper module; inner buffers / banks exposed on graph
+   defs (needed for `osc` and the sample players); voiced graph defs.
+5. **Live module** `<-` for graph defs; cookbook chapter.
+
+Platform ports (iOS audio backend, AudioWorklet backend with one silo and no blocking, wasm
+SIMD / denormal branches, the VM's tail-call requirement) are separate work that milestone 3
+unblocks; they are not in this plan.
+
+## Verification
+
+- `./build.sh`, then `./build/integration-tests/test_block_engine`. New cases:
+  - a chain `counter -> * -> +` as a subgraph gives the same samples as the same three nodes
+    patched flat, including with a mid-block connect and a mid-block start and free;
+  - pointer checks for the no-copy claim: the inner input's `chanPtrs_[c]` equals the outer
+    source's `bufs_[c]`, and an outer destination's `chanPtrs_[c]` equals the inner output's
+    buffer;
+  - an inner feedback loop matches the flat graph in both feedback modes; an outer cycle
+    through a subgraph matches too;
+  - fan-in and a crossfade onto a subgraph inlet; `replaceNode` between two subgraphs;
+    `setInput` by name on an exposed inlet; an unconnected inlet holds its spec's init value;
+  - definition errors: unknown def, type mismatch, double source, nested graph def;
+  - create and free 1000 instances with no leak (`DEBUG_NODES` counters).
+- `./build/integration-tests/test_graph_shadow`: a subgraph appears as one node.
+- `cd lang/tests && bash run_tests.sh` and the integration sweep stay green.
+- Milestone 2 on: an NRT render of a `defGraph` patch compared sample-for-sample with the
+  equivalent flat patch (`safetyLimiter(false)`), driven by a new
+  `integration-tests/run_subgraph_test.sh`.
+- Benchmark in `benchmarks/block_engine/`: N-ugen subgraph vs the same N nodes flat (expect
+  equal or better, since the subgraph skips the sort and per-node table lookups) and vs the
+  fused `defSynth` of the same graph (the cost of not fusing, for the docs).

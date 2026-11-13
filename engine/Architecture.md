@@ -544,6 +544,51 @@ re-routing a source, **connect the new link before breaking the old one**, or an
 in that source's path will retire out from under the rewire.
 
 
+## 6b. Graph Defs and Subgraph Nodes (`tzpl_subgraph.hpp/cpp`)
+
+A **graph def** is a graph of nodes defined ahead of time (`defineGraph(e, GraphDefDesc)`) and
+instantiated, all at once, as **one** node by `newNode(name, id)`. It exists so a patch can be
+built from a library of precompiled plugins -- unit generators included -- where no C++ compiler
+is available. See `devplans/SUBGRAPH_PLAN.md`.
+
+A `GraphDefDesc` lists the inner nodes (def names), the links between them, fixed values for
+inner inputs, the **inlets** (each feeding one or more inner inputs) and the **outlets** (each
+an inner output). One level only: an inner node cannot itself be a graph def.
+
+**Definition (NRT).** `defineGraph` resolves and retains the inner defs (a later redefinition of
+one does not change the graph def), type-checks every link (same element type; the source's
+shape must broadcast to the input's; one source per input), and sorts the inner nodes: the same
+depth-first walk and strongly connected components as `Silo::sortNodes`, starting from the
+outlets. Run order, cycle groups and the links that close a cycle are stored in the `GraphDef`.
+Inner nodes that reach no outlet are dropped. The result is registered as an ordinary `NodeDef`
+(`NodeDef::graph_`) whose ports are the inlets and outlets, so `getDefDesc`, the plugin browser
+and the topology shadow see one def and one node.
+
+**Instantiation (NRT).** `Node`'s constructor calls `buildSubgraph`, a linear pass: build each
+inner node (hidden, `nodeID == -1`, in no silo table and not in the silo's sorted list), set
+the inner links' channel pointers once, apply the fixed values, and wire the two edges:
+
+- **Inlet -> inner input.** The inner `InPort` has `outerIn_` set. When it renders it copies the
+  inlet's channel *pointers* and const/version flags (through `srcMap_`, so a narrow inlet can
+  broadcast). The inner synth therefore reads whatever the inlet reads -- an outer source's
+  buffers, a mixer's or crossfader's, or the inlet's own value stages -- with no sample copy.
+- **Inner output -> outlet.** The outer `OutPort`'s arrays *are* the inner output's
+  (`OutPort::borrowed_`), so an outer destination's channel pointers land on the inner synth's
+  output buffers.
+
+**Running (RT).** The subgraph node's `process(off, n)` calls `Silo::runList` on its inner list
+-- the same loop the silo runs its own sorted list with, cycle groups through `runCycle`. Since
+the outer node is an ordinary node, start/free/reset splits, mid-block graph edits, fan-in,
+crossfades, `replaceNode`, taps on its outlets and outer feedback cycles all work on it
+unchanged. An outer cycle through a subgraph node runs the whole subgraph a sample at a time in
+`sample` feedback mode.
+
+**Voices.** An inlet named `notes` that feeds the `notes` input of a voiced inner def makes the
+graph def voiced: the engine voicer lives on the subgraph node and `resetVoice` is forwarded.
+
+Not supported (yet): addressing or rewiring inner nodes, fan-in inside a graph def (use an
+explicit sum node), links that need a fold adapter, inner sample buffers and banks.
+
 ## 7. Polyphonic Voice Management (`tzpl_note_voicer.hpp`)
 
 Voices are allocated by the engine, not the plugin. A voiced def has an input named
@@ -641,7 +686,8 @@ The bridge also registers native `_wireN` / `_gainN` defs (and shaped forms such
 ### Plugins and Introspection
 - `loadDefs(e, dirPath)` / `loadDef(e, dirPath, defName)` / `loadOneDef(e, path)`
 - `addSynthDef(e, def, dlHandle, ...)` — register a def directly (built-in and synthc defs).
-- `copyNodeDefs(from, to)` — give a new engine (an NRT render) the same defs.
+- `defineGraph(e, GraphDefDesc, errMsg)` — register a graph def; its nodes are subgraph nodes (§6b).
+- `copyNodeDefs(from, to)` — give a new engine (an NRT render) the same defs (graph defs are re-defined there).
 - `listNodeDefs` / `getDefDesc` / `listDefDescs` — `DefDesc` lists inputs (with shape and
   spec), outputs, buffers, sample banks, `voiced` and `maxVoices`.
 - `listPluginFiles` / `getPluginFileDesc` — find and describe plugin files without loading them.

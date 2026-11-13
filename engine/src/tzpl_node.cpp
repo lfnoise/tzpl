@@ -22,6 +22,7 @@
 //
 
 #include "tzpl_node.hpp"
+#include "tzpl_subgraph.hpp"
 #include "tzpl_engine.hpp"
 #include "tzpl_note_voicer.hpp"
 #include <algorithm>
@@ -176,6 +177,16 @@ void InPort::impulse(Silo* s, int c, f64 v, int off) {
 }
 
 void InPort::render(Silo* s, int n) {
+    if (outerIn_) {
+        InPort const* o = outerIn_;
+        for (int c = 0; c < chans_; ++c) {
+            int j = srcMap_[c];
+            chanPtrs_[c] = o->chanPtrs_[j];
+            isConst_[c] = o->isConst_[j];
+            version_[c] = o->version_[j];
+        }
+        return;
+    }
     if (srcPort_) {
         OutPort* src = srcPort_;
         for (int c = 0; c < chans_; ++c) {
@@ -339,6 +350,7 @@ Node::Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID)
 
     NodeDefInfo& info = def->info_;
     synth = setupSynth(e, info);
+    if (def->graph_) buildSubgraph(e, this);
 
     if (info.voiced) {
         notesPort_ = def->inputIndex("notes");
@@ -403,6 +415,7 @@ Node::~Node() {
         delete[] p.stageActive_;
     }
     for (OutPort& p : outs) {
+        if (p.borrowed_) continue;
         freeChannelBuffers(p.bufs_, p.chans_);
         delete[] p.bufs_;
         delete[] p.isConst_;
@@ -425,6 +438,21 @@ Node::~Node() {
 #if DEBUG_NODES
     ++numNodesDeleted;
 #endif
+}
+
+void Node::borrowOutput(int k, OutPort const& src) {
+    OutPort& p = outs[k];
+    if (!p.borrowed_) {
+        freeChannelBuffers(p.bufs_, p.chans_);
+        delete[] p.bufs_;
+        delete[] p.isConst_;
+        delete[] p.version_;
+    }
+    p.bufs_ = src.bufs_;
+    p.isConst_ = src.isConst_;
+    p.version_ = src.version_;
+    p.borrowed_ = true;
+    abiOuts_[k] = tzpl_OutPort{p.bufs_, p.isConst_, p.version_};
 }
 
 int Node::inputIndex(char const* name) const {

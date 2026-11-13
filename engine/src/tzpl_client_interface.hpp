@@ -172,6 +172,54 @@ void addSynthDef(Engine* e, tzpl_SynthDef const& def, void* dlHandle = nullptr,
                  tzpl_SampleBankDefList const* banks = nullptr,
                  tzpl_SwapSampleBankFun swapSampleBank = nullptr);
 
+// A graph def: a graph of nodes defined ahead of time and instantiated, all at
+// once, as ONE node -- a subgraph node -- by newNode(name, id). In the outer
+// graph it is an ordinary node (connect, setInput by inlet name, crossfades,
+// replaceNode, taps on its outlets). Its inner nodes are fixed: they cannot be
+// addressed or rewired, and their run order is worked out here, at
+// definition, never on the audio thread. Patching into or out of a subgraph
+// node costs nothing extra: an inner node reads the outer source's buffers
+// directly, and an outer destination reads the inner node's output buffers
+// directly. One level only: an inner node cannot itself be a graph def.
+struct GraphDefDesc {
+    std::string name;
+    // The inner nodes, by def name; everything below refers to them by index.
+    std::vector<std::string> nodes;
+    // An inner connection. An input takes one source (sum with an explicit
+    // node); the source's shape must broadcast to the input's. Links may
+    // form cycles, run under the silo's feedbackMode like outer ones.
+    struct Link { int srcNode, srcPort, dstNode, dstPort; };
+    std::vector<Link> links;
+    // A fixed value for an inner input that nothing feeds (values repeat
+    // cyclically over its channels). Unlisted inputs hold their spec's init.
+    struct Value { int node, port; std::vector<f64> values; };
+    std::vector<Value> values;
+    // An input of the subgraph node, feeding one or more inner inputs. Its
+    // type is that of the first one (it must broadcast to the others); its
+    // spec is `spec` when hasSpec, else the first one's. An inlet named
+    // "notes" feeding the `notes` input of a voiced inner def makes the
+    // graph def voiced.
+    struct Dst { int node, port; };
+    struct Inlet {
+        std::string name;
+        std::vector<Dst> dsts;
+        bool hasSpec = false;
+        tzpl_ControlSpec spec{};
+    };
+    std::vector<Inlet> inlets;
+    // An output of the subgraph node: an inner node's output. Inner nodes
+    // that reach no outlet are dropped.
+    struct Outlet { std::string name; int node, port; };
+    std::vector<Outlet> outlets;
+    std::vector<std::string> tags;
+};
+
+// Register a graph def under desc.name (NRT; superseding an older def of
+// that name like any redefinition). Inner def names are resolved now, so a
+// later redefinition of one does not change this graph def. On failure
+// nothing is registered and `errMsg`, if given, says what was wrong.
+tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& desc, std::string* errMsg = nullptr);
+
 // Collect the names of all registered node defs.
 void listNodeDefs(Engine* e, std::vector<std::string>& names);
 

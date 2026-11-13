@@ -90,6 +90,8 @@ static int numNodesDeleted = 0;
 //=============================================================================================
 #pragma mark NODE DEF
 
+struct GraphDef;
+
 struct NodeDef {
     struct NodeDef* next_ = nullptr; // defs are stored in a hash table with separate chaining.
     NodeDefInfo info_;
@@ -98,6 +100,9 @@ struct NodeDef {
     void* dlHandle_ = nullptr;     // dlopen handle, nullptr for built-in defs
     int refCount_ = 0;             // number of live Nodes using this def
     bool superseded_ = false;      // true if a newer def with same name exists
+    // A graph def (tzpl_subgraph.hpp): nodes of this def are subgraphs.
+    // Owned; holds a reference on each inner def.
+    GraphDef* graph_ = nullptr;
 
     NodeDef(NodeDefInfo const& info)
         : info_(info), hash_(hash64(info_.name, kHashStart))
@@ -107,7 +112,8 @@ struct NodeDef {
     int inputIndex(char const* name) const;
 };
 
-void addNodeDef(Engine* e, NodeDefInfo const& info, void* dlHandle = nullptr);
+void addNodeDef(Engine* e, NodeDefInfo const& info, void* dlHandle = nullptr,
+                GraphDef* graph = nullptr);
 void releaseNodeDef(Engine* e, NodeDef* def);
 // Newest def registered under `name` (superseded ones are behind it in the
 // chain), or nullptr. Takes nrt_lock_.
@@ -160,6 +166,11 @@ struct InPort {
     bool* stageActive_ = nullptr;
 
     OutPort* srcPort_ = nullptr;
+    // Inside a subgraph (tzpl_subgraph.hpp): this input reads the subgraph
+    // node's inlet. Each render copies that inlet's channel pointers and
+    // flags through srcMap_, so the synth reads whatever the inlet reads --
+    // an outer source's buffers, or the inlet's value stages -- directly.
+    InPort* outerIn_ = nullptr;
     // The connection closes a cycle (MF): the input reads its own buffers,
     // which the silo fills from the source a sample (or a block) late.
     bool fbEdge_ = false;
@@ -206,6 +217,9 @@ struct OutPort {
     void** bufs_ = nullptr;
     u8* isConst_ = nullptr;
     u32* version_ = nullptr;
+    // The three arrays above belong to an inner node's output (a subgraph
+    // node's outlet *is* the inner output; see tzpl_subgraph.hpp).
+    bool borrowed_ = false;
 
     InPort* dstList_ = nullptr; // list of InPorts connected to this OutPort.
 };
@@ -318,6 +332,10 @@ struct Node {
     void zeroOutputs(int from, int to);
 
     int inputIndex(char const* name) const;
+
+    // NRT, before the node is in the graph: make output k the same port as
+    // `src` (an inner node's output) -- same buffers, same constness report.
+    void borrowOutput(int k, OutPort const& src);
 
     tzpl_SynthData* setupSynth(Engine* e, NodeDefInfo const& info);
 };

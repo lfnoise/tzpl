@@ -24,6 +24,7 @@
 #include "tzpl_engine.hpp"
 #include "tzpl_client_interface.hpp"
 #include "tzpl_node.hpp"
+#include "tzpl_subgraph.hpp"
 #include "tzpl_audio_backend_rtaudio.hpp"
 #include "tzpl_hash.hpp"
 #include "tzpl_denormals.hpp"
@@ -75,11 +76,17 @@ Engine* newEngineNRT(EngineConfig const& config, AudioStreamParameters& asp) {
 }
 
 void copyNodeDefs(Engine* from, Engine* to) {
+    // Graph defs are re-defined on `to` once its plain defs are in: they
+    // hold references to their inner defs, which are per engine.
+    std::vector<GraphDefDesc> graphs;
+    {
     std::lock_guard<std::mutex> lck(from->nrt_lock_);
     for (u32 bin = 0; bin < kHashBins; ++bin) {
         NodeDef* def = from->defs_[bin];
         while (def) {
-            if (!def->superseded_
+            if (def->graph_) {
+                if (!def->superseded_) graphs.push_back(def->graph_->desc);
+            } else if (!def->superseded_
                 && strcmp(def->info_.name, "Audio Out") != 0
                 && strcmp(def->info_.name, "Audio In") != 0) {
                 // Retain the dylib by bumping its dlopen refcount so it
@@ -98,6 +105,8 @@ void copyNodeDefs(Engine* from, Engine* to) {
             def = def->next_;
         }
     }
+    }
+    for (GraphDefDesc const& g : graphs) defineGraph(to, g);
 }
 
 void freeEngine(Engine* e) {
@@ -554,9 +563,17 @@ void hexdump(const void *addr, i32 len)
     }
 }
 
-void addNodeDef(Engine* e, NodeDefInfo const& info, void* dlHandle) {
+// Caller holds nrt_lock_.
+static void destroyNodeDef(Engine* e, NodeDef* def) {
+    if (def->dlHandle_) dlclose(def->dlHandle_);
+    if (def->graph_) freeGraphDef(e, def->graph_);
+    delete def;
+}
+
+void addNodeDef(Engine* e, NodeDefInfo const& info, void* dlHandle, GraphDef* graph) {
     NodeDef* def = new NodeDef(info);
     def->dlHandle_ = dlHandle;
+    def->graph_ = graph;
     u32 bin = def->hash_ & kHashMask;
 
     std::lock_guard<std::mutex> lck(e->nrt_lock_);
@@ -575,8 +592,7 @@ void addNodeDef(Engine* e, NodeDefInfo const& info, void* dlHandle) {
             if (old->refCount_ == 0) {
                 // No live nodes -- remove from chain and clean up now.
                 prev->next_ = old->next_;
-                if (old->dlHandle_) dlclose(old->dlHandle_);
-                delete old;
+                destroyNodeDef(e, old);
             }
             break;
         }
@@ -602,8 +618,7 @@ void releaseNodeDef(Engine* e, NodeDef* def) {
             prev = cur;
             cur = cur->next_;
         }
-        if (def->dlHandle_) dlclose(def->dlHandle_);
-        delete def;
+        destroyNodeDef(e, def);
     }
 }
 
