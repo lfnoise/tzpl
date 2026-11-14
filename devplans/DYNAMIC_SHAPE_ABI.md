@@ -1,7 +1,34 @@
 # Design: plugin ABI additions for instantiation arguments
 
 For Tiers 1 to 3 of `DYNAMIC_SHAPE_STUDY.md`: a def whose port shapes and state are sized by
-integers given when a node is created. This is a proposal; nothing here is implemented.
+integers given when a node is created.
+
+## Status
+
+**Step 1 is done:** the ABI symbol, the engine side, and variants-only plugins from synthc.
+
+- ABI: `tzpl_ArgDef`, `tzpl_ArgDefList`, `loadArgDefs`, the `tzpl_StaticPlugin` entry.
+- Engine: `resolveNodeShape`, per-node shapes in `Node::setupSynth`, the plugin's `alloc`,
+  `Node::args_`, `DefDesc::args`, `getDefDesc(e, name, args, out)`, arguments in the topology
+  shadow. Test plugins `passN` and `vtestN`; `testNodeArgs` in `test_block_engine`.
+- synthc: `defSynthArgs(fn(a [Int]) S {...}, name, [("chans", 2)], [[1], [2], [4]])` compiles
+  one variant per tuple into one plugin (`genVariantPlugin` in `codegen.x`), as a dylib or a
+  static plugin. Variants must agree in everything but port shapes.
+- Language: `defArgs(def)`, `defInputs(def, args)`, `defOutputs(def, args)`, and `newNode` with
+  arguments by name (`["voices": 4]`).
+- Tests: `integration-tests/run_node_args_test.sh`; `static_plugins_e2e.sh` covers a variants
+  def linked statically.
+
+**Not done:**
+
+- The general body (a def sized at run time for arguments outside its variant list): Tiers 1
+  to 3 of the study.
+- Arguments on the inner nodes of a graph def ("Graph defs" below). An inner node is made with
+  its def's default arguments.
+- Default variants. The author lists every tuple; nothing adds 1 and 2 automatically.
+- The app: the graph view and the node-control builder read ports from the def name alone, so
+  they show a sized node with its def's default shapes. `LiveNodeDesc::args` is there for them.
+- `play` and the live module take no arguments yet.
 
 ## Goals and constraints
 

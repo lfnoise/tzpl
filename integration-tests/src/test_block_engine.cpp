@@ -100,6 +100,8 @@ struct Rig {
         vtestResets.clear();
         createCounterNode(e);
         createVoicedTestNode(e);
+        createVoicedArgsTestNode(e);
+        createPassArgsNode(e);
     }
     ~Rig() { freeEngine(e); }
 
@@ -752,6 +754,119 @@ void testVoiceLimit() {
     }
 }
 
+// Instantiation arguments: a def whose port shapes and state are sized by
+// the integers given to newNode (devplans/DYNAMIC_SHAPE_ABI.md).
+void testNodeArgs() {
+    for (int chans : {1, 2, 5}) {
+        gCase = std::format("node args: passN {} chans", chans);
+        Rig r(64, 100);
+        addRec(r, "rec", tzpl::shapeRow(chans), 10);
+        int monoBefore = passNMonoInstances;
+        i64 args[1] = {chans};
+        check(r.now([&] { newNode("passN", 11, args); connect({11, 0}, {10, 0}); }) == tzpl_errNone,
+              "newNode with a channel count");
+        Node* n = r.e->silos_[0].nrt_getNode(11);
+        check(n && n->ins[0].chans_ == chans && n->outs[0].chans_ == chans, "the node's ports have that many channels");
+        check(n && tzpl::rank(n->outs[0].type_.shape) == 1, "a row");
+        check(n && n->args_.size() == 2 && n->args_[0] == chans && n->args_[1] == 1,
+              "the node records its arguments, defaults filled in");
+        check((passNMonoInstances - monoBefore) == (chans == 1 ? 1 : 0), "alloc picks the body");
+        std::vector<f64> v;
+        for (int c = 0; c < chans; ++c) v.push_back(c + 1.);
+        r.now([&] { setAll(11, 0, v); });
+        r.renderTo(200);
+        bool ok = true;
+        for (int c = 0; c < chans; ++c) ok = ok && rec("rec", c)[150] == (f32)(c + 1);
+        check(ok, "every channel passes through");
+    }
+    {
+        gCase = "node args: defaults and shapes";
+        Rig r(64, 64);
+        check(r.now([&] { newNode("passN", 11); }) == tzpl_errNone, "no arguments");
+        Node* n = r.e->silos_[0].nrt_getNode(11);
+        check(n && n->outs[0].chans_ == 2 && n->args_.size() == 2 && n->args_[0] == 2,
+              "a node made with no arguments has the defaults");
+        i64 m[2] = {3, 4};
+        check(r.now([&] { newNode("passN", 12, m); }) == tzpl_errNone, "two arguments");
+        n = r.e->silos_[0].nrt_getNode(12);
+        check(n && n->outs[0].chans_ == 12 && tzpl::rank(n->outs[0].type_.shape) == 2
+              && n->outs[0].type_.shape.dims[2] == 4 && n->outs[0].type_.shape.dims[3] == 3,
+              "a 4 x 3 matrix");
+        // connections use the node's own shapes
+        i64 three[1] = {3}, six[1] = {6};
+        check(r.now([&] { newNode("passN", 13, three); newNode("passN", 14, six);
+                          connect({13, 0}, {14, 0}); }) == tzpl_errNone, "3 channels broadcast into 6");
+        r.renderTo(64);
+        Node* a = r.e->silos_[0].nrt_getNode(13);
+        Node* b = r.e->silos_[0].nrt_getNode(14);
+        check(a && b && b->ins[0].chanPtrs_[4] == a->outs[0].bufs_[1], "by pointer, channel 4 from channel 1");
+
+        i64 big[2] = {9, 8}, zero[1] = {0}, extra[3] = {1, 1, 1};
+        check(r.now([&] { newNode("passN", 20, big); }) == tzpl_errResourceLimit, "the plugin refuses 9 x 8");
+        check(r.now([&] { newNode("passN", 20, zero); }) == tzpl_errResourceLimit, "an argument below 1");
+        check(r.now([&] { newNode("passN", 20, extra); }) == tzpl_errNotImplemented, "more arguments than the def takes");
+        check(r.e->silos_[0].nrt_getNode(20) == nullptr, "a refused bundle makes no node");
+
+        DefDesc d;
+        check(getDefDesc(r.e, "passN", d) && d.args.size() == 2 && d.args[0].name == "chans"
+              && d.args[0].init == 2 && d.args[1].name == "rows" && tzpl::chans(d.outs[0].type.shape) == 2,
+              "the def describes its arguments and its default ports");
+        check(getDefDesc(r.e, "passN", m, d) == tzpl_errNone && tzpl::chans(d.ins[0].type.shape) == 12,
+              "ports for given arguments");
+        check(getDefDesc(r.e, "passN", big, d) == tzpl_errResourceLimit, "refused arguments have no ports");
+        check(getDefDesc(r.e, "vtest", d) && d.args.size() == 1 && d.args[0].name == "voices" && d.args[0].init == 4,
+              "a fixed-size voiced def reports `voices`");
+        check(getDefDesc(r.e, "counter", d) && d.args.empty(), "an ordinary def has no arguments");
+
+        GraphDesc g;
+        check(getGraphDesc(r.e, 0, g), "graph view");
+        bool found = false;
+        for (LiveNodeDesc const& ln : g.nodes)
+            if (ln.nodeID == 12) found = ln.args.size() == 2 && ln.args[0] == 3 && ln.args[1] == 4;
+        check(found, "the graph view has the node's arguments");
+
+        // replaceNode compares the nodes' own shapes
+        check(r.now([&] { newNode("passN", 15, six); replaceNode(13, 15); }) == tzpl_errChanMismatch,
+              "replaceNode refuses a node of another size");
+        check(r.now([&] { newNode("passN", 15, three); replaceNode(13, 15); }) == tzpl_errNone,
+              "and accepts one of the same size");
+    }
+    for (int voices : {1, 4, 7}) {
+        gCase = std::format("node args: vtestN {} voices", voices);
+        Rig r(64, 100);
+        addRec(r, "rec", tzpl::shapeRow(voices), 10);
+        i64 args[1] = {voices};
+        check(r.now([&] { newNode("vtestN", 11, args); connect({11, 0}, {10, 0}); }) == tzpl_errNone,
+              "newNode with a voice count");
+        Node* n = r.e->silos_[0].nrt_getNode(11);
+        check(n && n->voicer_ && n->ins[0].chans_ == voices * 2, "notes has a row per voice");
+        f32 p[1] = {100.f};
+        for (int k = 0; k < voices; ++k) r.at(20. + 10. * k, [&] { noteOn(11, k + 1, 1, p); });
+        r.renderTo(300);
+        check((int)vtestResets.size() == voices, std::format("{} notes start", voices));
+        bool distinct = true;
+        for (size_t a = 0; a < vtestResets.size(); ++a)
+            for (size_t b = a + 1; b < vtestResets.size(); ++b)
+                distinct = distinct && vtestResets[a].voice != vtestResets[b].voice;
+        check(distinct, "each on its own voice (more than the def's default 4 when asked)");
+        bool all = true;
+        for (int v = 0; v < voices; ++v) all = all && rec("rec", v)[290] != 0.f;
+        check(all, "every voice sounds");
+    }
+    {
+        gCase = "node args: churn";
+        Rig r(64, 64);
+        for (int k = 0; k < 200; ++k) {
+            i64 args[1] = {1 + k % 9};
+            r.now([&] { newNode(k % 2 ? "vtestN" : "passN", 100 + k, args); });
+        }
+        r.renderTo(128);
+        for (int k = 0; k < 200; ++k) r.now([&] { freeNode(100 + k); });
+        r.renderTo(256);
+        check(r.e->silos_[0].nrt_getNode(150) == nullptr, "200 sized nodes made and freed");
+    }
+}
+
 // A silo task scheduler stand-in: one task that plays a note at its wake time.
 struct FakeTasks {
     f64 wake;
@@ -1225,6 +1340,7 @@ int main(int argc, char** argv) {
     testEditOrders();
     testVoices();
     testVoiceLimit();
+    testNodeArgs();
     testTasks();
     testSilosTapsLimiter();
     testSubgraphs();

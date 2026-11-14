@@ -78,6 +78,7 @@ struct ShadowConn {
 
 struct GraphShadow {
     std::unordered_map<i64, std::string> nodes; // nodeID -> defName
+    std::unordered_map<i64, std::vector<i64>> nodeArgs; // nodes made with arguments
     std::vector<ShadowConn> conns;   // duplicates allowed (fan-in summed twice)
 };
 

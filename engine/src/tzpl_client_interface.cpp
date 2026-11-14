@@ -639,7 +639,8 @@ NodeDef* getNodeDef(Engine* e, const char* name) {
 void addSynthDef(Engine* e, tzpl_SynthDef const& def, void* dlHandle,
                  tzpl_BufferDefList const* bufs, tzpl_TagList const* tags,
                  tzpl_SampleBankDefList const* banks,
-                 tzpl_SwapSampleBankFun swapSampleBank) {
+                 tzpl_SwapSampleBankFun swapSampleBank,
+                 tzpl_ArgDefList const* argDefs) {
     // Optional shared-input symbol: repoint the plugin's all-zero fallback at
     // the process-global table so its graph reads live values. This is the
     // one choke point every plugin handle passes through (loadOneDef and the
@@ -697,6 +698,28 @@ void addSynthDef(Engine* e, tzpl_SynthDef const& def, void* dlHandle,
     }
     info.swapSampleBank = swapSampleBank;
 
+    // Optional instantiation arguments: given by the caller (a static or
+    // built-in plugin) or the dylib's "loadArgDefs" symbol. Like the shared
+    // input above, read here because every plugin handle passes through.
+    tzpl_ArgDefList fromDylib{0, nullptr, nullptr, nullptr};
+    if (!argDefs && dlHandle) {
+        if (void* adPtr = dlsym(dlHandle, "loadArgDefs")) {
+            fromDylib = (*(tzpl_LoadArgDefsFun)adPtr)();
+            argDefs = &fromDylib;
+        }
+    }
+    if (argDefs && argDefs->num_args > 0) {
+        bool ok = argDefs->args && argDefs->shapes && argDefs->alloc;
+        for (int i = 0; ok && i < argDefs->num_args; ++i)
+            ok = argDefs->args[i].name && argDefs->args[i].init >= 1;
+        if (ok) {
+            info.argDefs = *argDefs;
+        } else {
+            fprintf(stderr, "*** WARNING: def '%s' has malformed argument defs; it will "
+                    "take no arguments\n", def.name ? def.name : "?");
+        }
+    }
+
     addNodeDef(e, info, dlHandle);
     // Def registration changes the port/control metadata graph pollers join
     // by name (hot-reload), so force them to re-snapshot.
@@ -713,6 +736,7 @@ struct StaticPluginEntry {
     tzpl_BufferDefList bufs{0, nullptr};
     tzpl_TagList tags{0, nullptr};
     tzpl_SampleBankDefList banks{0, nullptr};
+    tzpl_ArgDefList argDefs{0, nullptr, nullptr, nullptr};
 };
 std::mutex gStaticPluginMutex;
 std::vector<StaticPluginEntry> gStaticPlugins;
@@ -734,6 +758,7 @@ void setStaticPlugins(tzpl_StaticPlugin const* const* table, int count) {
         if (p->loadBufferDefs) entry.bufs = p->loadBufferDefs();
         if (p->loadTags) entry.tags = p->loadTags();
         if (p->loadSampleBankDefs) entry.banks = p->loadSampleBankDefs();
+        if (p->loadArgDefs) entry.argDefs = p->loadArgDefs();
         if (!validSynthDefArrays(entry.def, &entry.bufs, &entry.tags, &entry.banks)) {
             fprintf(stderr, "*** ERROR: refusing malformed static plugin '%s'\n",
                     entry.def.name ? entry.def.name : "?");
@@ -749,7 +774,8 @@ void setStaticPlugins(tzpl_StaticPlugin const* const* table, int count) {
 int registerStaticPlugins(Engine* e) {
     std::lock_guard<std::mutex> lck(gStaticPluginMutex);
     for (StaticPluginEntry const& s : gStaticPlugins)
-        addSynthDef(e, s.def, nullptr, &s.bufs, &s.tags, &s.banks, s.plugin->swapSampleBank);
+        addSynthDef(e, s.def, nullptr, &s.bufs, &s.tags, &s.banks, s.plugin->swapSampleBank,
+                    &s.argDefs);
     return (int)gStaticPlugins.size();
 }
 
@@ -782,6 +808,13 @@ static void copyDefDesc(NodeDef const* def, DefDesc& out) {
     }
     out.voiced = info.voiced != 0;
     out.maxVoices = info.maxVoices;
+    out.args.clear();
+    for (int i = 0; i < info.argDefs.num_args; ++i)
+        out.args.push_back({info.argDefs.args[i].name, info.argDefs.args[i].init});
+    // A fixed-size voiced def takes its voice count (see newNode).
+    if (info.argDefs.num_args <= 0) {
+        if (int capacity = defVoiceCapacity(def)) out.args.push_back({"voices", capacity});
+    }
     for (int i = 0; i < info.num_buffers; ++i) {
         BufferInfo const& b = info.buffers[i];
         out.buffers.push_back({b.name ? b.name : "", b.type, b.bufID});
@@ -809,6 +842,26 @@ bool getDefDesc(Engine* e, const char* defName, DefDesc& out) {
     if (!def) return false;
     copyDefDesc(def, out);
     return true;
+}
+
+tzpl_SErr getDefDesc(Engine* e, const char* defName, std::span<i64 const> args, DefDesc& out) {
+    u64 hash = hash64(defName, kHashStart);
+    u32 bin = hash & kHashMask;
+
+    std::lock_guard<std::mutex> lck(e->nrt_lock_);
+    NodeDef* def = e->defs_[bin];
+    while (def) {
+        if (def->hash_ == hash && strcmp(def->info_.name, defName) == 0) break;
+        def = def->next_;
+    }
+    if (!def) return tzpl_errNodeDefNotFound;
+    NodeShape shape;
+    tzpl_SErr err = resolveNodeShape(def, args, shape);
+    if (err != tzpl_errNone) return err;
+    copyDefDesc(def, out);
+    for (size_t i = 0; i < out.ins.size(); ++i) out.ins[i].type.shape = shape.ins[i];
+    for (size_t i = 0; i < out.outs.size(); ++i) out.outs[i].type.shape = shape.outs[i];
+    return tzpl_errNone;
 }
 
 void listDefDescs(Engine* e, std::vector<DefDesc>& out) {
@@ -850,8 +903,11 @@ bool getGraphDesc(Engine* e, int silo, GraphDesc& out) {
         // copied content (a commit bumps it under the same lock's edits).
         out.generation = e->graphGeneration_.load(std::memory_order_acquire);
         out.nodes.reserve(s.shadow_.nodes.size());
-        for (auto const& [nodeID, defName] : s.shadow_.nodes)
+        for (auto const& [nodeID, defName] : s.shadow_.nodes) {
             out.nodes.push_back({nodeID, defName});
+            if (auto it = s.shadow_.nodeArgs.find(nodeID); it != s.shadow_.nodeArgs.end())
+                out.nodes.back().args = it->second;
+        }
         out.conns.reserve(s.shadow_.conns.size());
         for (ShadowConn const& c : s.shadow_.conns)
             out.conns.push_back({c.srcNode, c.srcPort, c.dstNode, c.dstPort});
@@ -1072,6 +1128,7 @@ struct ShadowEdit {
     ShadowConn conn{};
     i64 nodeID = 0;
     std::string defName;
+    std::vector<i64> args;   // AddNode: the node's arguments (may be empty)
 };
 using ShadowEdits = std::vector<ShadowEdit>;
 
@@ -1083,9 +1140,12 @@ static void commitShadowEdits(GraphShadow& sh, ShadowEdits const& edits) {
         switch (ed.op) {
             case ShadowEdit::AddNode:
                 sh.nodes[ed.nodeID] = ed.defName;
+                if (ed.args.empty()) sh.nodeArgs.erase(ed.nodeID);
+                else sh.nodeArgs[ed.nodeID] = ed.args;
                 break;
             case ShadowEdit::RemoveNode:
                 sh.nodes.erase(ed.nodeID);
+                sh.nodeArgs.erase(ed.nodeID);
                 break;
             case ShadowEdit::AddConn:
                 // Mirror ConnectCmd::doRT: no-op if either node is gone by
@@ -1139,6 +1199,7 @@ static void commitShadowEdits(GraphShadow& sh, ShadowEdits const& edits) {
                 std::erase_if(sh.nodes, [](auto const& kv) {
                     return kv.first != 0 && kv.first != 1;
                 });
+                sh.nodeArgs.clear();
                 std::erase_if(sh.conns, [](ShadowConn const& c) {
                     return !((c.srcNode == 0 || c.srcNode == 1) &&
                              (c.dstNode == 0 || c.dstNode == 1));
@@ -1231,17 +1292,6 @@ void sendCmds(Engine* e, Silo* s, Command* cmd) noexcept {
 // as the eager builders used to.
 // ----------------------------------------------------------------------------
 
-// The most voices a node of this def can play: the rows of its `notes` input,
-// capped by the def's maxVoices. 0 for a def that is not voiced.
-static int defVoiceCapacity(NodeDef const* def) {
-    NodeDefInfo const& info = def->info_;
-    if (!info.voiced) return 0;
-    int port = def->inputIndex("notes");
-    if (port < 0) return 0;
-    int rows = (int)info.ins[port].type.shape.dims[2];
-    return info.maxVoices > 0 ? std::min(info.maxVoices, rows) : rows;
-}
-
 static tzpl_SErr applyNewNode(Engine* e, Silo* s, CommandList& out,
                               ShadowEdits& edits,
                               char const* name, i64 nodeID,
@@ -1249,14 +1299,11 @@ static tzpl_SErr applyNewNode(Engine* e, Silo* s, CommandList& out,
     NodeDef* def = getNodeDef(e, name); // getNodeDef has its own lock.
     if (!def) return tzpl_errNodeDefNotFound;
 
-    // Instantiation arguments (see newNode): a voice count for a voiced def.
-    int voices = 0;
-    if (!args.empty()) {
-        int capacity = defVoiceCapacity(def);
-        if (args.size() > 1 || capacity == 0) return tzpl_errNotImplemented;
-        if (args[0] < 1 || args[0] > capacity) return tzpl_errResourceLimit;
-        voices = (int)args[0];
-    }
+    // Instantiation arguments (see newNode): the node's port shapes, and
+    // whether the def accepts them at all.
+    NodeShape shape;
+    tzpl_SErr shapeErr = resolveNodeShape(def, args, shape);
+    if (shapeErr != tzpl_errNone) return shapeErr;
 
     std::lock_guard<std::mutex> lck(e->nrt_lock_);
 
@@ -1265,14 +1312,14 @@ static tzpl_SErr applyNewNode(Engine* e, Silo* s, CommandList& out,
 
     Node* node = nullptr;
     try {
-        node = new Node(e, s, def, nodeID, voices);
+        node = new Node(e, s, def, nodeID, &shape);
     } catch (tzpl_SErr& err) {
         printf("newNode failed %d\n", err);
         return err;
     }
 
     out.add(new AddNodeCmd{node});
-    edits.push_back({ShadowEdit::AddNode, {}, nodeID, def->info_.name});
+    edits.push_back({ShadowEdit::AddNode, {}, nodeID, def->info_.name, shape.args});
     return tzpl_errNone;
 }
 

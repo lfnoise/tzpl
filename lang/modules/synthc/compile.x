@@ -205,3 +205,143 @@ async fn defSynthGraphChecked(g SignalGraph, synthName String, tags [String]) Re
 	}
 	Result<String, String>.ok(cpp)
 }
+
+
+---------------------------------------------------------------------------
+-- Defs with instantiation arguments
+--
+-- A def may take integer arguments when a node is made: a channel count, a
+-- voice count. The graph function receives them as plain Ints, so it uses
+-- them wherever a dimension goes:
+--
+--     defSynthArgs(fn(a [Int]) S {
+--         inlet("in", a[0] chansShape) lpf(control("freq", 20.0, 20000.0, 1000.0)) outlet("out")
+--     }, "lpfN", [("chans", 2)], [[1], [2], [4], [8]]) await;
+--
+--     newNode("lpfN", 100);          -- the default: 2 channels
+--     newNode("lpfN", 101, [8]);     -- 8 channels
+--
+-- `args` names each argument and gives its default. `variants` lists the
+-- argument tuples the def is built for (the defaults are added if absent).
+-- Each one is compiled as an ordinary def with those numbers written in, so
+-- it gets every optimisation; the plugin holds them all and newNode picks.
+-- Arguments outside the list are refused (tzpl_errNotImplemented).
+--
+-- Only port SHAPES may depend on the arguments: every variant must have the
+-- same ports, by name, element type and spec, and the same buffers.
+--
+-- The modes are defSynth's: compile and load; export a static plugin
+-- (TZPL_STATIC_PLUGIN_OUT); or, with no compiler, resolve a precompiled def
+-- by name.
+
+type GraphArgsFn = fn([Int]) S;
+
+-- The plugin source, or err.
+fn compileVariantsToCpp(synthFun GraphArgsFn, name String, args [(String, Int)],
+                        variants [[Int]], tags [String], staticPlugin Bool) Result<String, String> {
+	if (args isEmpty) { return Result<String, String>.err(name $ ": a def with arguments needs at least one"); }
+	var argNames [String] = [];
+	var defaults [Int] = [];
+	for (a : args) { argNames push!(a.0); defaults push!(a.1); }
+	var tuples [[Int]] = [];
+	for (t : variants) {
+		if (t length != args length) {
+			return Result<String, String>.err("%^: variant %^ has %^ arguments; the def takes %^"
+				fmt(name, t toString, t length, args length));
+		}
+		for (x : t) {
+			if (x < 1) { return Result<String, String>.err("%^: variant %^: an argument must be at least 1" fmt(name, t toString)); }
+		}
+		if (!(tuples contains(t))) { tuples push!(t); }
+	}
+	if (!(tuples contains(defaults))) { tuples push!(defaults); }
+	var defaultIdx = 0;
+	var k = 0;
+	while (k < tuples length) {
+		if (tuples[k] == defaults) { defaultIdx = k; }
+		k = k + 1;
+	}
+
+	var vs [VariantCode] = [];
+	k = 0;
+	while (k < tuples length) {
+		let t = tuples[k];
+		let vname = "%^_v%^" fmt(name, k);
+		let g = makeGraph(fn() S { synthFun(t) });
+		let ctx = g importGraph(vname, true, tags) analyzeForCodegen;
+		if (ctx.errors length > 0) {
+			var msg = "%^%^ analysis:" fmt(name, t toString);
+			for (e : ctx.errors) { msg = msg $ "\n  " $ e; }
+			return Result<String, String>.err(msg);
+		}
+		vs push!(genVariant(ctx, vname, 4));
+		k = k + 1;
+	}
+	-- Only shapes may differ.
+	let d = vs[defaultIdx];
+	k = 0;
+	while (k < vs length) {
+		let v = vs[k];
+		if (v.sig != d.sig) {
+			return Result<String, String>.err(
+				"%^: the ports of %^%^ differ from those of %^%^ in more than shape (a def's arguments may change port shapes only)"
+				fmt(name, name, tuples[k] toString, name, defaults toString));
+		}
+		if (v.hasBufs != d.hasBufs || v.hasBanks != d.hasBanks || v.voiced != d.voiced) {
+			return Result<String, String>.err(
+				"%^: %^%^ and %^%^ differ in buffers, sample banks or voicing"
+				fmt(name, name, tuples[k] toString, name, defaults toString));
+		}
+		k = k + 1;
+	}
+	Result<String, String>.ok(genVariantPlugin(name, staticPlugin, argNames, tuples, defaultIdx, vs))
+}
+
+fn defSynthArgsChecked(synthFun GraphArgsFn, synthName String, args [(String, Int)],
+                       variants [[Int]]) Future<Result<String, String>> =
+	defSynthArgsChecked(synthFun, synthName, args, variants, [String]());
+
+async fn defSynthArgsChecked(synthFun GraphArgsFn, synthName String, args [(String, Int)],
+                             variants [[Int]], tags [String]) Result<String, String> {
+	let allTags = mergeSynthTags(tags, defaultSynthTags());
+	match (getEnv("TZPL_STATIC_PLUGIN_OUT")) {
+		Option.some(dir): {
+			let cpp = compileVariantsToCpp(synthFun, synthName, args, variants, allTags, true) try;
+			let path = dir $ "/" $ synthName $ "_static.cpp";
+			if (!writeFile(path, cpp)) {
+				return Result<String, String>.err("exporting " $ synthName $ ": cannot write " $ path);
+			}
+			return Result<String, String>.ok(cpp);
+		}
+		Option.none: {}
+	}
+	if (!compilerAvailable()) {
+		if (ae.hasSynthDef(synthName)) { return Result<String, String>.ok(""); }
+		return Result<String, String>.err(
+			"defSynthArgs " $ synthName $ ": there is no C++ compiler on this platform and no "
+			$ "precompiled def of that name.");
+	}
+	let cpp = compileVariantsToCpp(synthFun, synthName, args, variants, allTags, false) try;
+	let err = writeCompileAndLoadAsync(synthName, cpp) await;
+	if (err length > 0) {
+		return Result<String, String>.err("compiling " $ synthName $ " (synthc) failed: " $ err);
+	}
+	Result<String, String>.ok(cpp)
+}
+
+-- As defSynth: panics on failure, resolves to the generated source.
+fn defSynthArgs(synthFun GraphArgsFn, synthName String, args [(String, Int)],
+                variants [[Int]]) Future<String> =
+	defSynthArgs(synthFun, synthName, args, variants, [String]());
+
+async fn defSynthArgs(synthFun GraphArgsFn, synthName String, args [(String, Int)],
+                      variants [[Int]], tags [String]) String {
+	match (defSynthArgsChecked(synthFun, synthName, args, variants, tags) await) {
+		ok(cpp): {
+			if (cpp isEmpty) { println(synthName $ ": using the precompiled def."); }
+			else { println("%^ compiled successfully (synthc, %^ variants)." fmt(synthName, variants length)); }
+			cpp
+		}
+		err(msg): { panic(msg); "" }
+	}
+}

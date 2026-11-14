@@ -80,6 +80,10 @@ struct NodeDefInfo
     SampleBankInfo* banks = nullptr;
     // From the optional plugin symbol "swapSampleBank".
     tzpl_SwapSampleBankFun swapSampleBank = nullptr;
+    // From the optional plugin symbol "loadArgDefs": instantiation arguments
+    // (num_args == 0: the def takes none). The ports above are then the
+    // def's ports at its default arguments.
+    tzpl_ArgDefList argDefs = {0, nullptr, nullptr, nullptr};
 };
 
 #if DEBUG_NODES
@@ -114,6 +118,29 @@ struct NodeDef {
 
 void addNodeDef(Engine* e, NodeDefInfo const& info, void* dlHandle = nullptr,
                 GraphDef* graph = nullptr);
+
+// What one node of a def is made with: the arguments given to newNode, with
+// defaults filled in, and the port shapes they give (resolveNodeShape).
+struct NodeShape {
+    std::vector<i64> args;      // one per argument of the def
+    std::vector<tzpl_Shape> ins, outs;   // one per port
+    // The def has "loadArgDefs": the plugin sizes the instance (its alloc).
+    bool sized = false;
+    // A voiced def without it: the node uses this many of the voices the
+    // plugin was built for (0 = all). It is the def's one argument.
+    int voices = 0;
+};
+
+// The most voices a node of this def can play at its default arguments: the
+// rows of its `notes` input, capped by the def's maxVoices. 0 if not voiced.
+int defVoiceCapacity(NodeDef const* def);
+
+// Work out a node's arguments and port shapes. Missing trailing arguments
+// take their defaults. Fails with errNotImplemented for more arguments than
+// the def takes, errResourceLimit for one below 1 (or, for a fixed-size
+// voiced def, above its voice count), or whatever the plugin's `shapes`
+// returns for arguments it does not accept. NRT; allocates.
+tzpl_SErr resolveNodeShape(NodeDef const* def, std::span<i64 const> args, NodeShape& out);
 void releaseNodeDef(Engine* e, NodeDef* def);
 // Newest def registered under `name` (superseded ones are behind it in the
 // chain), or nullptr. Takes nrt_lock_.
@@ -308,11 +335,13 @@ struct Node {
     // Voiced defs: the engine-side voice allocator and the `notes` input.
     NoteVoicer* voicer_ = nullptr;
     int notesPort_ = -1;
+    // The arguments this node was made with (defaults filled in).
+    std::vector<i64> args_;
 
     Node(Engine* e, Silo* silo, NodeDefInfo const& inInfo); // subnode
-    // `voices`: for a voiced def, how many of its voices this node uses
-    // (0 = all of them).
-    Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID, int voices = 0);
+    // `shape`: from resolveNodeShape; nullptr for the def's default
+    // arguments. Throws a tzpl_SErr on failure.
+    Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID, NodeShape const* shape = nullptr);
     ~Node();
 
     void init()   { if (funs.init)   { funs.init(synth); } }
@@ -339,7 +368,9 @@ struct Node {
     // `src` (an inner node's output) -- same buffers, same constness report.
     void borrowOutput(int k, OutPort const& src);
 
-    tzpl_SynthData* setupSynth(Engine* e, NodeDefInfo const& info);
+    // `shape`: the node's port shapes and arguments (nullptr: the def's own).
+    tzpl_SynthData* setupSynth(Engine* e, NodeDefInfo const& info,
+                               NodeShape const* shape = nullptr);
 };
 
 void deleteNodes(Node* node);

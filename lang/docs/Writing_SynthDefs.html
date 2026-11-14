@@ -1798,6 +1798,33 @@ spectralLowpass defSynth(<span class="hl-str">"spectralLowpass"</span>) <span cl
             The generated source is the string the future holds, and is also written to
             <code>~/tzpl-build/cpp/</code>, which helps when a synth does not sound as expected.</p>
 
+            <h3>One def, several sizes</h3>
+
+            <p>A def can take integer arguments when a node is made: a channel count, a voice
+            count. <code>defSynthArgs</code> passes them to the synth function as plain
+            <code>Int</code>s, to use wherever a dimension goes:</p>
+
+<pre><code><span class="hl-kw">let</span> gainN = <span class="hl-kw">fn</span>(a [Int]) S {
+    control(<span class="hl-str">"in"</span>, lspec(-1.0, 1.0, 0.0), a[0]) * control(<span class="hl-str">"gain"</span>, lspec(0.0, 4.0, 1.0)) |&gt; outlet
+};
+defSynthArgs(gainN, <span class="hl-str">"gainN"</span>, [(<span class="hl-str">"chans"</span>, 2)], [[1], [2], [4]]) <span class="hl-kw">await</span>;
+
+newNode(<span class="hl-str">"gainN"</span>, 100);                  <span class="cmt">-- the default: 2 channels</span>
+newNode(<span class="hl-str">"gainN"</span>, 101, [4]);             <span class="cmt">-- 4 channels</span>
+newNode(<span class="hl-str">"gainN"</span>, 102, [<span class="hl-str">"chans"</span>: 1]);    <span class="cmt">-- by name</span></code></pre>
+
+            <p>The third argument names each argument and gives its default. The fourth lists the
+            sizes the def is built for (the default is added if you leave it out). Each one is
+            compiled as an ordinary def with those numbers written in, so it is as fast as a def
+            written for that size; they all go into one plugin, and <code>newNode</code> picks.
+            A size that is not in the list is refused when the bundle is submitted.</p>
+
+            <p>The sizes may change the <em>shapes</em> of the def's inputs and outputs and
+            nothing else: every size must have the same ports, with the same names, element
+            types and specs. <code>defArgs(name)</code> lists a def's arguments, and
+            <code>defInputs(name, [4])</code> / <code>defOutputs(name, [4])</code> give its
+            ports at a size.</p>
+
             <h3>Tags</h3>
 
             <p>Tags are free-form category strings attached to a def

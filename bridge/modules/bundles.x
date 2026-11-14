@@ -38,7 +38,7 @@ const kInputImpulse = 2;         -- one sample, then back
 
 enum EngineCmd {
 	newNode(String, Int),                              -- defName, nodeID
-	newNodeArgs(String, Int, [Int]),                   -- defName, nodeID, args ([voices])
+	newNodeArgs(String, Int, [Int]),                   -- defName, nodeID, args
 	freeNode Int,                                      -- nodeID
 	freeAllNodes,
 	channelOffset Int,                                 -- offset
@@ -93,10 +93,18 @@ fn newNode(b Bundle, defName String, nodeID Int) Bundle {
 	b add(EngineCmd.newNode(defName, nodeID))
 }
 
--- With instantiation arguments: [voices] limits a voiced def's node to that
--- many of its voices.
+-- With instantiation arguments (a voice count, a channel count: see
+-- defArgs), by position or by name.
 fn newNode(b Bundle, defName String, nodeID Int, args [Int]) Bundle {
 	b add(EngineCmd.newNodeArgs(defName, nodeID, args))
+}
+
+fn newNode(b Bundle, defName String, nodeID Int, named [String: Int]) Bundle {
+	match (positionalArgs(defName, named)) {
+		some(args): b add(EngineCmd.newNodeArgs(defName, nodeID, args));
+		-- No def accepts a 0: the bundle fails when issued.
+		none: b add(EngineCmd.newNodeArgs(defName, nodeID, [0]));
+	}
 }
 
 fn freeNode(b Bundle, nodeID Int) Bundle {

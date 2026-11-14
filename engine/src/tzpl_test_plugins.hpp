@@ -62,6 +62,17 @@ void createVoicedTestNode(Engine* e);
 struct VTestReset { i64 sample; int voice; };
 extern std::vector<VTestReset> vtestResets;
 
+// vtestN: vtest whose voice count is an instantiation argument, `voices`
+// (default 4, at most 1000): notes {voices, 2}, out {voices}.
+void createVoicedArgsTestNode(Engine* e);
+
+// passN: out = in, f32, with two instantiation arguments: `chans` (default
+// 2) and `rows` (default 1). The port shape is a row of `chans`, or for
+// rows > 1 a rows x chans matrix. Refuses chans * rows > 64. A node with
+// chans = rows = 1 gets a different body (counted in passNMonoInstances).
+void createPassArgsNode(Engine* e);
+extern int passNMonoInstances;
+
 // rec: records every sample of its input (any shape, f32) into
 // recordings[name][channel], from its first processed block on; outputs a
 // mono 0 so it can be pulled into the graph by connecting it to Audio Out.

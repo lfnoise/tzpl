@@ -494,6 +494,47 @@ typedef struct tzpl_SharedInput {
 } tzpl_SharedInput;
 
 /* ---------------------------------------------------------------------------
+ * Instantiation arguments (optional): a def whose port shapes and state are
+ * sized by integers given when a node is made (newNode(def, id, args)): a
+ * voice count, a channel count. Delivered via the OPTIONAL plugin symbol
+ * "loadArgDefs" (the additive pattern of "loadBufferDefs"); a def without it
+ * takes no arguments.
+ *
+ * load() and tzpl_SynthFuns.alloc describe the def AT ITS DEFAULT ARGUMENTS,
+ * which is all a host that does not know this symbol sees. Only port SHAPES
+ * may depend on the arguments: the number of ports, their names, element
+ * types and specs are fixed per def. */
+
+/* One argument: a dimension (>= 1). There is no range: what is acceptable is
+ * whatever `shapes` accepts. */
+typedef struct tzpl_ArgDef {
+    const char* name;      /* "voices", "chans", ... */
+    int64_t init;          /* the value when not given */
+} tzpl_ArgDef;
+
+typedef struct tzpl_ArgDefList {
+    int num_args;
+    const tzpl_ArgDef* args;
+
+    /* The port shapes of an instance made with `args` (num_args of them,
+     * defaulted by the host, each >= 1). `ins` and `outs` arrive holding the
+     * def's static shapes, one per port in port order; overwrite those that
+     * depend on the arguments. Also the validator: return an error for
+     * arguments the def does not accept (a limit, a power of two, a relation
+     * between arguments, a value no body was compiled for). Pure: no
+     * allocation, callable any number of times, from any non-RT thread. */
+    tzpl_SErr (*shapes)(const int64_t* args, tzpl_Shape* ins, tzpl_Shape* outs);
+
+    /* Make an instance for `args` (which `shapes` accepted), in place of
+     * tzpl_SynthFuns.alloc. The plugin sets the instance's `funs` itself, so
+     * it may choose among compiled bodies. NULL on failure. */
+    struct tzpl_SynthData* (*alloc)(int32_t maxBlock, const int64_t* args);
+} tzpl_ArgDefList;
+
+/* Optional plugin symbol "loadArgDefs" */
+typedef tzpl_ArgDefList (*tzpl_LoadArgDefsFun)(void);
+
+/* ---------------------------------------------------------------------------
  * Static plugins: a def linked into the host instead of loaded from a dylib,
  * for platforms with no C++ compiler or no dlopen. A dylib exports its entry
  * points under fixed symbol names; a static plugin exports ONE symbol, a
@@ -510,6 +551,7 @@ typedef struct tzpl_StaticPlugin {
     tzpl_SwapSampleBankFun swapSampleBank;         /* optional */
     const tzpl_SharedInput** sharedInput;          /* optional: the plugin's pointer, for
                                                      the host to aim at its table */
+    tzpl_LoadArgDefsFun loadArgDefs;               /* optional */
 } tzpl_StaticPlugin;
 
 #ifdef __cplusplus

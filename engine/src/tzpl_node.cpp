@@ -243,6 +243,72 @@ int NodeDef::inputIndex(char const* name) const {
     return -1;
 }
 
+int defVoiceCapacity(NodeDef const* def) {
+    NodeDefInfo const& info = def->info_;
+    if (!info.voiced) return 0;
+    int port = def->inputIndex("notes");
+    if (port < 0) return 0;
+    int rows = (int)info.ins[port].type.shape.dims[2];
+    return info.maxVoices > 0 ? std::min(info.maxVoices, rows) : rows;
+}
+
+// A shape a port can have: no zero dimension, at most 65536 channels (the
+// rule validSynthDefArrays applies to a loaded def).
+static bool validPortShape(tzpl_Shape sh) {
+    constexpr u64 kMaxPortChans = 1 << 16;
+    if (!tzpl::validShape(sh)) return false;
+    u64 total = 1;
+    for (int d = 0; d < TZPL_MAX_RANK; ++d) {
+        if (sh.dims[d] > kMaxPortChans) return false;
+        total *= sh.dims[d];
+    }
+    return total <= kMaxPortChans;
+}
+
+static_assert(sizeof(i64) == sizeof(int64_t));
+
+tzpl_SErr resolveNodeShape(NodeDef const* def, std::span<i64 const> args, NodeShape& out) {
+    NodeDefInfo const& info = def->info_;
+    out = NodeShape{};
+    out.ins.resize(info.num_ins);
+    out.outs.resize(info.num_outs);
+    for (int i = 0; i < info.num_ins; ++i) out.ins[i] = info.ins[i].type.shape;
+    for (int i = 0; i < info.num_outs; ++i) out.outs[i] = info.outs[i].type.shape;
+
+    tzpl_ArgDefList const& ad = info.argDefs;
+    if (ad.num_args <= 0) {
+        // A fixed-size def. If voiced it has one argument, `voices`: how
+        // many of its voices the node uses.
+        if (args.empty()) return tzpl_errNone;
+        int capacity = defVoiceCapacity(def);
+        if (args.size() > 1 || capacity == 0) return tzpl_errNotImplemented;
+        if (args[0] < 1 || args[0] > capacity) return tzpl_errResourceLimit;
+        out.voices = (int)args[0];
+        out.args.assign(1, args[0]);
+        return tzpl_errNone;
+    }
+
+    if ((int)args.size() > ad.num_args) return tzpl_errNotImplemented;
+    out.sized = true;
+    out.args.resize(ad.num_args);
+    for (int i = 0; i < ad.num_args; ++i) {
+        out.args[i] = i < (int)args.size() ? args[i] : ad.args[i].init;
+        if (out.args[i] < 1) return tzpl_errResourceLimit;
+    }
+    tzpl_SErr err = ad.shapes(reinterpret_cast<int64_t const*>(out.args.data()), out.ins.data(), out.outs.data());
+    if (err != tzpl_errNone) return err;
+    for (tzpl_Shape sh : out.ins)  if (!validPortShape(sh)) return tzpl_errInternal;
+    for (tzpl_Shape sh : out.outs) if (!validPortShape(sh)) return tzpl_errInternal;
+    // The engine's voicer needs `notes` to stay {voices, 1 + params}.
+    if (info.voiced) {
+        int np = def->inputIndex("notes");
+        if (np >= 0 && (tzpl::rank(out.ins[np]) > 2
+                        || out.ins[np].dims[3] != info.ins[np].type.shape.dims[3]))
+            return tzpl_errInternal;
+    }
+    return tzpl_errNone;
+}
+
 //=============================================================================================
 #pragma mark NODE METHODS
 
@@ -257,15 +323,29 @@ Node::Node(Engine* e, Silo* silo, NodeDefInfo const& info)
     init();
 }
 
-tzpl_SynthData* Node::setupSynth(Engine* e, NodeDefInfo const& info) {
+tzpl_SynthData* Node::setupSynth(Engine* e, NodeDefInfo const& info, NodeShape const* shape) {
     funs = info.funs;
     int maxBlock = e->blockSize_;
 
-    tzpl_SynthData* synth = funs.alloc(maxBlock);
-    if (!synth) throw tzpl_errInternal;
+    tzpl_SynthData* synth;
+    if (shape && shape->sized) {
+        // The plugin sizes the instance and picks its body: the function
+        // table is the instance's, not the def's.
+        synth = info.argDefs.alloc(maxBlock, reinterpret_cast<int64_t const*>(shape->args.data()));
+        if (!synth) throw tzpl_errInternal;
+        if (!synth->funs.process || !synth->funs.free) {
+            // Without a free function the instance cannot be released.
+            throw tzpl_errInternal;
+        }
+        funs = synth->funs;
+    } else {
+        synth = funs.alloc(maxBlock);
+        if (!synth) throw tzpl_errInternal;
+        synth->funs = funs;
+    }
+    if (shape) args_ = shape->args;
     synth->engine = (tzpl_Engine*)e;
     synth->node = (tzpl_Node*)this;
-    synth->funs = funs;
     synth->num_ins = info.num_ins;
     synth->num_outs = info.num_outs;
     synth->maxBlock = maxBlock;
@@ -290,7 +370,8 @@ tzpl_SynthData* Node::setupSynth(Engine* e, NodeDefInfo const& info) {
         port.node_ = this;
         port.index_ = i;
         port.type_ = pi.type;
-        int n = tzpl::chans(pi.type.shape);
+        if (shape) port.type_.shape = shape->ins[i];
+        int n = tzpl::chans(port.type_.shape);
         port.chans_ = n;
         port.chanPtrs_ = new void*[n];
         port.ownBufs_ = new void*[n];
@@ -325,7 +406,8 @@ tzpl_SynthData* Node::setupSynth(Engine* e, NodeDefInfo const& info) {
         port.node_ = this;
         port.index_ = i;
         port.type_ = pi.type;
-        int n = tzpl::chans(pi.type.shape);
+        if (shape) port.type_.shape = shape->outs[i];
+        int n = tzpl::chans(port.type_.shape);
         port.chans_ = n;
         port.bufs_ = new void*[n];
         port.isConst_ = new u8[n]();
@@ -339,7 +421,7 @@ tzpl_SynthData* Node::setupSynth(Engine* e, NodeDefInfo const& info) {
     return synth;
 }
 
-Node::Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID, int voices)
+Node::Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID, NodeShape const* shape)
     : nodeID(nodeID), silo_(silo), def(def)
 {
 #if DEBUG_NODES
@@ -349,7 +431,17 @@ Node::Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID, int voices)
     if (def) def->refCount_++;
 
     NodeDefInfo& info = def->info_;
-    synth = setupSynth(e, info);
+    // A def with arguments is always built through them, so that a node made
+    // with none is the same as one made with every default spelled out.
+    NodeShape defaults;
+    if (!shape && info.argDefs.num_args > 0) {
+        tzpl_SErr err = resolveNodeShape(def, {}, defaults);
+        if (err != tzpl_errNone) { def->refCount_--; throw err; }
+        shape = &defaults;
+    }
+    int voices = shape ? shape->voices : 0;
+    bool sized = shape && shape->sized;
+    synth = setupSynth(e, info, shape);
     if (def->graph_) buildSubgraph(e, this);
 
     if (info.voiced) {
@@ -358,7 +450,9 @@ Node::Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID, int voices)
             InPort const& np = ins[notesPort_];
             int rows = (int)np.type_.shape.dims[2];
             int cols = (int)np.type_.shape.dims[3];
-            int maxVoices = info.maxVoices > 0 ? std::min(info.maxVoices, rows) : rows;
+            // A sized instance has as many voices as its `notes` has rows;
+            // the def's maxVoices is the count at the default arguments.
+            int maxVoices = (!sized && info.maxVoices > 0) ? std::min(info.maxVoices, rows) : rows;
             // A node may be limited to fewer voices than the plugin was
             // built for: the allocator then never uses the upper rows, which
             // stay at their defaults (gate 0), and the plugin skips them.

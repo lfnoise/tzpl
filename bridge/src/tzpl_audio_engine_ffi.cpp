@@ -358,7 +358,7 @@ static void ffi_clockTempo(ts::VM& vm, u16 dst, u16, u16 argBase) {
 
 // fn newNode(defName: String, nodeID: Int) -> Int
 // fn newNode(defName: String, nodeID: Int, args: [Int]) -> Int
-//   args: instantiation arguments (engine::newNode): [voices] for a voiced def.
+//   args: instantiation arguments (engine::newNode), by position.
 static void newNodeImpl(ts::VM& vm, u16 dst, u16 argBase, bool hasArgs) {
     const char* defName = regString(vm, argBase);
     auto nodeID = static_cast<engine::i64>(vm.reg(argBase + 1).i);
@@ -377,11 +377,9 @@ static void newNodeImpl(ts::VM& vm, u16 dst, u16 argBase, bool hasArgs) {
     tzpl_SErr err;
     if (hasArgs) {
         auto* arr = vm.reg(argBase + 2).o;
-        constexpr usize kMaxArgs = 8;
-        engine::i64 args[kMaxArgs];
-        usize n = std::min(ts::arraySize(arr), kMaxArgs);
-        for (usize i = 0; i < n; ++i) args[i] = ts::arrayGetInt(arr, i);
-        err = engine::newNode(defName, nodeID, std::span<engine::i64 const>(args, n));
+        std::vector<engine::i64> args;
+        for (usize i = 0, n = ts::arraySize(arr); i < n; ++i) args.push_back(ts::arrayGetInt(arr, i));
+        err = engine::newNode(defName, nodeID, args);
     } else {
         err = engine::newNode(defName, nodeID);
     }
@@ -894,13 +892,10 @@ static void ffi_defPortNames(ts::VM& vm, u16 dst, u16, u16 argBase) {
 // 1s), element type, hasSpec, spec lo / hi / init, warp, kind.
 // audio_engine.x (defInputs / defOutputs) turns these into DefPort structs.
 static constexpr int kDefPortFields = 12;
-static void ffi_defPortData(ts::VM& vm, u16 dst, u16, u16 argBase) {
-    engine::Engine* eng = getEngine(vm);
-    bool outs = vm.reg(argBase + 1).i != 0;
-    engine::DefDesc d;
+static ts::Obj* defPortDataArray(ts::VM& vm, engine::DefDesc const* d, bool outs) {
     auto* arr = new ts::PodArray<f64>(vm.arrayType(vm.floatType()));
-    if (eng && engine::getDefDesc(eng, regString(vm, argBase), d)) {
-        auto const& ports = outs ? d.outs : d.ins;
+    if (d) {
+        auto const& ports = outs ? d->outs : d->ins;
         arr->v.reserve(ports.size() * kDefPortFields);
         for (auto const& p : ports) {
             int rank = (int)p.type.shape.rank;
@@ -915,6 +910,51 @@ static void ffi_defPortData(ts::VM& vm, u16 dst, u16, u16 argBase) {
             arr->v.push_back((int)p.spec.warp);
             arr->v.push_back((int)p.spec.kind);
         }
+    }
+    return arr;
+}
+
+static void ffi_defPortData(ts::VM& vm, u16 dst, u16, u16 argBase) {
+    engine::Engine* eng = getEngine(vm);
+    bool outs = vm.reg(argBase + 1).i != 0;
+    engine::DefDesc d;
+    bool ok = eng && engine::getDefDesc(eng, regString(vm, argBase), d);
+    vm.reg(dst).o = defPortDataArray(vm, ok ? &d : nullptr, outs);
+}
+
+// fn defPortData(name String, outs Bool, args [Int]) [Float]
+// The same for a node made with instantiation arguments `args`; empty if
+// the def refuses them.
+static void ffi_defPortDataArgs(ts::VM& vm, u16 dst, u16, u16 argBase) {
+    engine::Engine* eng = getEngine(vm);
+    bool outs = vm.reg(argBase + 1).i != 0;
+    auto* in = vm.reg(argBase + 2).o;
+    std::vector<engine::i64> args;
+    for (usize i = 0, n = ts::arraySize(in); i < n; ++i) args.push_back(ts::arrayGetInt(in, i));
+    engine::DefDesc d;
+    bool ok = eng && engine::getDefDesc(eng, regString(vm, argBase), args, d) == tzpl_errNone;
+    vm.reg(dst).o = defPortDataArray(vm, ok ? &d : nullptr, outs);
+}
+
+// fn defArgNames(name String) [String]
+// fn defArgDefaults(name String) [Int]
+// The instantiation arguments newNode takes for the def, and their defaults.
+static void ffi_defArgNames(ts::VM& vm, u16 dst, u16, u16 argBase) {
+    engine::Engine* eng = getEngine(vm);
+    engine::DefDesc d;
+    auto* arr = new ts::ObjArray(vm.arrayType(vm.stringType()));
+    if (eng && engine::getDefDesc(eng, regString(vm, argBase), d)) {
+        for (auto const& a : d.args) arr->push(new ts::StringObj(a.name));
+    }
+    vm.reg(dst).o = arr;
+}
+
+static void ffi_defArgDefaults(ts::VM& vm, u16 dst, u16, u16 argBase) {
+    engine::Engine* eng = getEngine(vm);
+    engine::DefDesc d;
+    auto* arr = new ts::PodArray<i64>(vm.arrayType(vm.intType()));
+    if (eng && engine::getDefDesc(eng, regString(vm, argBase), d)) {
+        for (auto const& a : d.args) arr->v.push_back(a.init);
     }
     vm.reg(dst).o = arr;
 }
@@ -2236,6 +2276,9 @@ void registerAudioEngineFFI(ts::Compiler& compiler) {
     reg("hasSynthDef",      Bool, {String},                 ffi_hasSynthDef);
     reg("defPortNames",     StringArray, {String, Bool},    ffi_defPortNames);
     reg("defPortData",      FloatArray, {String, Bool},     ffi_defPortData);
+    reg("defPortData",      FloatArray, {String, Bool, IntArray}, ffi_defPortDataArgs);
+    reg("defArgNames",      StringArray, {String},          ffi_defArgNames);
+    reg("defArgDefaults",   IntArray, {String},             ffi_defArgDefaults);
 
     // Graph defs (subgraph nodes); graphdef.x is the front end.
     reg("defineGraphRaw",   Int, {String, StringArray, IntArray, IntArray, FloatArray,

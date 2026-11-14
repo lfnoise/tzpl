@@ -6347,13 +6347,13 @@ fn _sigType(sh Shape, t NumType, r Rate) String =
 	"{{{%^, %^, %^, %^}, %^}, %^, %^}" fmt(sh.dims[0], sh.dims[1], sh.dims[2], sh.dims[3],
 		sh.rank, _typeTag(t), _rateCode(r));
 
-fn _portDef(ctx Ctx, n NIdx, fallback String, sn Int) String {
+fn _portDef(ctx Ctx, n NIdx, fallback String, sn Int, withShape Bool = true) String {
 	let nm = match (ctx.kind[n]) {
 		inletK(name, _, _): name length == 0 ? "%^%^" fmt(fallback, sn) : name;
 		outletK(name, _):   name length == 0 ? "%^%^" fmt(fallback, sn) : name;
 		_: fallback;
 	};
-	let ty = _sigType(ctx.shape[n], ctx.typ[n], ctx.nrate[n]);
+	let ty = _sigType(withShape ? ctx.shape[n] : scalarShape(), ctx.typ[n], ctx.nrate[n]);
 	let spec = match (ctx.kind[n]) {
 		inletK(_, _, sp): match (sp) {
 			-- The ABI warp ordinal is the lang ControlWarp ordinal + 1 (0 is
@@ -6513,7 +6513,7 @@ fn _portSerial(ctx Ctx, n NIdx) Int = match (ctx.kind[n]) {
 -- mode they are file-local and the file exports one symbol instead, a
 -- tzpl_StaticPlugin named tzplp_<name> (genStaticPlugin), so any number of
 -- defs link into one binary.
-fn _entryLinkage() String = `cgStatic ? "static " : "extern \"C\" ";
+fn _entryLinkage() String = `cgVariant ? "" : (`cgStatic ? "static " : "extern \"C\" ");
 
 -- Static mode: the one exported symbol, pointing at the entry points this
 -- def has.
@@ -6529,9 +6529,14 @@ fn genStaticPlugin(ctx Ctx, name String) String {
 	s
 }
 
-fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false) String {
+fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false,
+          variant Bool = false) String {
 	-- Context dynamic vars (declared here so they exist before any gen call).
-	var `cgStatic Bool = staticPlugin;
+	var `cgStatic Bool = staticPlugin || variant;
+	-- One body of a def with instantiation arguments (genVariantPlugin): its
+	-- entry points are plain functions in the variant's namespace, and it
+	-- shares the plugin's one shared-input pointer.
+	var `cgVariant Bool = variant;
 	var `cgIndent Int = 1;
 	var `cgInInit Bool = false;
 	var `cgRoot Int = 0;
@@ -6642,7 +6647,7 @@ fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false) St
 
 	-- Shared-input pointer (mirrors the C++ genClass emission): exported so
 	-- the loader can repoint it at the engine's process-global table.
-	if (ctx _usesSharedInput) {
+	if (ctx _usesSharedInput && !variant) {
 		s = s $ "static tzpl_SharedInput tzpl_sharedInputFallback = {};\n";
 		s = s $ _entryLinkage() $ "tzpl_SharedInput const* tzpl_sharedInput = &tzpl_sharedInputFallback;\n\n";
 	}
@@ -6674,12 +6679,176 @@ fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false) St
 	s = s $ genLoadBufferDefs(ctx);
 	s = s $ genLoadSampleBankDefs(ctx);
 	s = s $ genLoadTags(ctx);
-	if (staticPlugin) { s = s $ genStaticPlugin(ctx, name); }
+	if (staticPlugin && !variant) { s = s $ genStaticPlugin(ctx, name); }
 	-- Channel map tables used by the code above go before the struct.
 	let tables = `cgTables join;
 	if (tables length > 0) {
 		let at = match (s indexOf("extern tzpl_SynthFuns ")) { some(k): k; none: 0; };
 		s = s substring(0, at) $ tables $ "\n" $ s substring(at, s length - at);
+	}
+	s
+}
+
+
+---------------------------------------------------------------------------
+-- Defs with instantiation arguments, as a set of variants
+--
+-- A def may take integer arguments when a node is made (a channel count, a
+-- voice count: newNode(def, id, args); "loadArgDefs" in the plugin ABI).
+-- Here such a def is a finite set of VARIANTS: the graph function is run
+-- once per argument tuple, and each result is compiled exactly as an
+-- ordinary def is, with every dimension a literal. The plugin holds all of
+-- them, each in its own namespace, and a small wrapper that picks one by
+-- the arguments. Arguments outside the set are refused.
+
+-- One compiled variant.
+struct VariantCode {
+	src String,         -- genCpp output, variant mode
+	sig String,         -- what must agree across variants: ports but for shape
+	numIns Int,
+	numOuts Int,
+	hasBufs Bool,
+	hasBanks Bool,
+	hasTags Bool,
+	usesShared Bool,
+	voiced Bool,
+}
+
+fn genVariant(ctx Ctx, vname String, simdWidth Int) VariantCode {
+	var sig = "";
+	for (n : ctx.inlets) { sig = sig $ _portDef(ctx, n, "in", _portSerial(ctx, n), false); }
+	sig = sig $ "--\n";
+	for (n : ctx.outlets) { sig = sig $ _portDef(ctx, n, "out", _portSerial(ctx, n), false); }
+	VariantCode {
+		src: genCpp(ctx, vname, simdWidth, false, true),
+		sig: sig,
+		numIns: ctx.inlets length,
+		numOuts: ctx.outlets length,
+		hasBufs: ctx.bufSerials length > 0,
+		hasBanks: ctx.bankSerials length > 0,
+		hasTags: ctx.tags length > 0,
+		usesShared: ctx _usesSharedInput,
+		voiced: ctx _voicerNodes length > 0,
+	}
+}
+
+fn variantNamespace(name String, k Int) String = "tzplv_%^_%^" fmt(name, k);
+
+-- The plugin source for def `name` from its variants. tuples[k] are the
+-- arguments of vs[k]; tuples[defaultIdx] are the defaults.
+fn genVariantPlugin(name String, staticPlugin Bool, argNames [String], tuples [[Int]],
+                    defaultIdx Int, vs [VariantCode]) String {
+	let link = staticPlugin ? "static " : "extern \"C\" ";
+	let nv = vs length;
+	let na = argNames length;
+	let dns = variantNamespace(name, defaultIdx);
+
+	-- Headers once, ahead of the namespaces.
+	var includes [String] = [];
+	var bodies [String] = [];
+	for (v : vs) {
+		var body = "";
+		for (line : v.src split("\n")) {
+			if (line startsWith("#include")) {
+				if (!(includes contains(line))) { includes push!(line); }
+			} else {
+				body = body $ line $ "\n";
+			}
+		}
+		bodies push!(body);
+	}
+	var s = "\n" $ includes join("\n") $ "\n\n";
+
+	var anyShared = false;
+	var anyBanks = false;
+	for (v : vs) {
+		if (v.usesShared) { anyShared = true; }
+		if (v.hasBanks) { anyBanks = true; }
+	}
+	if (anyShared) {
+		s = s $ "static tzpl_SharedInput tzpl_sharedInputFallback = {};\n";
+		s = s $ link $ "tzpl_SharedInput const* tzpl_sharedInput = &tzpl_sharedInputFallback;\n\n";
+	}
+
+	var k = 0;
+	while (k < nv) {
+		s = s $ "// ---- variant %^: %^(%^)\n" fmt(k, name, tuples[k] @ toString join(", "));
+		s = s $ "namespace %^ {\n%^\n} // namespace %^\n\n" fmt(variantNamespace(name, k), bodies[k], variantNamespace(name, k));
+		k = k + 1;
+	}
+
+	-- The variant table.
+	s = s $ "namespace {\n";
+	s = s $ "struct %^_Variants {\n\ttzpl_SynthDef defs[%^];\n\t%^_Variants() {\n" fmt(name, nv, name);
+	k = 0;
+	while (k < nv) {
+		s = s $ "\t\tdefs[%^] = %^::load();\n" fmt(k, variantNamespace(name, k));
+		k = k + 1;
+	}
+	s = s $ "\t}\n};\n";
+	s = s $ "%^_Variants const& %^_variants() { static %^_Variants v; return v; }\n" fmt(name, name, name);
+	s = s $ "const int64_t %^_variantArgs[%^][%^] = {\n" fmt(name, nv, na);
+	for (t : tuples) { s = s $ "\t{%^},\n" fmt(t @ toString join(", ")); }
+	s = s $ "};\n";
+	s = s $ "int %^_findVariant(const int64_t* a) {\n" fmt(name);
+	s = s $ "\tfor (int k = 0; k < %^; ++k) {\n\t\tbool same = true;\n" fmt(nv);
+	s = s $ "\t\tfor (int i = 0; i < %^; ++i) same = same && a[i] == %^_variantArgs[k][i];\n" fmt(na, name);
+	s = s $ "\t\tif (same) return k;\n\t}\n\treturn -1;\n}\n";
+	s = s $ "} // namespace\n\n";
+
+	s = s $ "static tzpl_SErr %^_shapes(const int64_t* a, tzpl_Shape* ins, tzpl_Shape* outs) {\n" fmt(name);
+	s = s $ "\tint k = %^_findVariant(a);\n\tif (k < 0) return tzpl_errNotImplemented;\n" fmt(name);
+	s = s $ "\ttzpl_SynthDef const& d = %^_variants().defs[k];\n" fmt(name);
+	s = s $ "\tfor (int i = 0; i < d.num_ins; ++i) ins[i] = d.ins[i].type.shape;\n";
+	s = s $ "\tfor (int i = 0; i < d.num_outs; ++i) outs[i] = d.outs[i].type.shape;\n";
+	s = s $ "\treturn tzpl_errNone;\n}\n\n";
+
+	s = s $ "static tzpl_SynthData* %^_allocArgs(int32_t maxBlock, const int64_t* a) {\n" fmt(name);
+	s = s $ "\tint k = %^_findVariant(a);\n\tif (k < 0) return nullptr;\n" fmt(name);
+	s = s $ "\ttzpl_SynthDef const& d = %^_variants().defs[k];\n" fmt(name);
+	s = s $ "\ttzpl_SynthData* p = d.funs.alloc(maxBlock);\n\tif (p) p->funs = d.funs;\n\treturn p;\n}\n\n";
+
+	if (!staticPlugin) { s = s $ "extern \"C\" int64_t tzpl_abi_version = TZPL_PLUGIN_ABI_VERSION;\n\n"; }
+	-- load(): the def at its default arguments.
+	s = s $ link $ "tzpl_SynthDef load() {\n\ttzpl_SynthDef def = %^_variants().defs[%^];\n" fmt(name, defaultIdx);
+	s = s $ "\tdef.name = \"%^\";\n\treturn def;\n}\n\n" fmt(name);
+	s = s $ link $ "tzpl_ArgDefList loadArgDefs() {\n\tstatic const tzpl_ArgDef args[] = {\n";
+	var i = 0;
+	while (i < na) {
+		s = s $ "\t\t{\"%^\", %^},\n" fmt(argNames[i], tuples[defaultIdx][i]);
+		i = i + 1;
+	}
+	s = s $ "\t};\n\ttzpl_ArgDefList list = {%^, args, %^_shapes, %^_allocArgs};\n\treturn list;\n}\n\n" fmt(na, name, name);
+
+	-- Buffers, sample banks and tags are the default variant's: they are
+	-- addressed by id, so every variant must declare the same ones.
+	let dv = vs[defaultIdx];
+	if (dv.hasBufs) { s = s $ link $ "tzpl_BufferDefList loadBufferDefs() { return %^::loadBufferDefs(); }\n\n" fmt(dns); }
+	if (dv.hasBanks) { s = s $ link $ "tzpl_SampleBankDefList loadSampleBankDefs() { return %^::loadSampleBankDefs(); }\n\n" fmt(dns); }
+	if (dv.hasTags) { s = s $ link $ "tzpl_TagList loadTags() { return %^::loadTags(); }\n\n" fmt(dns); }
+	if (anyBanks) {
+		-- The instance says which variant it is by its process function.
+		s = s $ link $ "tzpl_SampleBank* swapSampleBank(tzpl_SynthData* p, int64_t bankID, tzpl_SampleBank* newBank) {\n";
+		k = 0;
+		while (k < nv) {
+			if (vs[k].hasBanks) {
+				s = s $ "\tif (p->funs.process == %^_variants().defs[%^].funs.process) return %^::swapSampleBank(p, bankID, newBank);\n"
+					fmt(name, k, variantNamespace(name, k));
+			}
+			k = k + 1;
+		}
+		s = s $ "\treturn newBank;\n}\n\n";
+	}
+
+	if (staticPlugin) {
+		s = s $ "extern \"C\" const tzpl_StaticPlugin tzplp_%^ = {\n" fmt(name);
+		s = s $ "\tTZPL_PLUGIN_ABI_VERSION,\n\tload,\n";
+		s = s $ "\t%^,\n" fmt(dv.hasBufs ? "loadBufferDefs" : "nullptr");
+		s = s $ "\t%^,\n" fmt(dv.hasBanks ? "loadSampleBankDefs" : "nullptr");
+		s = s $ "\t%^,\n" fmt(dv.hasTags ? "loadTags" : "nullptr");
+		s = s $ "\t%^,\n" fmt(anyBanks ? "swapSampleBank" : "nullptr");
+		s = s $ "\t%^,\n" fmt(anyShared ? "&tzpl_sharedInput" : "nullptr");
+		s = s $ "\tloadArgDefs,\n};\n";
 	}
 	s
 }

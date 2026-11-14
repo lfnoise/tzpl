@@ -67,11 +67,18 @@ enum Err {
 
 -- Nodes (bundled commands):
 --   newNode(def, id)            a node of def `def`
---   newNode(def, id, [voices])  a voiced def's node limited to `voices` of the
---                               voices the plugin was built for (1 .. its
---                               maximum). The bundle fails with
---                               errResourceLimit outside that range, and with
---                               errNotImplemented for a def that is not voiced.
+--   newNode(def, id, [4])       with instantiation arguments, by position:
+--                               integers that size the node (a voice count,
+--                               a channel count). defArgs(def) lists what a
+--                               def takes; missing ones take their defaults.
+--   newNode(def, id, ["voices": 4])   the same, by name.
+--                               A voiced def always takes `voices`: a plugin
+--                               built for a fixed maximum limits the node to
+--                               that many of its voices. The bundle fails
+--                               with errNotImplemented for more arguments
+--                               than the def takes or a combination it has
+--                               no body for, errResourceLimit for a value
+--                               out of range.
 
 -- Input values (block engine: synths have no controls; every parameter is
 -- an input, and an unconnected input holds a value). Address the input by
@@ -239,12 +246,13 @@ struct DefPort {
     init Float,
 }
 
-fn _defPorts(def String, outs Bool) [DefPort] {
-    let names = defPortNames(def, outs);
-    let data = defPortData(def, outs);
+fn _defPorts(def String, outs Bool) [DefPort] =
+    _defPortsFrom(defPortNames(def, outs), defPortData(def, outs));
+
+fn _defPortsFrom(names [String], data [Float]) [DefPort] {
     var ports = [DefPort]();
     var i = 0;
-    while (i < names length) {
+    while (i < names length && (i + 1) * 12 <= data length) {
         let at = i * 12;
         let rank = data[at] toInt;
         var dims = [Int]();
@@ -261,3 +269,54 @@ fn _defPorts(def String, outs Bool) [DefPort] {
 
 fn defInputs(def String) [DefPort] = _defPorts(def, false);
 fn defOutputs(def String) [DefPort] = _defPorts(def, true);
+
+-- The ports of a node made with instantiation arguments `args` (their
+-- shapes may depend on them). Empty if the def refuses the arguments.
+fn defInputs(def String, args [Int]) [DefPort] =
+    _defPortsFrom(defPortNames(def, false), defPortData(def, false, args));
+fn defOutputs(def String, args [Int]) [DefPort] =
+    _defPortsFrom(defPortNames(def, true), defPortData(def, true, args));
+
+-- The instantiation arguments newNode takes for a def, in order, each with
+-- its default. Empty for a def that takes none.
+struct DefArg {
+    name String,
+    init Int,
+}
+
+fn defArgs(def String) [DefArg] {
+    let names = defArgNames(def);
+    let inits = defArgDefaults(def);
+    var out = [DefArg]();
+    var i = 0;
+    while (i < names length) { out push!(DefArg { names[i], inits[i] }); i = i + 1; }
+    out
+}
+
+-- Arguments given by name, as the positional list newNode takes. Ones not
+-- named take their defaults. none (with the reason printed) for a name the
+-- def does not have.
+fn positionalArgs(def String, named [String: Int]) Option<[Int]> {
+    let names = defArgNames(def);
+    var out = defArgDefaults(def);
+    for (k : named keys) {
+        var at = -1;
+        var i = 0;
+        while (i < names length) { if (names[i] == k) { at = i; } i = i + 1; }
+        if (at < 0) {
+            println("def '" $ def $ "' has no argument named '" $ k $ "'"
+                $ (names isEmpty ? " (it takes none)" : " (it takes: " $ names join(", ") $ ")"));
+            return Option<[Int]>.none;
+        }
+        out[at] = named[k] unwrap;
+    }
+    Option.some(out)
+}
+
+fn newNode(def String, id Int, named [String: Int]) Int {
+    match (positionalArgs(def, named)) {
+        some(args): newNode(def, id, args);
+        -- No def accepts a 0: the bundle is refused when submitted.
+        none: newNode(def, id, [0]);
+    }
+}

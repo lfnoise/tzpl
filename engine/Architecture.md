@@ -358,6 +358,35 @@ generates its table from `-DTZPL_STATIC_PLUGINS_DIR=<dir>` (`app/CMakeLists.txt`
 that directory come from running any def-defining script with `TZPL_STATIC_PLUGIN_OUT=<dir>`.
 `integration-tests/static_plugins_e2e.sh` exercises the whole path.
 
+### Instantiation Arguments
+
+A def may take integer arguments when a node is made: `newNode(def, id, args)`. Each is a
+dimension (a voice count, a channel count) that sizes the node's ports and the plugin's state.
+
+A plugin that takes them exports the optional symbol `loadArgDefs` (a `tzpl_ArgDefList` in the
+plugin ABI; `tzpl_StaticPlugin` has the same entry). It gives each argument's name and default
+and two functions:
+
+- `shapes(args, ins, outs)`: the port shapes for those arguments. It is also the validator, so
+  there are no ranges in the ABI: it returns an error for arguments the def does not accept.
+- `alloc(maxBlock, args)`: makes the instance, in place of `tzpl_SynthFuns.alloc`. The plugin
+  sets the instance's function table itself, so it may pick among compiled bodies.
+
+`load()` and `funs.alloc` describe the def at its default arguments, which is all an engine
+without this symbol sees. Only port shapes may depend on the arguments.
+
+In `applyNewNode`, `resolveNodeShape` fills in defaults, calls `shapes` and checks the result
+as a loaded def's ports are checked. `Node::setupSynth` then builds the ports from those shapes
+(the one place shapes are read from a def), allocates through the plugin's `alloc`, and takes
+the node's function table from the instance. Everything after that (connect, broadcasting, the
+sort, `replaceNode`, the voicer) reads the node's own ports, so it needs no change. The node
+keeps its arguments (`Node::args_`), the topology shadow records them (`LiveNodeDesc::args`),
+and `getDefDesc(e, name, args, out)` gives the ports for any arguments.
+
+synthc builds such a def as a set of variants (`defSynthArgs`): the graph function is run once
+per argument tuple and each result compiled as an ordinary def, all into one plugin whose
+`shapes` and `alloc` look the tuple up. See `devplans/DYNAMIC_SHAPE_ABI.md`.
+
 ### Signal Types and Type Checking
 
 Connections require type compatibility:
@@ -627,7 +656,9 @@ Silo tasks reach the same operations without a bundle (`rtNoteOn`, `rtNoteOff`,
 uses only that many of the def's voices (1 .. its maximum). The allocator is built with the
 smaller count, so the upper rows of `notes` are never written and the plugin skips those
 voices as idle. A plugin is compiled for a maximum; this picks a count per node without
-another plugin. See `devplans/DYNAMIC_SHAPE_STUDY.md`.
+another plugin. This is what a voiced def *without* `loadArgDefs` does with its one argument,
+`voices`; a def with it sizes its voices itself (Instantiation Arguments, §4), and
+`newNode(def, id, [4])` means four voices either way.
 
 ## 8. Threading Model
 
@@ -708,7 +739,8 @@ The bridge also registers native `_wireN` / `_gainN` defs (and shaped forms such
 - `defineGraph(e, GraphDefDesc, errMsg)` — register a graph def; its nodes are subgraph nodes (§6b).
 - `copyNodeDefs(from, to)` — give a new engine (an NRT render) the same defs (graph defs are re-defined there).
 - `listNodeDefs` / `getDefDesc` / `listDefDescs` — `DefDesc` lists inputs (with shape and
-  spec), outputs, buffers, sample banks, `voiced` and `maxVoices`.
+  spec), outputs, buffers, sample banks, `voiced`, `maxVoices` and the instantiation arguments.
+  `getDefDesc(e, name, args, out)` gives the ports of a node made with `args`.
 - `listPluginFiles` / `getPluginFileDesc` — find and describe plugin files without loading them.
 - `graphGeneration(e)` / `getGraphDesc(e, silo, out)` — the topology shadow (graph view).
 

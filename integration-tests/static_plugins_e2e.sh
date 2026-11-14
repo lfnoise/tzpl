@@ -30,11 +30,13 @@ fail() { echo "FAIL $1"; FAILED=1; }
 echo "== 1. export =="
 TZPL_STATIC_PLUGIN_OUT="$SRC" "$HOST_APP" --nogui "${MODS[@]}" "$SCRIPT" >"$WORK/export.log" 2>&1 || true
 ls "$SRC"
-for d in fxEcho fxFilter spShared ksPluck; do
+for d in fxEcho fxFilter spShared ksPluck spGainN; do
     [ -f "$SRC/${d}_static.cpp" ] || fail "export wrote no ${d}_static.cpp"
 done
 grep -q 'extern "C" const tzpl_StaticPlugin tzplp_fxEcho' "$SRC/fxEcho_static.cpp" \
     || fail "fxEcho_static.cpp exports no tzplp_fxEcho"
+grep -q 'extern "C" const tzpl_StaticPlugin tzplp_spGainN' "$SRC/spGainN_static.cpp" \
+    || fail "spGainN_static.cpp exports no tzplp_spGainN"
 if grep -q '^extern "C" tzpl_SynthDef load' "$SRC/fxEcho_static.cpp"; then
     fail "fxEcho_static.cpp still exports the fixed dylib entry names"
 fi
@@ -59,8 +61,8 @@ for run in ref static; do
     grep -E '^(PASS|FAIL) ' "$WORK/$run.log" | sed -E "s/^(PASS|FAIL) /&[$run] /" || true
     grep -q '^FAIL ' "$WORK/$run.log" && FAILED=1
 done
-[ "$(grep -c '^PASS ' "$WORK/ref.log")" -eq 4 ] || fail "[ref] expected 4 script checks"
-[ "$(grep -c '^PASS ' "$WORK/static.log")" -eq 5 ] || fail "[static] expected 5 script checks"
+[ "$(grep -c '^PASS ' "$WORK/ref.log")" -eq 5 ] || fail "[ref] expected 5 script checks"
+[ "$(grep -c '^PASS ' "$WORK/static.log")" -eq 6 ] || fail "[static] expected 6 script checks"
 grep -q "using the precompiled def" "$WORK/static.log" || fail "[static] defSynth did not use the precompiled defs"
 grep -q "compiled successfully" "$WORK/static.log" && fail "[static] something was compiled at run time"
 if [ -n "$(ls -A "$WORK/empty-build")" ]; then fail "[static] the plugin build dir was written to"; fi
@@ -93,7 +95,7 @@ check('both renders have samples (%d, %d)' % (len(a), len(b)), len(a) > 4096 and
 tail = a[4096:]
 check('the reference is not silent (peak %.4f)' % max(abs(v) for v in tail), max(abs(v) for v in tail) > 0.05)
 mean = sum(tail) / len(tail)
-check('the shared-input def contributes its DC (mean %.4f, want about 0.125)' % mean, abs(mean - 0.125) < 0.02)
+check('the shared-input defs contribute their DC (mean %.4f, want about 0.175)' % mean, abs(mean - 0.175) < 0.02)
 diff = max((abs(x - y) for x, y in zip(a, b)), default=1.0)
 check('static build is sample-identical to the dylib build (max diff %g)' % diff, diff == 0.0)
 sys.exit(1 if failures else 0)

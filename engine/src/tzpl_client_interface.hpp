@@ -170,7 +170,10 @@ void addSynthDef(Engine* e, tzpl_SynthDef const& def, void* dlHandle = nullptr,
                  tzpl_BufferDefList const* bufs = nullptr,
                  tzpl_TagList const* tags = nullptr,
                  tzpl_SampleBankDefList const* banks = nullptr,
-                 tzpl_SwapSampleBankFun swapSampleBank = nullptr);
+                 tzpl_SwapSampleBankFun swapSampleBank = nullptr,
+                 // Instantiation arguments ("loadArgDefs"). nullptr: read the
+                 // symbol from dlHandle, if there is one.
+                 tzpl_ArgDefList const* argDefs = nullptr);
 
 // Static plugins (tzpl_StaticPlugin in the plugin ABI): defs linked into the
 // host, for platforms with no compiler or no dlopen. setStaticPlugins names
@@ -251,6 +254,12 @@ struct SampleBankDesc {
     i64 bankID = 0;
 };
 
+// One instantiation argument of a def: a dimension, and its default.
+struct ArgDesc {
+    std::string name;
+    i64 init = 1;
+};
+
 struct DefDesc {
     std::string name;
     std::vector<PortDesc> ins;
@@ -260,10 +269,16 @@ struct DefDesc {
     std::vector<std::string> tags;  // embedded category tags (may be empty)
     bool voiced = false;            // has a "notes" input driven by the voicer
     int maxVoices = 0;
+    // The arguments newNode takes for this def (see newNode). The ports
+    // above are those of a node made with every argument at its default.
+    std::vector<ArgDesc> args;
 };
 
 // Copy the full metadata of def `defName`. Returns false if no such def.
 bool getDefDesc(Engine* e, const char* defName, DefDesc& out);
+// The same for a node made with `args`: its ports have the shapes those
+// arguments give. Fails as newNode would for arguments the def refuses.
+tzpl_SErr getDefDesc(Engine* e, const char* defName, std::span<i64 const> args, DefDesc& out);
 
 // Copy metadata for all non-superseded defs, sorted by name.
 void listDefDescs(Engine* e, std::vector<DefDesc>& out);
@@ -276,6 +291,9 @@ void listDefDescs(Engine* e, std::vector<DefDesc>& out);
 struct LiveNodeDesc {
     i64 nodeID = 0;
     std::string defName;
+    // The arguments the node was made with (empty: none). Its ports are
+    // getDefDesc(e, defName, args, ...).
+    std::vector<i64> args;
 };
 
 struct ConnDesc {
@@ -380,14 +398,20 @@ void sendCommand(Command* cmd);
 // until either go() or sched() are called.
 // create or free nodes.
 tzpl_SErr newNode(const char* defName, i64 nodeID);
-// With instantiation arguments: integers that size this node. Today one is
-// understood: for a voiced def, args[0] is the number of voices this node
-// uses, 1 .. the def's maximum (a compiled plugin is built for a maximum; a
-// node limited to fewer never plays the rest, and the plugin skips idle
-// voices). The bundle is refused with tzpl_errNotImplemented if the def takes
-// no such argument (not voiced, or more than one given) and with
-// tzpl_errResourceLimit if the count is outside 1 .. the maximum.
-// See devplans/DYNAMIC_SHAPE_STUDY.md (Tier 0).
+// With instantiation arguments: integers that size this node -- a voice
+// count, a channel count (the plugin symbol "loadArgDefs"; DefDesc::args
+// lists what a def takes). Missing trailing arguments take their defaults,
+// so newNode(def, id) is every default. The node's ports have the shapes the
+// arguments give (getDefDesc with args). The bundle is refused with
+// tzpl_errNotImplemented for more arguments than the def takes, with
+// tzpl_errResourceLimit for one below 1, and with whatever the plugin
+// answers for arguments it does not accept.
+//
+// A voiced def WITHOUT "loadArgDefs" takes one argument all the same,
+// `voices`, 1 .. the def's maximum: the plugin was built for a maximum, and
+// a node limited to fewer never plays the rest (the plugin skips idle
+// voices). So newNode(def, id, [4]) means four voices either way.
+// See devplans/DYNAMIC_SHAPE_ABI.md.
 tzpl_SErr newNode(const char* defName, i64 nodeID, std::span<i64 const> args);
 tzpl_SErr freeNode(i64 nodeID);
 tzpl_SErr freeAllNodes();
