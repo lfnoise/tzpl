@@ -380,6 +380,15 @@ void sendCommand(Command* cmd);
 // until either go() or sched() are called.
 // create or free nodes.
 tzpl_SErr newNode(const char* defName, i64 nodeID);
+// With instantiation arguments: integers that size this node. Today one is
+// understood: for a voiced def, args[0] is the number of voices this node
+// uses, 1 .. the def's maximum (a compiled plugin is built for a maximum; a
+// node limited to fewer never plays the rest, and the plugin skips idle
+// voices). The bundle is refused with tzpl_errNotImplemented if the def takes
+// no such argument (not voiced, or more than one given) and with
+// tzpl_errResourceLimit if the count is outside 1 .. the maximum.
+// See devplans/DYNAMIC_SHAPE_STUDY.md (Tier 0).
+tzpl_SErr newNode(const char* defName, i64 nodeID, std::span<i64 const> args);
 tzpl_SErr freeNode(i64 nodeID);
 tzpl_SErr freeAllNodes();
 

@@ -73,3 +73,15 @@ newNode("sinosc", 508);
 "direct map setInput err: %^ (expect 0)" fmt(508 setInput(['freq: 330.0, 'amp: 0.1])) println;
 freeNode(508);
 "direct map go err: %^ (expect 0)" fmt(go(0)) println;
+
+-- A voiced def's node limited to some of its voices: newNode(def, id, [voices]).
+-- The built-in "voicer" def has 32.
+let limited = bundle() newNode("voicer", 509, [4]) freeNode(509);
+println(limited toString);
+"voice limit err: %^ (expect 0)" fmt(limited go(0)) println;
+"too many voices err: %^ (expect nonzero)" fmt(bundle() newNode("voicer", 510, [64]) go(0)) println;
+"unvoiced def with a voice count err: %^ (expect nonzero)" fmt(bundle() newNode("sinosc", 510, [2]) go(0)) println;
+begin();
+newNode("voicer", 511, [1]);
+freeNode(511);
+"direct voice limit err: %^ (expect 0)" fmt(go(0)) println;

@@ -623,6 +623,11 @@ as input-stage steps at the command's sample:
 Silo tasks reach the same operations without a bundle (`rtNoteOn`, `rtNoteOff`,
 `rtNoteSetParams`), at the task's wake time.
 
+**Per-node voice limit.** `newNode(def, id, args)` with `args[0] = voices` gives a node that
+uses only that many of the def's voices (1 .. its maximum). The allocator is built with the
+smaller count, so the upper rows of `notes` are never written and the plugin skips those
+voices as idle. A plugin is compiled for a maximum; this picks a count per node without
+another plugin. See `devplans/DYNAMIC_SHAPE_STUDY.md`.
 
 ## 8. Threading Model
 

@@ -38,6 +38,7 @@ const kInputImpulse = 2;         -- one sample, then back
 
 enum EngineCmd {
 	newNode(String, Int),                              -- defName, nodeID
+	newNodeArgs(String, Int, [Int]),                   -- defName, nodeID, args ([voices])
 	freeNode Int,                                      -- nodeID
 	freeAllNodes,
 	channelOffset Int,                                 -- offset
@@ -90,6 +91,12 @@ fn copy(b Bundle) Bundle { Bundle { cmds: b.cmds copy } }
 
 fn newNode(b Bundle, defName String, nodeID Int) Bundle {
 	b add(EngineCmd.newNode(defName, nodeID))
+}
+
+-- With instantiation arguments: [voices] limits a voiced def's node to that
+-- many of its voices.
+fn newNode(b Bundle, defName String, nodeID Int, args [Int]) Bundle {
+	b add(EngineCmd.newNodeArgs(defName, nodeID, args))
 }
 
 fn freeNode(b Bundle, nodeID Int) Bundle {
@@ -230,6 +237,7 @@ fn noteSetParams(b Bundle, node Int, noteID Int, firstParam Int, params [Float],
 fn _issue(c EngineCmd) Int {
 	match (c) {
 		newNode(def, id)                  : newNode(def, id);
+		newNodeArgs(def, id, args)        : newNode(def, id, args);
 		freeNode(id)                      : freeNode(id);
 		freeAllNodes                      : freeAllNodes();
 		channelOffset(off)                : channelOffset(off);
@@ -311,6 +319,7 @@ fn _fmtFloats(a [Float]) String {
 fn toString(c EngineCmd) String {
 	match (c) {
 		newNode(def, id)                  : "newNode(\"%^\", %^)" fmt(def, id);
+		newNodeArgs(def, id, args)        : "newNode(\"%^\", %^, %^)" fmt(def, id, args toString);
 		freeNode(id)                      : "freeNode(%^)" fmt(id);
 		freeAllNodes                      : "freeAllNodes()";
 		channelOffset(off)                : "channelOffset(%^)" fmt(off);

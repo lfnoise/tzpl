@@ -339,7 +339,7 @@ tzpl_SynthData* Node::setupSynth(Engine* e, NodeDefInfo const& info) {
     return synth;
 }
 
-Node::Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID)
+Node::Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID, int voices)
     : nodeID(nodeID), silo_(silo), def(def)
 {
 #if DEBUG_NODES
@@ -359,6 +359,10 @@ Node::Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID)
             int rows = (int)np.type_.shape.dims[2];
             int cols = (int)np.type_.shape.dims[3];
             int maxVoices = info.maxVoices > 0 ? std::min(info.maxVoices, rows) : rows;
+            // A node may be limited to fewer voices than the plugin was
+            // built for: the allocator then never uses the upper rows, which
+            // stay at their defaults (gate 0), and the plugin skips them.
+            if (voices > 0) maxVoices = std::min(maxVoices, voices);
             voicer_ = new NoteVoicer(maxVoices, cols - 1);
             if (info.noteDefaults) {
                 // Every row starts at the column defaults (gate column 0).

@@ -1231,11 +1231,32 @@ void sendCmds(Engine* e, Silo* s, Command* cmd) noexcept {
 // as the eager builders used to.
 // ----------------------------------------------------------------------------
 
+// The most voices a node of this def can play: the rows of its `notes` input,
+// capped by the def's maxVoices. 0 for a def that is not voiced.
+static int defVoiceCapacity(NodeDef const* def) {
+    NodeDefInfo const& info = def->info_;
+    if (!info.voiced) return 0;
+    int port = def->inputIndex("notes");
+    if (port < 0) return 0;
+    int rows = (int)info.ins[port].type.shape.dims[2];
+    return info.maxVoices > 0 ? std::min(info.maxVoices, rows) : rows;
+}
+
 static tzpl_SErr applyNewNode(Engine* e, Silo* s, CommandList& out,
                               ShadowEdits& edits,
-                              char const* name, i64 nodeID) {
+                              char const* name, i64 nodeID,
+                              std::span<i64 const> args = {}) {
     NodeDef* def = getNodeDef(e, name); // getNodeDef has its own lock.
     if (!def) return tzpl_errNodeDefNotFound;
+
+    // Instantiation arguments (see newNode): a voice count for a voiced def.
+    int voices = 0;
+    if (!args.empty()) {
+        int capacity = defVoiceCapacity(def);
+        if (args.size() > 1 || capacity == 0) return tzpl_errNotImplemented;
+        if (args[0] < 1 || args[0] > capacity) return tzpl_errResourceLimit;
+        voices = (int)args[0];
+    }
 
     std::lock_guard<std::mutex> lck(e->nrt_lock_);
 
@@ -1244,7 +1265,7 @@ static tzpl_SErr applyNewNode(Engine* e, Silo* s, CommandList& out,
 
     Node* node = nullptr;
     try {
-        node = new Node(e, s, def, nodeID);
+        node = new Node(e, s, def, nodeID, voices);
     } catch (tzpl_SErr& err) {
         printf("newNode failed %d\n", err);
         return err;
@@ -1714,11 +1735,13 @@ struct NewNodeOp : BundleOp
 {
     std::string defName_;
     i64 nodeID_;
+    std::vector<i64> args_;
 
-    NewNodeOp(char const* defName, i64 nodeID) : defName_(defName), nodeID_(nodeID) {}
+    NewNodeOp(char const* defName, i64 nodeID, std::span<i64 const> args = {})
+        : defName_(defName), nodeID_(nodeID), args_(args.begin(), args.end()) {}
 
     tzpl_SErr apply(Engine* e, Silo* s, CommandList& out, ShadowEdits& edits) override {
-        return applyNewNode(e, s, out, edits, defName_.c_str(), nodeID_);
+        return applyNewNode(e, s, out, edits, defName_.c_str(), nodeID_, args_);
     }
 };
 
@@ -2025,6 +2048,12 @@ bool clockQuery(Engine* e, int clock, f64 targetBeat,
 tzpl_SErr newNode(const char* name, i64 nodeID) {
     if (!tBundle.engine) return tzpl_errNoActiveBundle;
     tBundle.add(new NewNodeOp(name, nodeID));
+    return tzpl_errNone;
+}
+
+tzpl_SErr newNode(const char* name, i64 nodeID, std::span<i64 const> args) {
+    if (!tBundle.engine) return tzpl_errNoActiveBundle;
+    tBundle.add(new NewNodeOp(name, nodeID, args));
     return tzpl_errNone;
 }
 

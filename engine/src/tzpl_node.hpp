@@ -310,7 +310,9 @@ struct Node {
     int notesPort_ = -1;
 
     Node(Engine* e, Silo* silo, NodeDefInfo const& inInfo); // subnode
-    Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID);
+    // `voices`: for a voiced def, how many of its voices this node uses
+    // (0 = all of them).
+    Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID, int voices = 0);
     ~Node();
 
     void init()   { if (funs.init)   { funs.init(synth); } }

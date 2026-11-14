@@ -357,7 +357,9 @@ static void ffi_clockTempo(ts::VM& vm, u16 dst, u16, u16 argBase) {
 // ---------------------------------------------------------------------------
 
 // fn newNode(defName: String, nodeID: Int) -> Int
-static void ffi_newNode(ts::VM& vm, u16 dst, u16, u16 argBase) {
+// fn newNode(defName: String, nodeID: Int, args: [Int]) -> Int
+//   args: instantiation arguments (engine::newNode): [voices] for a voiced def.
+static void newNodeImpl(ts::VM& vm, u16 dst, u16 argBase, bool hasArgs) {
     const char* defName = regString(vm, argBase);
     auto nodeID = static_cast<engine::i64>(vm.reg(argBase + 1).i);
     // The bundle is validated at submit, where the failure surfaces as a bare
@@ -372,7 +374,17 @@ static void ffi_newNode(ts::VM& vm, u16 dst, u16, u16 argBase) {
                 "which waits for an in-flight compile)\n", defName);
         }
     }
-    tzpl_SErr err = engine::newNode(defName, nodeID);
+    tzpl_SErr err;
+    if (hasArgs) {
+        auto* arr = vm.reg(argBase + 2).o;
+        constexpr usize kMaxArgs = 8;
+        engine::i64 args[kMaxArgs];
+        usize n = std::min(ts::arraySize(arr), kMaxArgs);
+        for (usize i = 0; i < n; ++i) args[i] = ts::arrayGetInt(arr, i);
+        err = engine::newNode(defName, nodeID, std::span<engine::i64 const>(args, n));
+    } else {
+        err = engine::newNode(defName, nodeID);
+    }
     // Record nodeID -> def name for the live engine so ui.control(node, name)
     // can look up the def's control specs. (Bundles are validated at submit,
     // so a failed go() can leave a stale entry; lookups re-validate anyway.)
@@ -384,6 +396,9 @@ static void ffi_newNode(ts::VM& vm, u16 dst, u16, u16 argBase) {
     }
     returnErr(vm, dst, err, __func__);
 }
+
+static void ffi_newNode(ts::VM& vm, u16 dst, u16, u16 argBase) { newNodeImpl(vm, dst, argBase, false); }
+static void ffi_newNodeArgs(ts::VM& vm, u16 dst, u16, u16 argBase) { newNodeImpl(vm, dst, argBase, true); }
 
 // fn freeNode(nodeID: Int) -> Int
 static void ffi_freeNode(ts::VM& vm, u16 dst, u16, u16 argBase) {
@@ -2154,6 +2169,7 @@ void registerAudioEngineFFI(ts::Compiler& compiler) {
 
     // Node operations (rtSafe — queued via command bundling)
     reg("newNode",          Int, {String, Int},    ffi_newNode,       true);
+    reg("newNode",          Int, {String, Int, IntArray}, ffi_newNodeArgs, true);
     reg("freeNode",         Int, {Int},            ffi_freeNode,      true);
     reg("freeAllNodes",     Int, {},               ffi_freeAllNodes,  true);
     reg("channelOffset",    Int, {Int},            ffi_channelOffset, true);

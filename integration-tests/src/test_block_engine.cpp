@@ -708,6 +708,50 @@ void testVoices() {
     }
 }
 
+// newNode with a voice count: a node limited to fewer voices than its def
+// was built for (devplans/DYNAMIC_SHAPE_STUDY.md, Tier 0).
+void testVoiceLimit() {
+    for (int limit : {1, 2, 4}) {
+        gCase = std::format("voice limit {}", limit);
+        Rig r(64, 100);
+        addRec(r, "rec", tzpl::shapeRow(4), 10);
+        i64 args[1] = {limit};
+        check(r.now([&] { newNode("vtest", 11, args); connect({11, 0}, {10, 0}); }) == tzpl_errNone,
+              "newNode with a voice count");
+        // Four notes, 10 samples apart, each still held when the next starts.
+        f32 p[1] = {100.f};
+        for (int k = 0; k < 4; ++k) r.at(20. + 10. * k, [&] { noteOn(11, k + 1, 1, p); });
+        r.renderTo(300);
+        check(vtestResets.size() == 4, std::format("four notes start, got {}", vtestResets.size()));
+        bool within = true;
+        for (auto const& v : vtestResets) within = within && v.voice < limit;
+        check(within, "every note lands on a voice below the limit (stealing when full)");
+        for (int v = 0; v < 4; ++v) {
+            bool sounded = false;
+            for (int k = 0; k < 300; ++k) sounded = sounded || rec("rec", v)[k] != 0.f;
+            check(sounded == (v < limit), std::format("voice {} {}", v, v < limit ? "sounds" : "stays silent"));
+        }
+        if (limit == 4) {
+            // the limit equal to the def's maximum is the default behaviour
+            bool distinct = vtestResets.size() == 4;
+            for (int a = 0; distinct && a < 4; ++a)
+                for (int b = a + 1; b < 4; ++b) distinct = distinct && vtestResets[a].voice != vtestResets[b].voice;
+            check(distinct, "four notes on four voices");
+        }
+    }
+    {
+        gCase = "voice limit errors";
+        Rig r(64, 64);
+        i64 zero[1] = {0}, five[1] = {5}, two[2] = {2, 2}, one[1] = {1};
+        check(r.now([&] { newNode("vtest", 11, five); }) == tzpl_errResourceLimit, "more voices than the def has");
+        check(r.now([&] { newNode("vtest", 11, zero); }) == tzpl_errResourceLimit, "zero voices");
+        check(r.now([&] { newNode("vtest", 11, two); }) == tzpl_errNotImplemented, "a second argument");
+        check(r.now([&] { newNode("counter", 11, one); }) == tzpl_errNotImplemented, "an argument for an unvoiced def");
+        check(r.e->silos_[0].nrt_getNode(11) == nullptr, "a refused bundle makes no node");
+        check(r.now([&] { newNode("vtest", 11, std::span<i64 const>{}); }) == tzpl_errNone, "no arguments is the plain form");
+    }
+}
+
 // A silo task scheduler stand-in: one task that plays a note at its wake time.
 struct FakeTasks {
     f64 wake;
@@ -1098,6 +1142,27 @@ void testSubgraphs() {
         check(ok, std::format("resetVoice forwarded at 20 (v0) and 26 (v1); got {} resets", vtestResets.size()));
     }
     {
+        // A voiced subgraph limited to two voices, like any voiced def.
+        gCase = "subgraph voice limit";
+        Rig r(64, 100);
+        addRec(r, "rec", tzpl::shapeRow(4), 10);
+        GraphDefDesc d;
+        d.name = "vsub";
+        d.nodes = {"vtest"};
+        d.inlets = {{"notes", {{0, 0}}}};
+        d.outlets = {{"out", 0, 0}};
+        check(defineGraph(r.e, d) == tzpl_errNone, "defineGraph vsub");
+        i64 two[1] = {2};
+        check(r.now([&] { newNode("vsub", 11, two); connect({11, 0}, {10, 0}); }) == tzpl_errNone,
+              "a voiced subgraph takes a voice count");
+        f32 p[1] = {1.f};
+        for (int k = 0; k < 4; ++k) r.at(20. + 10. * k, [&] { noteOn(11, k + 1, 1, p); });
+        r.renderTo(200);
+        bool upper = false;
+        for (int k = 0; k < 200; ++k) upper = upper || rec("rec", 2)[k] != 0.f || rec("rec", 3)[k] != 0.f;
+        check(!upper, "voices 2 and 3 never sound");
+    }
+    {
         gCase = "subgraph definition errors";
         Rig r(64, 64);
         createAddOpNode(r.e);
@@ -1159,6 +1224,7 @@ int main(int argc, char** argv) {
     testCycles();
     testEditOrders();
     testVoices();
+    testVoiceLimit();
     testTasks();
     testSilosTapsLimiter();
     testSubgraphs();

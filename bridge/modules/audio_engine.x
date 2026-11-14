@@ -65,6 +65,14 @@ enum Err {
     errRegionOutOfRange,
 }
 
+-- Nodes (bundled commands):
+--   newNode(def, id)            a node of def `def`
+--   newNode(def, id, [voices])  a voiced def's node limited to `voices` of the
+--                               voices the plugin was built for (1 .. its
+--                               maximum). The bundle fails with
+--                               errResourceLimit outside that range, and with
+--                               errNotImplemented for a def that is not voiced.
+
 -- Input values (block engine: synths have no controls; every parameter is
 -- an input, and an unconnected input holds a value). Address the input by
 -- port index or by name; give one value or an array, which broadcasts
