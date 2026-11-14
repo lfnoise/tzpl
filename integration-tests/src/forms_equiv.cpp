@@ -10,7 +10,8 @@
 //  - no non-finite sample where the reference has none.
 // Block forms differ from the plain recurrence by rounding only.
 //
-// Inputs: an input with a spec holds its init value (isConst = 1); any other
+// Inputs: an input with a spec holds its init value (isConst = 1), channel c
+// scaled by 1 + 0.07 c where that stays in range (not in --zero); any other
 // input is a sum of three sines per channel (60 Hz to 3 kHz), except a voiced
 // synth's notes, whose rows hold the defaults with voice 0's gate on from the
 // first sample (resetVoice). In the equivalence run every voice plays, row r
@@ -161,6 +162,7 @@ struct Instance {
 };
 
 bool gAllVoices = false;   // every voice plays (the equivalence run)
+bool gSpreadControls = true;   // a control's channels differ (not in --zero: its references reshape them)
 
 // Fills block b of every input of `in` (the same values for any instance).
 void fillInputs(Instance& in, int b) {
@@ -182,7 +184,10 @@ void fillInputs(Instance& in, int b) {
                     v = col == 0 ? ((row == 0 || gAllVoices) ? 1.0 : 0.0)
                                  : (gAllVoices ? d * (1 + 0.07 * row) : d);
                 } else if (pd.hasSpec) {
-                    v = pd.spec.init;
+                    // a control of several channels: each its own value, so
+                    // that per-channel parameters are told apart
+                    v = gSpreadControls ? pd.spec.init * (1 + 0.07 * c) : pd.spec.init;
+                    if (v < pd.spec.lo || v > pd.spec.hi) v = pd.spec.init;
                 } else {
                     double t = double(b * kBlock + i);
                     v = 0;
@@ -341,6 +346,7 @@ int main(int argc, char** argv) {
         gAllVoices = true;
         return timeAll(argv[2], argc > 3 ? argv[3] : nullptr);
     }
+    if (argc >= 3 && std::string_view(argv[1]) == "--zero") gSpreadControls = false;
     if (argc >= 3 && std::string_view(argv[1]) == "--zero") return zeroAll(argv[2], argc > 3 ? argv[3] : nullptr);
     if (argc < 3) {
         std::println(stderr, "usage: forms_equiv AUTO_BUILD_DIR SERIAL_BUILD_DIR [name-substring]");

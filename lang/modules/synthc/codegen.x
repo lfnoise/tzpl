@@ -2074,6 +2074,13 @@ fn _isDynPort(ctx Ctx, x NIdx) Bool = `cgDynVoices && ctx.notesInlets contains(x
 fn _isDynVoicer(ctx Ctx, x NIdx) Bool =
 	`cgDynVoices && match (ctx.kind[x]) { voicerK(_): true; _: false; };
 fn _dynPer(ctx Ctx, x NIdx) Int = ctx.chans[x] // ctx _voicerMaxVoices(ctx _voicerNodes[0]);
+-- An outlet fed by the voicer itself: a channel per voice.
+fn _isDynOut(ctx Ctx, x NIdx) Bool =
+	`cgDynVoices && match (ctx.kind[x]) { outletK(_, _): ctx _isDynVoicer(ctx.ins[x][0]); _: false; };
+
+-- The serial (port index) of the voicer's `notes` input.
+fn _pgNotesSnRaw(ctx Ctx) Int =
+	ctx.notesInlets length == 0 ? -1 : match (ctx.kind[ctx.notesInlets[0]]) { inletK(_, sn, _): sn; _: -1; };
 
 -- A port's channel count as the host sees it.
 fn _chansS(ctx Ctx, x NIdx) String =
@@ -3019,7 +3026,7 @@ fn genLoop(ctx Ctx, loopIdx Int) String {
 	-- loop_antecedents is an unordered_set; both sides sort ascending to match).
 	var ante [String] = [];
 	for (a : loop.antecedents sort) { ante push!(a toString); }
-	let voicerLoop = ctx _isDynVoicer(ctx.trees[loop.trees[0]].root);
+	let voicerLoop = ctx _isDynVoicer(ctx.trees[loop.trees[0]].root) || ctx _isDynOut(ctx.trees[loop.trees[0]].root);
 	var s = "\n" $ _tabs(`cgIndent) $ "// LOOP %^ [%^] %^ %^\n"
 		fmt(padLeft(loop.serial toString, 2), ante join(" "), loop.rate rateStr,
 		    voicerLoop ? "voices x %^" fmt(ctx _dynPer(ctx.trees[loop.trees[0]].root)) : loop.chans toString);
@@ -3127,6 +3134,13 @@ fn genLoop(ctx Ctx, loopIdx Int) String {
 		code = code $ genTree(ctx, loop.trees[0], "0");
 	} else if (loop.chans == 1) {
 		for (t : loop.trees) { code = code $ genTree(ctx, t, "0"); }
+	} else if (ctx _isDynOut(ctx.trees[loop.trees[0]].root)) {
+		-- the voices to their own channels of an output port
+		code = code $ _tabs(`cgIndent) $ "for (usize i = 0; i < (usize)p->nv * %^; ++i) {\n"
+			fmt(ctx _dynPer(ctx.trees[loop.trees[0]].root));
+		var `cgIndent Int = `cgIndent + 1;
+		for (t : loop.trees) { code = code $ genTree(ctx, t, "i"); }
+		code = code $ _tabs(`cgIndent - 1) $ "}\n";
 	} else {
 		let simdW = ctx _loopSimdWidth(loop);
 		if (simdW > 0) {
@@ -6149,6 +6163,7 @@ fn _portRowsLoop(ctx Ctx, region [Int], delays [DelayInfo], body String) String 
 			for (e : ctx.trees[t].exprs) { match (ctx.kind[e]) { delayVarReadK(_, _): { return ""; } _: {} } }
 		}
 	}
+	for (x : ctx.outlets) { if (ctx _isDynOut(x)) { return ""; } }
 	for (x : ctx.inlets $ ctx.outlets) {
 		if (!(ctx _directPort(x))) { continue; }
 		let used = match (ctx.kind[x]) {
@@ -6569,20 +6584,27 @@ fn _portDef(ctx Ctx, n NIdx, fallback String, sn Int, withShape Bool = true) Str
 		dims[MAX_RANK - 2] = `cgDynDefault;
 		psh = Shape { dims: dims, rank: psh.rank };
 	}
+	if (ctx _isDynOut(n)) {
+		var dims = psh.dims copy;
+		dims[MAX_RANK - psh.rank] = `cgDynDefault;
+		psh = Shape { dims: dims, rank: psh.rank };
+	}
 	let ty = _sigType(withShape ? psh : scalarShape(), ctx.typ[n], ctx.nrate[n]);
 	let spec = match (ctx.kind[n]) {
-		inletK(_, _, sp): match (sp) {
-			-- The ABI warp ordinal is the lang ControlWarp ordinal + 1 (0 is
-			-- tzpl_cwNone); `param` carries the step size of the step warp.
-			some(is): "1, {%^, %^, %^, %^, (tzpl_ControlWarp)%^, (tzpl_ControlKind)%^}"
-				fmt(ftosF64(is.spec.lo), ftosF64(is.spec.hi), ftosF64(is.spec.init),
-				    ftosF64(is.spec.warp _warpStepSize), is.spec.warp ordinal + 1, is.kind ordinal);
-			none: "0, {}";
-		};
+		inletK(_, _, sp): _specText(sp);
 		_: "0, {}";
 	};
 	"\t\t{\"%^\", %^, %^},\n" fmt(nm, ty, spec)
 }
+
+fn _specText(sp Option<InletSpec>) String = match (sp) {
+	-- The ABI warp ordinal is the lang ControlWarp ordinal + 1 (0 is
+	-- tzpl_cwNone); `param` carries the step size of the step warp.
+	some(is): "1, {%^, %^, %^, %^, (tzpl_ControlWarp)%^, (tzpl_ControlKind)%^}"
+		fmt(ftosF64(is.spec.lo), ftosF64(is.spec.hi), ftosF64(is.spec.init),
+		    ftosF64(is.spec.warp _warpStepSize), is.spec.warp ordinal + 1, is.kind ordinal);
+	none: "0, {}";
+};
 
 -- Warp payload (step size for .step; 0.0 otherwise) for spec emission.
 fn _warpStepSize(w ControlWarp) Float {
@@ -6646,12 +6668,18 @@ fn genLoad(ctx Ctx, name String) String {
 -- sets the rows of `notes`; it is the validator too.
 fn _genLoadArgDefsDyn(ctx Ctx, name String) String {
 	if (!`cgDynVoices) { return ""; }
-	var at = 0;
-	var k = 0;
-	while (k < ctx.inlets length) { if (ctx.inlets[k] == ctx.notesInlets[0]) { at = k; } k = k + 1; }
-	var s = "static tzpl_SErr %^_shapes(const int64_t* a, tzpl_Shape* ins, tzpl_Shape* outs) {\n\t(void)outs;\n" fmt(name);
-	s = s $ "\tif (a[0] * %^ > 65536) return tzpl_errResourceLimit;\n" fmt(`cgNotesCols);
-	s = s $ "\tins[%^].dims[%^] = (uint32_t)a[0];\n\treturn tzpl_errNone;\n}\n\n" fmt(at, MAX_RANK - 2);
+	let sn = ctx _pgNotesSnRaw;
+	var s = "static tzpl_SErr %^_shapes(const int64_t* a, tzpl_Shape* ins, tzpl_Shape* outs) {\n\t(void)ins; (void)outs;\n" fmt(name);
+	var widest = `cgNotesCols;
+	for (x : ctx.outlets) { if (ctx _isDynOut(x)) { widest = widest max(ctx _dynPer(x)); } }
+	s = s $ "\tif (a[0] * %^ > 65536) return tzpl_errResourceLimit;\n" fmt(widest);
+	s = s $ "\tins[%^].dims[%^] = (uint32_t)a[0];\n" fmt(sn, MAX_RANK - 2);
+	for (x : ctx.outlets) {
+		if (ctx _isDynOut(x)) {
+			s = s $ "\touts[%^].dims[%^] = (uint32_t)a[0];\n" fmt(_portSerial(ctx, x), MAX_RANK - ctx.shape[x].rank);
+		}
+	}
+	s = s $ "\treturn tzpl_errNone;\n}\n\n";
 	s = s $ _entryLinkage() $ "tzpl_ArgDefList loadArgDefs() {\n\tstatic const tzpl_ArgDef args[] = { {\"voices\", %^} };\n" fmt(`cgDynDefault);
 	s = s $ "\ttzpl_ArgDefList list = {1, args, %^_shapes, (tzpl_SynthData* (*)(int32_t, const int64_t*))%^_allocArgs};\n\treturn list;\n}\n\n" fmt(name, name);
 	s

@@ -12,6 +12,9 @@
 -- and to an AoS def (control flow in the voice) with 5 voices, val 1.0 -> 5,
 -- and a def with two channels a voice (val, val / 2) with 6 voices, val 10
 -- -> 60 left, 30 right.
+-- "vout" does not sum its voices: an output channel per voice. A node of 3
+-- voices holds notes of 0.0001, 0.0002 and 0.0003; "total3" sums its three
+-- channels  ->  0.0006.
 import audio_engine.*;
 import synthdef.*;
 import synthc.compile.*;
@@ -31,9 +34,15 @@ fn dcvAoS() S { voicer(4, fn() S { let g = gate(); (g > 0) pause(fn() S { val() 
 -- uses the count as a number: no run-time voices
 fn pairs() S { voicer(4, fn() S { val() * gate() }) reshape([-1, 2]) sum(0) |> outlet }
 
+-- the voices not summed: a channel a voice
+fn vout() S { voicer(4, fn() S { val() * gate() }, 0.0) |> outlet }
+fn total3() S { inlet(FLOAT32, 3, "in") sum |> outlet }
+
 check("define dcv", defSynthVoicesChecked(dcv, "dcv") await isOk);
 check("define dcv2", defSynthVoicesChecked(dcv2, "dcv2") await isOk);
 check("define dcvAoS", defSynthVoicesChecked(dcvAoS, "dcvAoS") await isOk);
+check("define vout", defSynthVoicesChecked(vout, "vout") await isOk);
+defSynth(total3, "total3") await;
 println("-- the next definition is refused, with a reason --");
 let r = defSynthVoicesChecked(pairs, "pairs") await;
 match (r) { err(msg): println(msg); ok(_): {} }
@@ -44,6 +53,8 @@ check("dcv takes voices, default 4", args length == 1 && args[0].name == "voices
 check("notes has a row per voice", defInputs("dcv")[0].shape == [4, 2]
       && defInputs("dcv", [16])[0].shape == [16, 2] && defInputs("dcv", [3])[0].shape == [3, 2]);
 check("the output does not change", defOutputs("dcv", [16])[0].shape isEmpty && defOutputs("dcv2", [16])[0].shape == [2]);
+check("a voicer straight to an outlet has a channel a voice",
+      defOutputs("vout")[0].shape == [4] && defOutputs("vout", [3])[0].shape == [3] && defInputs("vout", [3])[0].shape == [3, 2]);
 check("too many voices are refused", defInputs("dcv", [40000]) isEmpty);
 
 safetyLimiter(false);
@@ -55,6 +66,8 @@ newNode("dcvAoS", 103, [5]);
 newNode("dcv2", 104, [6]);
 for (n : [100, 101, 102, 103]) { connect(n, 0, 0, 0); }
 connect(104, 0, 0, 0);
+newNode("vout", 105, [3]); newNode("total3", 106);
+connect(105, 0, 106, 0); connect(106, 0, 0, 0);
 check("the bundle is accepted", sched(0) == 0);
 
 begin();
@@ -65,6 +78,7 @@ for (k : (1..6)) {
     noteOn(103, k, [1.0]);
     noteOn(104, k, [10.0]);
 }
+for (k : (1..3)) { noteOn(105, k, [0.0001 * k]); }
 check("the notes are accepted", sched(0) == 0);
 
 println("-- the next bundle is refused --");

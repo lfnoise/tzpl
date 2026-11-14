@@ -1765,3 +1765,338 @@ GRAPH 1
 GROUP 0 sources [notes[0]] per-voice nodes [2]
 GROUP 1 sources [notes[2]] per-voice nodes [1]
 -- CYCLES
+
+SYNTH voice_out
+-- PORTS
+IN 0 notes f32 4x2
+OUT 0 out f32 4
+-- SORTED EXPRS
+      0    1 [                ]  0  1 Const    None      f32     1 0.0f
+      1    3 [                ]  0  2 Audio    FanOut    f64     1 delay_fix_read(1)
+      2    2 [1               ]  1  0 Init     Sink      f32     0 delay_init
+      3    0 [                ]  0  1 Block    Input     f32     1 noteParam(freq@1)
+      4    4 [0               ]  1  1 Block    None      f64     1 cast_f64
+      5    5 [                ]  0  1 Init     None      f32     1 sd
+      6    6 [5               ]  1  1 Init     Rate      f64     1 cast_f64
+      7    7 [4 6             ]  2  1 Block    Rate      f64     1 *
+      8    8 [3 7             ]  2  2 Audio    FanOut    f64     1 +
+      9    9 [8               ]  1  1 Audio    None      f64     1 floor
+     10   10 [8 9             ]  2  1 Audio    None      f64     1 -
+     11   11 [10              ]  1  0 Audio    Sink      f64     1 delay_write
+     12   17 [                ]  0  2 Block    Input     f32     1 noteParam(gate@0)
+     13   25 [                ]  0  1 Const    None      f32     1 0.01f
+     14   23 [                ]  0  1 Const    None      f32     1 100.0f
+     15   18 [                ]  0  1 Init     None      f32     1 fs
+     16   24 [23 18           ]  2  1 Init     None      f32     1 /
+     17   26 [25 24           ]  2  1 Init     Rate      f32     1 pow
+     18   29 [17              ]  1  1 Block    Rate      f32     1 -
+     19   27 [                ]  0  1 Audio    None      f32     1 delay_fix_read(1)
+     20   30 [29 27           ]  2  1 Audio    None      f32     1 +
+     21   31 [26 30           ]  2  1 Audio    None      f32     1 *
+     22   32 [17 31           ]  2  2 Audio    FanOut    f32     1 +
+     23   33 [32              ]  1  0 Audio    Sink      f32     1 delay_write
+     24   14 [                ]  0  1 Const    None      f32     1 2.0f
+     25   13 [3               ]  1  1 Audio    None      f32     1 cast_f32
+     26   15 [14 13           ]  2  1 Audio    None      f32     1 *
+     27   16 [15              ]  1  1 Audio    None      f32     1 sinpi
+     28   34 [16 32           ]  2  1 Audio    Temp      f32     1 *
+     29   35 [34              ]  1  0 Audio    Phi       f32     1 PhiNode
+     30   36 [                ]  0  1 Audio    ControlFlow f32     4 voicer
+     31   38 [36              ]  1  0 Audio    Sink      f32     4 outlet
+-- TREES
+    TREE 1    [] Audio  FanOut    f64     1
+      0    3 [                ]  0  2 Audio    FanOut    f64     1 delay_fix_read(1)
+    TREE 2    [] Init   Sink      f32     0
+      0    1 [                ]  0  1 Const    None      f32     1 0.0f
+      1    2 [1               ]  1  0 Init     Sink      f32     0 delay_init
+    TREE 3    [] Block  Input     f32     1
+      0    0 [                ]  0  1 Block    Input     f32     1 noteParam(freq@1)
+    TREE 4    [] Init   Rate      f64     1
+      0    5 [                ]  0  1 Init     None      f32     1 sd
+      1    6 [5               ]  1  1 Init     Rate      f64     1 cast_f64
+    TREE 5    [3 4] Block  Rate      f64     1
+      0    4 [0               ]  1  1 Block    None      f64     1 cast_f64
+      1    7 [4 6             ]  2  1 Block    Rate      f64     1 *
+    TREE 6    [1 5] Audio  FanOut    f64     1
+      0    8 [3 7             ]  2  2 Audio    FanOut    f64     1 +
+    TREE 7    [6] Audio  Sink      f64     1
+      0    9 [8               ]  1  1 Audio    None      f64     1 floor
+      1   10 [8 9             ]  2  1 Audio    None      f64     1 -
+      2   11 [10              ]  1  0 Audio    Sink      f64     1 delay_write
+    TREE 8    [] Block  Input     f32     1
+      0   17 [                ]  0  2 Block    Input     f32     1 noteParam(gate@0)
+    TREE 9    [] Init   Rate      f32     1
+      0   25 [                ]  0  1 Const    None      f32     1 0.01f
+      1   23 [                ]  0  1 Const    None      f32     1 100.0f
+      2   18 [                ]  0  1 Init     None      f32     1 fs
+      3   24 [23 18           ]  2  1 Init     None      f32     1 /
+      4   26 [25 24           ]  2  1 Init     Rate      f32     1 pow
+    TREE 10   [8] Block  Rate      f32     1
+      0   29 [17              ]  1  1 Block    Rate      f32     1 -
+    TREE 11   [8 9 10] Audio  FanOut    f32     1
+      0   27 [                ]  0  1 Audio    None      f32     1 delay_fix_read(1)
+      1   30 [29 27           ]  2  1 Audio    None      f32     1 +
+      2   31 [26 30           ]  2  1 Audio    None      f32     1 *
+      3   32 [17 31           ]  2  2 Audio    FanOut    f32     1 +
+    TREE 12   [11] Audio  Sink      f32     1
+      0   33 [32              ]  1  0 Audio    Sink      f32     1 delay_write
+    TREE 13   [1 11] Audio  Temp      f32     1
+      0   14 [                ]  0  1 Const    None      f32     1 2.0f
+      1   13 [3               ]  1  1 Audio    None      f32     1 cast_f32
+      2   15 [14 13           ]  2  1 Audio    None      f32     1 *
+      3   16 [15              ]  1  1 Audio    None      f32     1 sinpi
+      4   34 [16 32           ]  2  1 Audio    Temp      f32     1 *
+    TREE 14   [13] Audio  Phi       f32     1
+      0   35 [34              ]  1  0 Audio    Phi       f32     1 PhiNode
+    TREE 15   [14*] Audio  ControlFlow f32     4
+      0   36 [                ]  0  1 Audio    ControlFlow f32     4 voicer
+    TREE 16   [15] Audio  Sink      f32     4
+      0   38 [36              ]  1  0 Audio    Sink      f32     4 outlet
+-- INIT
+  LOOP  1 [] Init   0
+    TREE 2    [] Init   Sink      f32     0
+      0    1 [                ]  0  1 Const    None      f32     1 0.0f
+      1    2 [1               ]  1  0 Init     Sink      f32     0 delay_init
+  LOOP  3 [] Init   1
+    TREE 4    [] Init   Rate      f64     1
+      0    5 [                ]  0  1 Init     None      f32     1 sd
+      1    6 [5               ]  1  1 Init     Rate      f64     1 cast_f64
+    TREE 9    [] Init   Rate      f32     1
+      0   25 [                ]  0  1 Const    None      f32     1 0.01f
+      1   23 [                ]  0  1 Const    None      f32     1 100.0f
+      2   18 [                ]  0  1 Init     None      f32     1 fs
+      3   24 [23 18           ]  2  1 Init     None      f32     1 /
+      4   26 [25 24           ]  2  1 Init     Rate      f32     1 pow
+-- RESET
+-- BLOCK
+  LOOP  2 [3] Block  1
+    TREE 3    [] Block  Input     f32     1
+      0    0 [                ]  0  1 Block    Input     f32     1 noteParam(freq@1)
+    TREE 5    [3 4] Block  Rate      f64     1
+      0    4 [0               ]  1  1 Block    None      f64     1 cast_f64
+      1    7 [4 6             ]  2  1 Block    Rate      f64     1 *
+  LOOP  4 [] Block  1
+    TREE 8    [] Block  Input     f32     1
+      0   17 [                ]  0  2 Block    Input     f32     1 noteParam(gate@0)
+    TREE 10   [8] Block  Rate      f32     1
+      0   29 [17              ]  1  1 Block    Rate      f32     1 -
+-- AUDIO
+GRAPH 0
+  LOOP  5 [0] Audio  4
+    TREE 15   [14*] Audio  ControlFlow f32     4
+      0   36 [                ]  0  1 Audio    ControlFlow f32     4 voicer
+  LOOP  6 [5] Audio  4
+    TREE 16   [15] Audio  Sink      f32     4
+      0   38 [36              ]  1  0 Audio    Sink      f32     4 outlet
+GRAPH 1
+  LOOP  0 [2 3 4] Audio  1
+    TREE 1    [] Audio  FanOut    f64     1
+      0    3 [                ]  0  2 Audio    FanOut    f64     1 delay_fix_read(1)
+    TREE 6    [1 5] Audio  FanOut    f64     1
+      0    8 [3 7             ]  2  2 Audio    FanOut    f64     1 +
+    TREE 7    [6] Audio  Sink      f64     1
+      0    9 [8               ]  1  1 Audio    None      f64     1 floor
+      1   10 [8 9             ]  2  1 Audio    None      f64     1 -
+      2   11 [10              ]  1  0 Audio    Sink      f64     1 delay_write
+    TREE 11   [8 9 10] Audio  FanOut    f32     1
+      0   27 [                ]  0  1 Audio    None      f32     1 delay_fix_read(1)
+      1   30 [29 27           ]  2  1 Audio    None      f32     1 +
+      2   31 [26 30           ]  2  1 Audio    None      f32     1 *
+      3   32 [17 31           ]  2  2 Audio    FanOut    f32     1 +
+    TREE 12   [11] Audio  Sink      f32     1
+      0   33 [32              ]  1  0 Audio    Sink      f32     1 delay_write
+    TREE 13   [1 11] Audio  Temp      f32     1
+      0   14 [                ]  0  1 Const    None      f32     1 2.0f
+      1   13 [3               ]  1  1 Audio    None      f32     1 cast_f32
+      2   15 [14 13           ]  2  1 Audio    None      f32     1 *
+      3   16 [15              ]  1  1 Audio    None      f32     1 sinpi
+      4   34 [16 32           ]  2  1 Audio    Temp      f32     1 *
+    TREE 14   [13] Audio  Phi       f32     1
+      0   35 [34              ]  1  0 Audio    Phi       f32     1 PhiNode
+-- PARAMETER GROUPS
+GROUP 0 sources [notes[1]] per-voice nodes [0 4 7]
+GROUP 1 sources [notes[0]] per-voice nodes [17 29]
+-- CYCLES
+CYCLE 0 weight 1 recurrence nodes [3 8 9 10] delays [3<-10:1]
+  CLASS scan(+wrap) STRATEGY serial
+CYCLE 1 weight 1 recurrence nodes [27 30 31 32] delays [27<-32:1]
+  CLASS affine-block order 1 STRATEGY serial
+DELAY 0 f64 1
+     2 f32 0 delay_init
+     3 f64 1 delay_fix_read(1)
+    11 f64 1 delay_write
+DELAY 1 f32 1
+    27 f32 1 delay_fix_read(1)
+    33 f32 1 delay_write
+
+SYNTH voice_out2
+-- PORTS
+IN 0 notes f32 4x2
+OUT 0 out f32 4x2
+-- SORTED EXPRS
+      0    3 [                ]  0  1 Const    None      f32     1 0.0f
+      1    5 [                ]  0  2 Audio    FanOut    f64     2 delay_fix_read(1)
+      2    4 [3               ]  1  0 Init     Sink      f32     0 delay_init
+      3    0 [                ]  0  1 Block    Input     f32     1 noteParam(freq@1)
+      4    1 [                ]  0  1 Const    None      f32     2 {1.0f, 1.01f}
+      5    2 [0 1             ]  2  1 Block    None      f32     2 *
+      6    6 [2               ]  1  1 Block    None      f64     2 cast_f64
+      7    7 [                ]  0  1 Init     None      f32     1 sd
+      8    8 [7               ]  1  1 Init     Rate      f64     1 cast_f64
+      9    9 [6 8             ]  2  1 Block    Rate      f64     2 *
+     10   10 [5 9             ]  2  2 Audio    FanOut    f64     2 +
+     11   11 [10              ]  1  1 Audio    None      f64     2 floor
+     12   12 [10 11           ]  2  1 Audio    None      f64     2 -
+     13   13 [12              ]  1  0 Audio    Sink      f64     2 delay_write
+     14   19 [                ]  0  2 Block    Input     f32     1 noteParam(gate@0)
+     15   27 [                ]  0  1 Const    None      f32     1 0.01f
+     16   25 [                ]  0  1 Const    None      f32     1 100.0f
+     17   20 [                ]  0  1 Init     None      f32     1 fs
+     18   26 [25 20           ]  2  1 Init     None      f32     1 /
+     19   28 [27 26           ]  2  1 Init     Rate      f32     1 pow
+     20   31 [19              ]  1  1 Block    Rate      f32     1 -
+     21   29 [                ]  0  1 Audio    None      f32     1 delay_fix_read(1)
+     22   32 [31 29           ]  2  1 Audio    None      f32     1 +
+     23   33 [28 32           ]  2  1 Audio    None      f32     1 *
+     24   34 [19 33           ]  2  2 Audio    Broadcast f32     1 +
+     25   35 [34              ]  1  0 Audio    Sink      f32     1 delay_write
+     26   16 [                ]  0  1 Const    None      f32     1 2.0f
+     27   15 [5               ]  1  1 Audio    None      f32     2 cast_f32
+     28   17 [16 15           ]  2  1 Audio    None      f32     2 *
+     29   18 [17              ]  1  1 Audio    None      f32     2 sinpi
+     30   36 [18 34           ]  2  1 Audio    Temp      f32     2 *
+     31   37 [36              ]  1  0 Audio    Phi       f32     2 PhiNode
+     32   38 [                ]  0  1 Audio    ControlFlow f32   4x2 voicer
+     33   40 [38              ]  1  0 Audio    Sink      f32   4x2 outlet
+-- TREES
+    TREE 1    [] Audio  FanOut    f64     2
+      0    5 [                ]  0  2 Audio    FanOut    f64     2 delay_fix_read(1)
+    TREE 2    [] Init   Sink      f32     0
+      0    3 [                ]  0  1 Const    None      f32     1 0.0f
+      1    4 [3               ]  1  0 Init     Sink      f32     0 delay_init
+    TREE 3    [] Block  Input     f32     1
+      0    0 [                ]  0  1 Block    Input     f32     1 noteParam(freq@1)
+    TREE 4    [] Init   Rate      f64     1
+      0    7 [                ]  0  1 Init     None      f32     1 sd
+      1    8 [7               ]  1  1 Init     Rate      f64     1 cast_f64
+    TREE 5    [3 4] Block  Rate      f64     2
+      0    1 [                ]  0  1 Const    None      f32     2 {1.0f, 1.01f}
+      1    2 [0 1             ]  2  1 Block    None      f32     2 *
+      2    6 [2               ]  1  1 Block    None      f64     2 cast_f64
+      3    9 [6 8             ]  2  1 Block    Rate      f64     2 *
+    TREE 6    [1 5] Audio  FanOut    f64     2
+      0   10 [5 9             ]  2  2 Audio    FanOut    f64     2 +
+    TREE 7    [6] Audio  Sink      f64     2
+      0   11 [10              ]  1  1 Audio    None      f64     2 floor
+      1   12 [10 11           ]  2  1 Audio    None      f64     2 -
+      2   13 [12              ]  1  0 Audio    Sink      f64     2 delay_write
+    TREE 8    [] Block  Input     f32     1
+      0   19 [                ]  0  2 Block    Input     f32     1 noteParam(gate@0)
+    TREE 9    [] Init   Rate      f32     1
+      0   27 [                ]  0  1 Const    None      f32     1 0.01f
+      1   25 [                ]  0  1 Const    None      f32     1 100.0f
+      2   20 [                ]  0  1 Init     None      f32     1 fs
+      3   26 [25 20           ]  2  1 Init     None      f32     1 /
+      4   28 [27 26           ]  2  1 Init     Rate      f32     1 pow
+    TREE 10   [8] Block  Rate      f32     1
+      0   31 [19              ]  1  1 Block    Rate      f32     1 -
+    TREE 11   [8 9 10] Audio  Broadcast f32     1
+      0   29 [                ]  0  1 Audio    None      f32     1 delay_fix_read(1)
+      1   32 [31 29           ]  2  1 Audio    None      f32     1 +
+      2   33 [28 32           ]  2  1 Audio    None      f32     1 *
+      3   34 [19 33           ]  2  2 Audio    Broadcast f32     1 +
+    TREE 12   [11] Audio  Sink      f32     1
+      0   35 [34              ]  1  0 Audio    Sink      f32     1 delay_write
+    TREE 13   [1 11] Audio  Temp      f32     2
+      0   16 [                ]  0  1 Const    None      f32     1 2.0f
+      1   15 [5               ]  1  1 Audio    None      f32     2 cast_f32
+      2   17 [16 15           ]  2  1 Audio    None      f32     2 *
+      3   18 [17              ]  1  1 Audio    None      f32     2 sinpi
+      4   36 [18 34           ]  2  1 Audio    Temp      f32     2 *
+    TREE 14   [13] Audio  Phi       f32     2
+      0   37 [36              ]  1  0 Audio    Phi       f32     2 PhiNode
+    TREE 15   [14*] Audio  ControlFlow f32   4x2
+      0   38 [                ]  0  1 Audio    ControlFlow f32   4x2 voicer
+    TREE 16   [15] Audio  Sink      f32   4x2
+      0   40 [38              ]  1  0 Audio    Sink      f32   4x2 outlet
+-- INIT
+  LOOP  1 [] Init   0
+    TREE 2    [] Init   Sink      f32     0
+      0    3 [                ]  0  1 Const    None      f32     1 0.0f
+      1    4 [3               ]  1  0 Init     Sink      f32     0 delay_init
+  LOOP  3 [] Init   1
+    TREE 4    [] Init   Rate      f64     1
+      0    7 [                ]  0  1 Init     None      f32     1 sd
+      1    8 [7               ]  1  1 Init     Rate      f64     1 cast_f64
+    TREE 9    [] Init   Rate      f32     1
+      0   27 [                ]  0  1 Const    None      f32     1 0.01f
+      1   25 [                ]  0  1 Const    None      f32     1 100.0f
+      2   20 [                ]  0  1 Init     None      f32     1 fs
+      3   26 [25 20           ]  2  1 Init     None      f32     1 /
+      4   28 [27 26           ]  2  1 Init     Rate      f32     1 pow
+-- RESET
+-- BLOCK
+  LOOP  2 [] Block  1
+    TREE 3    [] Block  Input     f32     1
+      0    0 [                ]  0  1 Block    Input     f32     1 noteParam(freq@1)
+  LOOP  4 [2 3] Block  2
+    TREE 5    [3 4] Block  Rate      f64     2
+      0    1 [                ]  0  1 Const    None      f32     2 {1.0f, 1.01f}
+      1    2 [0 1             ]  2  1 Block    None      f32     2 *
+      2    6 [2               ]  1  1 Block    None      f64     2 cast_f64
+      3    9 [6 8             ]  2  1 Block    Rate      f64     2 *
+  LOOP  5 [] Block  1
+    TREE 8    [] Block  Input     f32     1
+      0   19 [                ]  0  2 Block    Input     f32     1 noteParam(gate@0)
+    TREE 10   [8] Block  Rate      f32     1
+      0   31 [19              ]  1  1 Block    Rate      f32     1 -
+-- AUDIO
+GRAPH 0
+  LOOP  8 [7] Audio  8
+    TREE 15   [14*] Audio  ControlFlow f32   4x2
+      0   38 [                ]  0  1 Audio    ControlFlow f32   4x2 voicer
+  LOOP  9 [8] Audio  8
+    TREE 16   [15] Audio  Sink      f32   4x2
+      0   40 [38              ]  1  0 Audio    Sink      f32   4x2 outlet
+GRAPH 1
+  LOOP  0 [4] Audio  2
+    TREE 1    [] Audio  FanOut    f64     2
+      0    5 [                ]  0  2 Audio    FanOut    f64     2 delay_fix_read(1)
+    TREE 6    [1 5] Audio  FanOut    f64     2
+      0   10 [5 9             ]  2  2 Audio    FanOut    f64     2 +
+    TREE 7    [6] Audio  Sink      f64     2
+      0   11 [10              ]  1  1 Audio    None      f64     2 floor
+      1   12 [10 11           ]  2  1 Audio    None      f64     2 -
+      2   13 [12              ]  1  0 Audio    Sink      f64     2 delay_write
+  LOOP  6 [3 5] Audio  1
+    TREE 11   [8 9 10] Audio  Broadcast f32     1
+      0   29 [                ]  0  1 Audio    None      f32     1 delay_fix_read(1)
+      1   32 [31 29           ]  2  1 Audio    None      f32     1 +
+      2   33 [28 32           ]  2  1 Audio    None      f32     1 *
+      3   34 [19 33           ]  2  2 Audio    Broadcast f32     1 +
+    TREE 12   [11] Audio  Sink      f32     1
+      0   35 [34              ]  1  0 Audio    Sink      f32     1 delay_write
+  LOOP  7 [0 6] Audio  2
+    TREE 13   [1 11] Audio  Temp      f32     2
+      0   16 [                ]  0  1 Const    None      f32     1 2.0f
+      1   15 [5               ]  1  1 Audio    None      f32     2 cast_f32
+      2   17 [16 15           ]  2  1 Audio    None      f32     2 *
+      3   18 [17              ]  1  1 Audio    None      f32     2 sinpi
+      4   36 [18 34           ]  2  1 Audio    Temp      f32     2 *
+    TREE 14   [13] Audio  Phi       f32     2
+      0   37 [36              ]  1  0 Audio    Phi       f32     2 PhiNode
+-- PARAMETER GROUPS
+GROUP 0 sources [notes[1]] per-voice nodes [0 2 6 9]
+GROUP 1 sources [notes[0]] per-voice nodes [19 31]
+-- CYCLES
+CYCLE 0 weight 1 recurrence nodes [5 10 11 12] delays [5<-12:1]
+  CLASS scan(+wrap) STRATEGY serial
+CYCLE 1 weight 1 recurrence nodes [29 32 33 34] delays [29<-34:1]
+  CLASS affine-block order 1 STRATEGY serial
+DELAY 0 f64 2
+     4 f32 0 delay_init
+     5 f64 2 delay_fix_read(1)
+    13 f64 2 delay_write
+DELAY 1 f32 1
+    29 f32 1 delay_fix_read(1)
+    35 f32 1 delay_write

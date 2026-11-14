@@ -66,9 +66,56 @@ integers given when a node is created.
   over voices, and the voicer's output goes through memory. Not yet attempted: folding the
   sum into the voice loop.
 
+**Step 4 was tried and set aside:** `replicate(n, fn)` (Tier 2), built on the voicer form.
+It worked and passed its tests, but it is the wrong base, so it is not in the tree. The next
+step is Tier 3 itself, with its own design document first.
+
+- What was built: `replicate(n, fn)` as a voicer with no notes. The per-copy inputs were the
+  columns of the voicer's parameter matrix and separate ports outside; `defSynth` built the
+  fixed body at the default n and the general body elsewhere.
+- **Cost.** ns a sample, best of 3, `forms_equiv --time`, audio inputs moving and controls
+  held. "Ordinary" is the same def written at a fixed width (`control(name, spec, n)`).
+
+  | | ordinary | replicate, fixed | replicate, general |
+  |---|---|---|---|
+  | lpf x1 | 0.44 | 4.9 | 3.5 |
+  | lpf x2 | 0.79 | 6.4 | 4.4 |
+  | lpf x4 | 2.7 | 6.8 | 6.2 |
+  | lpf x8 | 2.9 | 9.0 | 11.2 |
+  | lpf x16 | 3.4 | 14.4 | 21.0 |
+  | sinosc x1 | 1.2 | 3.0 | 4.8 |
+  | sinosc x4 | 3.6 | 2.4 | 5.0 |
+  | sinosc x8 | 4.5 | 5.4 | 5.9 |
+  | sinosc x16 | 8.6 | 8.8 | 10.2 |
+  | tanh shaper x1 | 0.72 | 2.3 | 4.4 |
+  | tanh shaper x4 | 3.5 | 5.6 | 6.8 |
+  | tanh shaper x16 | 13.7 | 22.7 | 22.9 |
+
+  A generator (no audio input) was within 1.0 to 1.4 times of the ordinary def from 2 copies
+  up. A def with an audio input was 1.2 to 8 times slower, the filter worst. The ordinary def
+  runs each channel along the block (four samples a vector, or a block form of the
+  recurrence, state in registers); the voicer form runs every copy at each sample, with its
+  inputs transposed into rows first, state in memory, and outputs scattered a sample at a
+  time. Running four copies at a time over the whole block (the voice-group form) did not
+  help (lpf 10% better, sinosc up to 2 times worse). Not profiled.
+- **Why set aside.** The study says replicate should be Tier 3 restricted to one outermost
+  dimension, so that Tier 3 widens it. The voicer form is not that: Tier 3 would replace it.
+  The cost above comes from the voicer form, and the "ordinary" column is the loop Tier 3
+  generalises. The construct also needs a rule Tier 3 does not (an input is per copy if it
+  is declared in the body).
+- **Kept from it:**
+  - An outlet fed by the voicer itself takes the run-time voice count (`_isDynOut` in
+    `codegen.x`): a channel a voice, `shapes` setting the output's leading dimension. So a
+    voiced def can put its voices out separately under `defSynthVoices`. Corpus graphs
+    `voice_out` and `voice_out2`; a render check in `run_dyn_voices_test.sh`.
+  - `shapes` addresses a port by its serial (the index into `ins`), not its position in the
+    inlet list, and sets output dims.
+  - `forms_equiv` gives each channel of a multichannel control its own value (not in
+    `--zero`), so per-channel parameters are told apart.
+
 **Not done:**
 
-- A run-time replication width or other dimensions (Tiers 2 and 3 of the study).
+- A run-time channel count or other dimensions (Tier 3 of the study).
 - The general body's cost, above.
 - Default variants. The author lists every tuple; nothing adds 1 and 2 automatically.
 - The live module. A proxy compiles its own def from a graph function at the width `ndef`

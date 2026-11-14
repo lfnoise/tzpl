@@ -147,6 +147,12 @@ The way through is not to make the dimension symbolic but to hide it, as the voi
 That is exactly the shape of a unit-generator plugin: an N-channel `lpf` is N independent
 filters with shared or per-channel parameters.
 
+**Tried and set aside** (see step 4 in `DYNAMIC_SHAPE_ABI.md`). `replicate(n, fn)` built on
+Tier 1's code generation works, but its body is 1.2 to 8 times slower than a fixed-width def
+when it has an audio input, and Tier 3 would replace it, not widen it. The order below is
+therefore changed: Tier 3 comes next, starting with one dynamic dimension that is only
+broadcast along, which covers this tier.
+
 ### Specialised bodies for small N
 
 One plugin can hold more than one compiled body and choose among them when the node is
@@ -281,12 +287,16 @@ Without Tier 2, milestone 4 ships widths 1 and 2 and the names change later.
 
 ## Suggested order
 
-1. Tier 0 now. It is small and independent.
-2. Tier 1, then Tier 2 with the specialised bodies for N = 1 and 2.
-3. Alongside Tier 2, measure a few representative ugens (a biquad, a phasor-based oscillator,
-   a waveshaper) at N = 1, 2, 3, 4, 8 in the unrolled and the general form, to set the cutoff.
+Changed after step 4 (Tier 2 on the voicer form was tried and set aside):
+
+1. Tier 0 and Tier 1. Done.
+2. Tier 3, narrowest slice first: one dynamic dimension, elementwise operations and
+   broadcasting only. That covers what Tier 2 was for. Its own design document first.
+3. Alongside it, measure a few representative ugens (a biquad, a phasor-based oscillator, a
+   waveshaper) at N = 1, 2, 3, 4, 8 in the fixed and the general form, to set which small
+   counts get a specialised body.
 4. The ugen library on top.
-5. Tier 3 as the library needs it: first where a ugen mixes across channels.
+5. The rest of Tier 3 as the library needs it: first where a ugen mixes across channels.
 
 ## Side notes from the reading (unverified)
 

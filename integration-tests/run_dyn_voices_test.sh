@@ -5,7 +5,9 @@
 # 1. scripts/dyn_voices_check.x prints PASS/FAIL for the definition and
 #    introspection checks and sets up a render in which each node's DC is
 #    (its sounding voices) x (its notes' value); six notes go to nodes of
-#    4, 16, 3, 5 (per-voice structs) and 6 (two channels a voice) voices.
+#    4, 16, 3, 5 (per-voice structs) and 6 (two channels a voice) voices,
+#    and three to a node of 3 voices that puts each voice out on its own
+#    channel.
 # 2. Every voiced dump-corpus synth that can have a run-time voice count is
 #    built twice, as its general body alone and as an ordinary def with the
 #    same count compiled in, and forms_equiv requires the same samples: at
@@ -16,7 +18,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${TZPL_BUILD_DIR:-$ROOT/build}/app/tzpl_app"
 SCRIPTS="$ROOT/integration-tests/scripts"
 MODS=(-I "$ROOT/lang/modules" -I "$ROOT/bridge/modules")
-EXPECTED=11
+EXPECTED=13
 
 [ -x "$APP" ] || { echo "tzpl_app not built at $APP"; exit 1; }
 
@@ -58,12 +60,12 @@ def check(text, cond):
         failures += 1
 
 check('render is long enough (%d frames)' % (len(frames) // ch), len(frames) // ch > 2048)
-# 0.004 + 0.06 + 0.3 + 5, and the two-channel node: 60 left, 30 right
-for c, want in ((0, 65.364), (1, 35.364)):
+# 0.004 + 0.06 + 0.3 + 5 + 0.0006 (a channel a voice, summed outside), and the two-channel node: 60 left, 30 right
+for c, want in ((0, 65.3646), (1, 35.3646)):
     sig = frames[c::ch][4096:]
     lo, hi = min(sig), max(sig)
-    check('ch %d: DC %.3f = 4, 6, 3, 5 and 6 sounding voices of the five nodes (min %.5f max %.5f)' % (c, want, lo, hi),
-          abs(lo - want) < 1e-4 and abs(hi - want) < 1e-4)
+    check('ch %d: DC %.4f = 4, 6, 3, 5, 6 and 3 sounding voices of the six nodes (min %.5f max %.5f)' % (c, want, lo, hi),
+          abs(lo - want) < 5e-5 and abs(hi - want) < 5e-5)
 sys.exit(1 if failures else 0)
 PY
 then

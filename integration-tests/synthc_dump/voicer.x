@@ -110,6 +110,19 @@ fn unusedParamSynth() S {
 		white() * g * amp * 0.2
 	}) sum outlet
 }
+-- voices not summed: an output channel per voice, and two per voice
+fn voiceOutSynth() S {
+	voicer(4, fn() {
+		let f = noteParam("freq", ControlSpec { lo: 20.0, hi: 2000.0, init: 440.0, warp: ControlWarp.linear });
+		sinosc(f) * gate() lag(0.01)
+	}) outlet
+}
+fn voiceOut2Synth() S {
+	voicer(4, fn() {
+		let f = noteParam("freq", ControlSpec { lo: 20.0, hi: 2000.0, init: 440.0, warp: ControlWarp.linear });
+		sinosc(f * [1.0, 1.01] vec) * gate() lag(0.01)
+	}) outlet
+}
 
 dumpCorpus([
 	("tiny", tiny),
@@ -124,4 +137,6 @@ dumpCorpus([
 	("comb_synth", combSynth),
 	("ring_synth", ringSynth),
 	("unused_param", unusedParamSynth),
+	("voice_out", voiceOutSynth),
+	("voice_out2", voiceOut2Synth),
 ]);
