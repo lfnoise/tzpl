@@ -714,7 +714,7 @@ fn _genReduce(ctx Ctx, n NIdx, op BinaryOp, cols Int, cel String) String {
 	-- input is scalar storage (`vs.vN`), so the call would not compile.
 	if (rows == 1) { return genExpr(ctx, inp, cel); }
 	if (ctx.cut[inp] isNoneCut) {
-		return ctx _inlineFold(n, op, viOf(cel), VIdx.vc(rows), cols);
+		return ctx _inlineFold(n, op, viOf(cel), ctx _isDynVoicer(inp) ? VIdx.vs(ctx _dynRows(inp, cols)) : VIdx.vc(rows), cols);
 	}
 	let ty = cppType(ctx.typ[n]);
 	let body = genBinopStr(op, ctx.typ[n] _isF32, "z", "x");
@@ -729,7 +729,17 @@ fn _genReduce(ctx Ctx, n NIdx, op BinaryOp, cols Int, cel String) String {
 		return "reduce_rows<%^, %^>(%^, %^ + %^ * %^, %^)"
 			fmt(rows, cols, col, _varName(ctx, inp), voice, ctx.chans[inp], lambda);
 	}
+	if (ctx _isDynVoicer(inp)) {
+		return "reduce_rows_n(%^, %^, %^, %^, %^)" fmt(ctx _dynRows(inp, cols), cols, cel, _varName(ctx, inp), lambda);
+	}
 	"reduce_rows<%^, %^>(%^, %^, %^)" fmt(rows, cols, cel, _varName(ctx, inp), lambda)
+}
+
+-- The rows a reduce of a run-time voicer's output folds, `cols` elements
+-- each: the host's voices times the rows of one voice.
+fn _dynRows(ctx Ctx, inp NIdx, cols Int) String {
+	let per = ctx _dynPer(inp) // cols;
+	per == 1 ? "(usize)p->nv" : "((usize)p->nv * %^)" fmt(per)
 }
 
 -- Vec op codegen: remap the channel index, then re-emit the (materialized)
@@ -822,7 +832,8 @@ fn _genAxisFold(ctx Ctx, n NIdx, op BinaryOp, ax Int, c VIdx, cel String, isScan
 	-- axis, so split the input with the axis at 0 (index 0 along it).
 	let sp = isScan ? _axisSplit(c, ins, d) : _axisSplit(_reduceToInput(c, ins, d), ins, d);
 	if (ctx.cut[inp] isNoneCut) {
-		let count = isScan ? viAdd(sp.a, VIdx.vc(1)) : VIdx.vc(alen);
+		let overVoices = ctx _isDynVoicer(inp) && d == MAX_RANK - ins.rank;
+		let count = isScan ? viAdd(sp.a, VIdx.vc(1)) : (overVoices ? VIdx.vs("(usize)p->nv") : VIdx.vc(alen));
 		return ctx _inlineFold(n, op, _axisJoin(sp, VIdx.vc(0), alen), count, sp.inner);
 	}
 	let base = _axisJoin(sp, VIdx.vc(0), alen) vxstr;
@@ -834,6 +845,9 @@ fn _genAxisFold(ctx Ctx, n NIdx, op BinaryOp, ax Int, c VIdx, cel String, isScan
 	}
 	if (isScan) {
 		return "scan_at<%^>(%^, %^, %^, %^)" fmt(sp.inner, base, viAdd(sp.a, VIdx.vc(1)) vxstr, arr, lambda);
+	}
+	if (ctx _isDynVoicer(inp) && d == MAX_RANK - ins.rank) {
+		return "reduce_rows_n(p->nv, %^, %^, %^, %^)" fmt(sp.inner, base, arr, lambda);
 	}
 	"reduce_rows<%^, %^>(%^, %^, %^)" fmt(alen, sp.inner, base, arr, lambda)
 }
@@ -1992,6 +2006,86 @@ fn _usesSharedInput(ctx Ctx) Bool {
 
 fn _voicerMaxVoices(ctx Ctx, n NIdx) Int = match (ctx.kind[n]) { voicerK(mv): mv; _: 1; };
 
+---------------------------------------------------------------------------
+-- Run-time voice count (`cgDynVoices).
+--
+-- The def is compiled at a stand-in voice count, and every place the count
+-- would be written as a number writes a member of the instance instead:
+--
+--   p->nv    the voices the host sees: the rows of `notes`
+--   p->nvp   nv rounded up to a multiple of 4. All per-voice storage has
+--            nvp voices, and a flat layout's loops run over all of them, so
+--            the four-wide voice code needs no tail. The padding voices
+--            never get a note.
+--
+-- Per-voice arrays become pointers, allocated in <name>_allocArgs
+-- (`cgDynNames / `cgDynPer / `cgDynDecl list them); arrays that were
+-- locals of a function are scratch members (s_<name>).
+--
+-- compile.x generates the def at two stand-in counts and requires the same
+-- text, so a count this file still writes as a number is caught there.
+
+-- Voices, as the bound of a loop over voice state.
+fn _vl(mv Int) String = `cgDynVoices ? (`cgFlatVoice ? "p->nvp" : "p->nv") : mv toString;
+fn _vlk(mv Int, k Int) String =
+	`cgDynVoices ? (k == 1 ? _vl(mv) : "(%^ * %^)" fmt(_vl(mv), k)) : (mv * k) toString;
+-- Voices the host sees.
+fn _vp(mv Int) String = `cgDynVoices ? "p->nv" : mv toString;
+-- Elements of per-voice storage, k per voice.
+fn _va(mv Int, k Int) String =
+	`cgDynVoices ? (k == 1 ? "p->nvp" : "(p->nvp * %^)" fmt(k)) : (mv * k) toString;
+
+fn _dynRegister(name String, decl String, per Int) Void {
+	if (!(`cgDynNames contains(name))) {
+		`cgDynNames push!(name);
+		`cgDynDecl push!(decl);
+		`cgDynPer push!(per);
+	}
+}
+
+-- Elements per voice of the per-voice member `name` (0 if it is not one).
+fn _dynPerOf(name String) Int {
+	var k = 0;
+	while (k < `cgDynNames length) {
+		if (`cgDynNames[k] == name) { return `cgDynPer[k]; }
+		k = k + 1;
+	}
+	0
+}
+
+-- A per-voice struct member: `ty name[fixedCount]inner;`, or with run-time
+-- voices a pointer to `per` elements a voice.
+fn _vDecl(ty String, name String, fixedCount Int, per Int, inner String = "") String {
+	if (!`cgDynVoices) { return "\t%^ %^[%^]%^;\n" fmt(ty, name, fixedCount, inner); }
+	_dynRegister(name, "", per);
+	"\t%^ (*%^)%^;\n" fmt(ty, name, inner)
+}
+
+-- A per-voice local array of a function, with run-time voices: scratch
+-- memory of the instance. `zero` clears it as `= {}` would.
+fn _vLocalDyn(ty String, name String, per Int, zero Bool = false) String {
+	_dynRegister("s_" $ name, "\t%^* s_%^;\n" fmt(ty, name), per);
+	"%^* %^ = p->s_%^;%^" fmt(ty, name, name,
+		zero ? " std::memset(%^, 0, sizeof(%^) * (size_t)p->nvp * %^);" fmt(name, ty, per) : "")
+}
+
+-- Is x a port or value whose channel count is voices x something?
+fn _isDynPort(ctx Ctx, x NIdx) Bool = `cgDynVoices && ctx.notesInlets contains(x);
+fn _isDynVoicer(ctx Ctx, x NIdx) Bool =
+	`cgDynVoices && match (ctx.kind[x]) { voicerK(_): true; _: false; };
+fn _dynPer(ctx Ctx, x NIdx) Int = ctx.chans[x] // ctx _voicerMaxVoices(ctx _voicerNodes[0]);
+
+-- A port's channel count as the host sees it.
+fn _chansS(ctx Ctx, x NIdx) String =
+	ctx _isDynPort(x) ? "(p->nv * %^)" fmt(ctx _dynPer(x)) : ctx.chans[x] toString;
+-- _portElems / _rowElems / _bufElems, as text.
+fn _portElemsS(ctx Ctx, x NIdx) String =
+	ctx _isDynPort(x) ? "(p->nvp * %^)" fmt(ctx _dynPer(x)) : ctx _portElems(x) toString;
+fn _rowElemsS(ctx Ctx, x NIdx) String =
+	ctx _isDynVoicer(x) ? "(p->nvp * %^)" fmt(ctx _dynPer(x)) : ctx _rowElems(x) toString;
+fn _bufElemsS(ctx Ctx, x NIdx) String =
+	ctx _isDynVoicer(x) ? "(p->nvp * %^)" fmt(ctx _dynPer(x)) : ctx _bufElems(x) toString;
+
 -- The body graph index of a voicer node (the graph its body PhiNode lives in).
 fn _voicerBodyGraph(ctx Ctx, n NIdx) Int = ctx.graphOf[ctx.subs[n][0]];
 
@@ -2147,7 +2241,7 @@ fn _voiceIdleDecls(ctx Ctx) String {
 	let mv = ctx _voicerMaxVoices(ctx _voicerNodes[0]);
 	let mvp = (mv + 3) // 4 * 4;
 	"\t// idle voices: skipped until their next note\n"
-		$ "\tu8 vidle[%^];\n\ti64 vsilent[%^];\n\tf32 vdone[%^];\n\n" fmt(mvp, mv, mv)
+		$ _vDecl("u8", "vidle", mvp, 1) $ _vDecl("i64", "vsilent", mv, 1) $ _vDecl("f32", "vdone", mv, 1) $ "\n"
 }
 
 -- At the top of process: is any voice idle?
@@ -2158,10 +2252,23 @@ fn _voiceIdleAny(ctx Ctx) String {
 	let C = ctx _voicerChansForGraph(ctx _voicerBodyGraph(v0));
 	let mvp = (mv + 3) // 4 * 4;
 	var s = "\t// idle voices (copied: resetVoice runs between calls)\n";
+	let sn = `cgNotesSn;
+	if (`cgDynVoices) {
+		-- the padding voices stay idle: vidle is set for them in alloc, and
+		-- the loops over the host's voices never reach them
+		s = s $ "\t" $ _vLocalDyn("u8", "vidle", 1) $ "\n\tstd::memcpy(vidle, p->vidle, (size_t)p->nvp);\n";
+		s = s $ "\t" $ _vLocalDyn("f32", "vlive", C) $ "\n\tfor (int k = 0; k < p->nvp * %^; ++k) vlive[k] = vidle[k / %^] ? 0.0f : 1.0f;\n" fmt(C, C);
+		s = s $ "\t" $ _vLocalDyn("u8", "vgoff", 1) $ "\n\tfor (int v = 0; v < p->nv; ++v) vgoff[v] = p->ins[%^].isConst[v * %^] && ((const f32*)p->ins[%^].chans[v * %^])[off + n - 1] <= 0.0f;\n"
+			fmt(sn, `cgNotesCols, sn, `cgNotesCols);
+		s = s $ "\tbool vtrack = false;\n";
+		if (ctx _voiceDoneNode == NONE) {
+			s = s $ "\tfor (int v = 0; v < p->nv; ++v) vtrack |= vgoff[v] && !vidle[v];\n";
+		}
+		return s $ "\t" $ _vLocalDyn("f32", "vpeak", C, true) $ "\n";
+	}
 	s = s $ "\tu8 vidle[%^];\n\tstd::memcpy(vidle, p->vidle, sizeof vidle);\n" fmt(mvp);
 	s = s $ "\tf32 vlive[%^];\n\tfor (int k = 0; k < %^; ++k) vlive[k] = vidle[k / %^] ? 0.0f : 1.0f;\n" fmt(mv * C, mv * C, C);
 	-- the gate is off for the whole call (constant and 0)
-	let sn = `cgNotesSn;
 	s = s $ "\tu8 vgoff[%^];\n\tfor (int v = 0; v < %^; ++v) vgoff[v] = p->ins[%^].isConst[v * %^] && ((const f32*)p->ins[%^].chans[v * %^])[off + n - 1] <= 0.0f;\n"
 		fmt(mv, mv, sn, `cgNotesCols, sn, `cgNotesCols);
 	-- peaks matter only while some voice is released and still awake
@@ -2179,7 +2286,7 @@ fn _voiceIdleUpdate(ctx Ctx) String {
 	let v0 = ctx _voicerNodes[0];
 	let mv = ctx _voicerMaxVoices(v0);
 	var s = "\t// idle voices: the gate is off, and the voice is done or has been silent long enough\n";
-	s = s $ "\tfor (int v = 0; v < %^; ++v) {\n" fmt(mv);
+	s = s $ "\tfor (int v = 0; v < %^; ++v) {\n" fmt(_vp(mv));
 	s = s $ "\t\tif (!vgoff[v]) {\n";
 	if (ctx _pgActive) { s = s $ "\t\t\tif (p->vidle[v]) p->pg_vforce[v] = 1;\n"; }
 	s = s $ "\t\t\tp->vidle[v] = 0; p->vsilent[v] = 0;\n\t\t\tcontinue;\n\t\t}\n";
@@ -2214,7 +2321,7 @@ fn _genVoicerBody(ctx Ctx, root NIdx, mv Int, bg Int) String {
 		-- AoS (non-flat): a per-voice loop; the body loops emit plain scalar
 		-- code whose voice state resolves to vs. members. Mirrors the C++
 		-- VoicerExpr visitor's AoS branch.
-		var s = _tabs(`cgIndent) $ "for (int v = 0; v < %^; ++v) {\n" fmt(mv);
+		var s = _tabs(`cgIndent) $ "for (int v = 0; v < %^; ++v) {\n" fmt(_vl(mv));
 		var `cgIndent Int = `cgIndent + 1;
 		if (`cgVoiceSkip) {
 			let C = ctx.chans[ctx.ins[ctx.subs[root][0]][0]];
@@ -2887,7 +2994,7 @@ fn genLoop(ctx Ctx, loopIdx Int) String {
 	if (!`cgFlatVoice && !`cgInVoiceLoop && ctx _voicerNodes length > 0
 			&& ctx _isVoiceGraphDeep(rootGraph)) {
 		let mv = ctx _voicerMaxVoices(ctx _voicerNodes[0]);
-		var s2 = _tabs(`cgIndent) $ "for (int v = 0; v < %^; ++v) {\n" fmt(mv);
+		var s2 = _tabs(`cgIndent) $ "for (int v = 0; v < %^; ++v) {\n" fmt(_vl(mv));
 		var `cgIndent Int = `cgIndent + 1;
 		s2 = s2 $ _tabs(`cgIndent) $ "f32* vparams = &in%^[v * %^];\n" fmt(`cgNotesSn, `cgNotesCols);
 		s2 = s2 $ _tabs(`cgIndent) $ "auto& vs = p->voice_state[v];\n";
@@ -2912,8 +3019,10 @@ fn genLoop(ctx Ctx, loopIdx Int) String {
 	-- loop_antecedents is an unordered_set; both sides sort ascending to match).
 	var ante [String] = [];
 	for (a : loop.antecedents sort) { ante push!(a toString); }
+	let voicerLoop = ctx _isDynVoicer(ctx.trees[loop.trees[0]].root);
 	var s = "\n" $ _tabs(`cgIndent) $ "// LOOP %^ [%^] %^ %^\n"
-		fmt(padLeft(loop.serial toString, 2), ante join(" "), loop.rate rateStr, loop.chans);
+		fmt(padLeft(loop.serial toString, 2), ante join(" "), loop.rate rateStr,
+		    voicerLoop ? "voices x %^" fmt(ctx _dynPer(ctx.trees[loop.trees[0]].root)) : loop.chans toString);
 
 	-- Declare temp-var roots not consumed in their loop: multichannel temps, and
 	-- control-flow nodes whose value is assigned inside the block (so they cannot
@@ -2927,7 +3036,14 @@ fn genLoop(ctx Ctx, loopIdx Int) String {
 			if (ctx.cut[root] isTempVarCut && !_consumedInLoop(ctx, t) && !(ctx _isBlockTemp(root))) {
 				let shp = flat ? "[%^]" fmt(`cgVoiceCount * ctx.chans[root]) : _shape(ctx.chans[root]);
 				let dty = `cgSampleVec ? _simdType(ctx.typ[root], 4) : cppType(ctx.typ[root]);
-				decls = decls $ "\t%^ %^%^;\n" fmt(dty, _varName(ctx, root), shp);
+				if (flat && `cgDynVoices) {
+					decls = decls $ "\t" $ _vLocalDyn(dty, _varName(ctx, root), ctx.chans[root]) $ "\n";
+				} else if (ctx _isDynVoicer(root)) {
+					-- the voicer's output, voices x its channels
+					decls = decls $ "\t" $ _vLocalDyn(dty, _varName(ctx, root), ctx _dynPer(root)) $ "\n";
+				} else {
+					decls = decls $ "\t%^ %^%^;\n" fmt(dty, _varName(ctx, root), shp);
+				}
 			}
 		}
 		if (decls length > 0) { s = s $ decls $ "\n"; }
@@ -2944,7 +3060,7 @@ fn genLoop(ctx Ctx, loopIdx Int) String {
 			code = code $ _tabs(`cgIndent) $ "{ int i = vi;\n";
 		} else {
 			code = code $ _tabs(`cgIndent) $ (`cgVoiceGroup ? "for (usize i = G; i < G + 4; ++i) {\n"
-				: "for (int i = 0; i < %^; ++i) {\n" fmt(`cgVoiceCount));
+				: "for (int i = 0; i < %^; ++i) {\n" fmt(_vl(`cgVoiceCount)));
 			if (`cgVoiceSkip) { code = code $ _tabs(`cgIndent + 1) $ "if (vidle[i]) continue;\n"; }
 		}
 		var `cgIndent Int = `cgIndent + 1;
@@ -2972,7 +3088,7 @@ fn genLoop(ctx Ctx, loopIdx Int) String {
 				code = code $ _tabs(`cgIndent) $ (`cgVoiceGroup
 					? (loop.chans * 4 == simdW ? "{ const usize i = G;\n"
 						: "for (usize i = G * %^; i < G * %^ + %^; i += %^) {\n" fmt(loop.chans, loop.chans, loop.chans * 4, simdW))
-					: "for (usize i = 0; i < %^; i += %^) {\n" fmt(trip, simdW));
+					: "for (usize i = 0; i < %^; i += %^) {\n" fmt(_vlk(`cgVoiceCount, loop.chans), simdW));
 				var `cgIndent Int = `cgIndent + 1;
 				if (`cgVoiceSkip) {
 					code = code $ _tabs(`cgIndent) $ "if (%^) {%^ continue; }\n" fmt(_lanesIdle("i", simdW), ctx _skipZero(loop, "i"));
@@ -2992,7 +3108,7 @@ fn genLoop(ctx Ctx, loopIdx Int) String {
 			} else {
 				code = code $ _tabs(`cgIndent) $ (`cgVoiceGroup
 					? "for (usize i = G * %^; i < G * %^ + %^; ++i) {\n" fmt(loop.chans, loop.chans, loop.chans * 4)
-					: "for (int i = 0; i < %^; ++i) {\n" fmt(trip));
+					: "for (int i = 0; i < %^; ++i) {\n" fmt(_vlk(`cgVoiceCount, loop.chans)));
 				if (`cgVoiceSkip) {
 					code = code $ _tabs(`cgIndent + 1) $ "if (vidle[%^]) {%^ continue; }\n"
 						fmt(`cgFlatChanShift == 0 ? "i" : "i >> %^" fmt(`cgFlatChanShift), ctx _skipZero(loop, "i"));
@@ -3094,19 +3210,20 @@ fn genVoiceDelayDecls(ctx Ctx, bg Int, mv Int) String {
 	var extra = "";
 	for (d : ctx.delays) {
 		if (ctx _delayGraph(d) == bg) {
-			let base = "\t%^" fmt(cppType(d.typ));
 			let slots = mv * d.chans;
+			let dty = cppType(d.typ);
+			let dnm = "voice_d%^" fmt(d.serial);
 			if (d.allocSize == 1) {
-				data = data $ base $ " voice_d%^[%^];\n" fmt(d.serial, slots);
+				data = data $ _vDecl(dty, dnm, slots, d.chans);
 			} else if (d.allocSize > 1) {
-				data = data $ base $ " voice_d%^[%^][%^];\n" fmt(d.serial, slots, d.allocSize);
+				data = data $ _vDecl(dty, dnm, slots, d.chans, "[%^]" fmt(d.allocSize));
 			} else {
-				data = data $ base $ "* voice_d%^[%^];\n" fmt(d.serial, slots);
+				data = data $ _vDecl(dty $ "*", dnm, slots, d.chans);
 			}
 			-- wrpos / mask are per-voice (one ring head shared by a voice's
 			-- channels); only the delay data is per-voice-per-channel.
-			if (d.allocSize != 1) { extra = extra $ "\tu64 voice_d%^_wrpos[%^];\n" fmt(d.serial, mv); }
-			if (d.hasMaxBound) { extra = extra $ "\tu64 voice_d%^_mask[%^];\n" fmt(d.serial, mv); }
+			if (d.allocSize != 1) { extra = extra $ _vDecl("u64", dnm $ "_wrpos", mv, 1); }
+			if (d.hasMaxBound) { extra = extra $ _vDecl("u64", dnm $ "_mask", mv, 1); }
 		}
 	}
 	if (data length == 0) { return ""; }
@@ -3248,7 +3365,7 @@ fn genVoicerDecls(ctx Ctx) String {
 				}
 			}
 			s = s $ "\t};\n\n";
-			s = s $ "\tVoiceState voice_state[%^];\n" fmt(mv);
+			s = s $ _vDecl("VoiceState", "voice_state", mv, 1);
 		}
 		if (s length > 0) { s = s $ "\n"; }
 		return s $ ctx _voiceIdleDecls;
@@ -3257,13 +3374,13 @@ fn genVoicerDecls(ctx Ctx) String {
 		let mv = ctx _voicerMaxVoices(v);
 		let bg = ctx _voicerBodyGraph(v);
 		-- per-voice RNG state (emitted first, mirroring the C++ ordering)
-		for (g : ctx _rngGraphs) { if (g == bg) { s = s $ "\tRandState1 voice_rgen%^[%^];\n" fmt(g, mv); } }
+		for (g : ctx _rngGraphs) { if (g == bg) { s = s $ _vDecl("RandState1", "voice_rgen%^" fmt(g), mv, 1); } }
 		-- per-voice instance vars, in body loop/tree order
 		for (lp : ctx.loops) {
 			for (t : lp.trees) {
 				let root = ctx.trees[t].root;
 				if (ctx.graphOf[root] == bg && ctx _isInstVar(root)) {
-					s = s $ "\t%^ voice_v%^[%^];\n" fmt(cppType(ctx.typ[root]), ctx.serial[root], mv * ctx.chans[root]);
+					s = s $ _vDecl(cppType(ctx.typ[root]), "voice_v%^" fmt(ctx.serial[root]), mv * ctx.chans[root], ctx.chans[root]);
 				}
 			}
 		}
@@ -3273,15 +3390,15 @@ fn genVoicerDecls(ctx Ctx) String {
 		for (lu : ctx _bankLookupNodes) {
 			if (ctx.graphOf[lu] == bg) {
 				let u = ctx.serial[lu];
-				s = s $ "\ti32 voice_lu%^_p[%^];\n" fmt(u, mv);
-				s = s $ "\ti32 voice_lu%^_v[%^];\n" fmt(u, mv);
-				s = s $ "\ttzpl_Buffer* voice_lu%^_buf[%^];\n" fmt(u, mv);
-				s = s $ "\tf32 voice_lu%^_rootKey[%^];\n" fmt(u, mv);
-				s = s $ "\tf64 voice_lu%^_sr[%^];\n" fmt(u, mv);
-				s = s $ "\tf64 voice_lu%^_len[%^];\n" fmt(u, mv);
-				s = s $ "\tf64 voice_lu%^_loopStart[%^];\n" fmt(u, mv);
-				s = s $ "\tf64 voice_lu%^_loopEnd[%^];\n" fmt(u, mv);
-				s = s $ "\ti32 voice_lu%^_hasLoop[%^];\n" fmt(u, mv);
+				s = s $ _vDecl("i32", "voice_lu%^_p" fmt(u), mv, 1);
+				s = s $ _vDecl("i32", "voice_lu%^_v" fmt(u), mv, 1);
+				s = s $ _vDecl("tzpl_Buffer*", "voice_lu%^_buf" fmt(u), mv, 1);
+				s = s $ _vDecl("f32", "voice_lu%^_rootKey" fmt(u), mv, 1);
+				s = s $ _vDecl("f64", "voice_lu%^_sr" fmt(u), mv, 1);
+				s = s $ _vDecl("f64", "voice_lu%^_len" fmt(u), mv, 1);
+				s = s $ _vDecl("f64", "voice_lu%^_loopStart" fmt(u), mv, 1);
+				s = s $ _vDecl("f64", "voice_lu%^_loopEnd" fmt(u), mv, 1);
+				s = s $ _vDecl("i32", "voice_lu%^_hasLoop" fmt(u), mv, 1);
 			}
 		}
 	}
@@ -3329,6 +3446,7 @@ fn genBankSlotDeclsScalar(ctx Ctx) String {
 -- Lifecycle functions
 
 fn genAllocFun(ctx Ctx, name String) String {
+	if (`cgDynVoices) { return ctx _genAllocDyn(name); }
 	var s = "%^* %^_alloc(int32_t maxBlock) {\n\t%^* p = (%^*)calloc(1, sizeof(%^));\n\tp->funs = %^_funs;\n"
 		fmt(name, name, name, name, name, name);
 	s = s $ "\tif (maxBlock < 1) maxBlock = 1;\n";
@@ -3351,6 +3469,50 @@ fn genAllocFun(ctx Ctx, name String) String {
 	s $ "\treturn p;\n}\n\n"
 }
 
+-- Run-time voices: <name>_release frees an instance's memory; _allocArgs
+-- makes one for a voice count (the plugin ABI's tzpl_ArgDefList.alloc), and
+-- _alloc makes one at the def's default count.
+fn _genAllocDyn(ctx Ctx, name String) String {
+	let bufs = ctx _blockBuffers;
+	var rel = "static void %^_release(%^* p) {\n" fmt(name, name);
+	var s = "%^* %^_allocArgs(int32_t maxBlock, const int64_t* a) {\n\t%^* p = (%^*)calloc(1, sizeof(%^));\n"
+		fmt(name, name, name, name, name);
+	s = s $ "\tif (!p) return nullptr;\n\tp->funs = %^_funs;\n" fmt(name);
+	s = s $ "\tp->nv = (i32)a[0];\n\tp->nvp = (p->nv + 3) & ~3;\n";
+	s = s $ "\tif (maxBlock < 1) maxBlock = 1;\n\tbool ok = true;\n";
+	var k = 0;
+	while (k < bufs.names length) {
+		if (bufs.alias[k] length == 0) {
+			s = s $ "\tok &= (p->%^ = (%^*)calloc((size_t)maxBlock * %^%^, sizeof(%^))) != nullptr;\n"
+				fmt(bufs.names[k], bufs.types[k], bufs.dyn[k] length > 0 ? bufs.dyn[k] : bufs.elems[k] toString,
+				    bufs.pad[k] > 0 ? " + %^" fmt(bufs.pad[k]) : "", bufs.types[k]);
+			rel = rel $ "\tfree(p->%^);\n" fmt(bufs.names[k]);
+		}
+		k = k + 1;
+	}
+	k = 0;
+	while (k < `cgDynNames length) {
+		let nm = `cgDynNames[k];
+		s = s $ "\tok &= (p->%^ = (decltype(p->%^))voice_calloc((size_t)p->nvp * %^, sizeof(*p->%^))) != nullptr;\n"
+			fmt(nm, nm, `cgDynPer[k], nm);
+		rel = rel $ "\tfree(p->%^);\n" fmt(nm);
+		k = k + 1;
+	}
+	s = s $ "\tif (!ok) { %^_release(p); return nullptr; }\n" fmt(name);
+	k = 0;
+	while (k < bufs.names length) {
+		if (bufs.alias[k] length > 0) { s = s $ "\tp->%^ = p->%^;\n" fmt(bufs.names[k], bufs.alias[k]); }
+		k = k + 1;
+	}
+	if (ctx _voiceIdleOn) {
+		s = s $ "\t// the padding voices are idle for good\n\tfor (int v = p->nv; v < p->nvp; ++v) p->vidle[v] = 1;\n";
+	}
+	s = s $ "\treturn p;\n}\n\n";
+	s = s $ "%^* %^_alloc(int32_t maxBlock) {\n\tconst int64_t a[1] = {%^};\n\treturn %^_allocArgs(maxBlock, a);\n}\n\n"
+		fmt(name, name, `cgDynDefault, name);
+	rel $ "\tfree(p);\n}\n\n" $ s
+}
+
 -- Every block buffer: member names, element types, row elements (parallel
 -- arrays; an array of tuples here tripped a VM GC bug).
 struct BlockBufs {
@@ -3359,9 +3521,11 @@ struct BlockBufs {
 	elems [Int],
 	pad [Int],      -- extra leading elements (a scan's w holds the prior state at [-1])
 	alias [String], -- "" or the buffer whose memory this one reuses (arena)
+	dyn [String],   -- "" or the row elements as text (run-time voices)
 }
 
-fn _addBuf(b BlockBufs, name String, ty String, e Int, pad Int = 0, alias String = "") Void {
+fn _addBuf(b BlockBufs, name String, ty String, e Int, pad Int = 0, alias String = "", dyn String = "") Void {
+	b.dyn push!(dyn);
 	b.names push!(name);
 	b.types push!(ty);
 	b.elems push!(e);
@@ -3370,22 +3534,22 @@ fn _addBuf(b BlockBufs, name String, ty String, e Int, pad Int = 0, alias String
 }
 
 fn _blockBuffers(ctx Ctx) BlockBufs {
-	let out = BlockBufs { names: [String](), types: [String](), elems: [Int](), pad: [Int](), alias: [String]() };
+	let out = BlockBufs { names: [String](), types: [String](), elems: [Int](), pad: [Int](), alias: [String](), dyn: [String]() };
 	-- One-channel ports are read and written in place (planar is interleaved).
 	for (x : ctx.inlets) {
-		match (ctx.kind[x]) { inletK(_, sn, _): { if (ctx.chans[x] > 1 && !(ctx _directPort(x))) { out _addBuf("bin%^" fmt(sn), cppType(ctx.typ[x]), ctx _portElems(x)); } } _: {} }
+		match (ctx.kind[x]) { inletK(_, sn, _): { if (ctx.chans[x] > 1 && !(ctx _directPort(x))) { out _addBuf("bin%^" fmt(sn), cppType(ctx.typ[x]), ctx _portElems(x), 0, "", ctx _isDynPort(x) ? ctx _portElemsS(x) : ""); } } _: {} }
 	}
 	for (x : ctx.outlets) {
 		match (ctx.kind[x]) { outletK(_, sn): { if (ctx.chans[x] > 1 && !(ctx _directPort(x))) { out _addBuf("bout%^" fmt(sn), cppType(ctx.typ[x]), ctx _portElems(x)); } } _: {} }
 	}
-	for (x : `cgRootBuf) { out _addBuf("bk%^" fmt(ctx.serial[x]), cppType(ctx.typ[x]), ctx _rowElems(x)); }
+	for (x : `cgRootBuf) { out _addBuf("bk%^" fmt(ctx.serial[x]), cppType(ctx.typ[x]), ctx _rowElems(x), 0, "", ctx _isDynVoicer(x) ? ctx _rowElemsS(x) : ""); }
 	let owners = ctx _blockTempArena;
 	var bi = 0;
 	while (bi < `cgBlockTemps length) {
 		let x = `cgBlockTemps[bi];
 		let o = owners[bi];
 		out _addBuf("bt%^" fmt(ctx.serial[x]), cppType(ctx.typ[x]), ctx _bufElems(x), 0,
-		            o == x ? "" : "bt%^" fmt(ctx.serial[o]));
+		            o == x ? "" : "bt%^" fmt(ctx.serial[o]), ctx _isDynVoicer(x) ? ctx _bufElemsS(x) : "");
 		bi = bi + 1;
 	}
 	for (k : ctx.blockCycles) {
@@ -3447,6 +3611,7 @@ fn _blockTempArena(ctx Ctx) [NIdx] {
 fn genFreeFun(ctx Ctx, name String) String {
 	var s = "tzpl_SErr %^_free(%^* p) {\n\ttzpl_SErr %^_uninit(%^* p);\n\t%^_uninit(p);\n"
 		fmt(name, name, name, name, name);
+	if (`cgDynVoices) { return s $ "\t%^_release(p);\n\treturn tzpl_errNone;\n}\n\n" fmt(name); }
 	let bufs = ctx _blockBuffers;
 	var k = 0;
 	while (k < bufs.names length) {
@@ -3520,7 +3685,7 @@ fn _genVoicerDelayInitValue(ctx Ctx, in0 NIdx, chans Int) String {
 -- exit) don't leak into genInitFun's later shared emissions.
 fn _genAoSInitVoiceBlock(ctx Ctx) String {
 	let mv = ctx _voicerMaxVoices(ctx _voicerNodes[0]);
-	var s = "\tfor (int v = 0; v < %^; ++v) {\n" fmt(mv);
+	var s = "\tfor (int v = 0; v < %^; ++v) {\n" fmt(_vl(mv));
 	var `cgIndent Int = 2;
 	s = s $ _tabs(`cgIndent) $ "f32* vparams = &in%^[v * %^];\n" fmt(`cgNotesSn, `cgNotesCols);
 	s = s $ _tabs(`cgIndent) $ "auto& vs = p->voice_state[v];\n";
@@ -3539,7 +3704,7 @@ fn _genAoSInitVoiceBlock(ctx Ctx) String {
 -- dynvar-scoping reason as _genAoSInitVoiceBlock.
 fn _genAoSResetVoiceBlock(ctx Ctx) String {
 	let mv = ctx _voicerMaxVoices(ctx _voicerNodes[0]);
-	var s = "\tfor (int v = 0; v < %^; ++v) {\n" fmt(mv);
+	var s = "\tfor (int v = 0; v < %^; ++v) {\n" fmt(_vl(mv));
 	var `cgIndent Int = 2;
 	s = s $ _tabs(`cgIndent) $ "f32* vparams = &in%^[v * %^];\n" fmt(`cgNotesSn, `cgNotesCols);
 	s = s $ _tabs(`cgIndent) $ "auto& vs = p->voice_state[v];\n";
@@ -3603,7 +3768,7 @@ fn genDelayInit(ctx Ctx) String {
 		if (!`cgFlatVoice && ctx _isVoiceGraphDeep(ctx _delayGraph(d))) { continue; }
 		if (ctx _isVoiceGraph(ctx _delayGraph(d))) {
 			if (d.initters length == 0) { continue; }
-			let total = ctx _voicerMaxForGraph(ctx _delayGraph(d)) * d.chans;
+			let total = _vlk(ctx _voicerMaxForGraph(ctx _delayGraph(d)), d.chans);
 			for (n : d.initters) {
 				match (ctx.kind[n]) {
 					delayInitK(_, offset): {
@@ -3722,7 +3887,7 @@ fn genVoiceDelayAlloc(ctx Ctx) String {
 			if (!has) {
 				has = true;
 				let mv = ctx _voicerMaxVoices(ctx _voicerNodes[0]);
-				s = s $ "\tfor (int v = 0; v < %^; ++v) {\n" fmt(mv);
+				s = s $ "\tfor (int v = 0; v < %^; ++v) {\n" fmt(_vl(mv));
 				s = s $ "\t\tauto& vs = p->voice_state[v];\n";
 			}
 			s = s $ "\t\tvs.d%^_wrpos = 0;\n" fmt(d.serial);
@@ -3752,16 +3917,16 @@ fn genVoiceDelayAlloc(ctx Ctx) String {
 		let g = ctx _delayGraph(d);
 		if (!(ctx _isVoiceGraph(g)) || d.allocSize == 1) { continue; }
 		let mv = ctx _voicerMaxForGraph(g);
-		s = s $ "\tfor (int v = 0; v < %^; ++v) p->voice_d%^_wrpos[v] = 0;\n" fmt(mv, d.serial);
+		s = s $ "\tfor (int v = 0; v < %^; ++v) p->voice_d%^_wrpos[v] = 0;\n" fmt(_vl(mv), d.serial);
 		if (d.allocSize > 1) {
-			s = s $ "\tfor (int v = 0; v < %^; ++v) p->voice_d%^_mask[v] = %^;\n" fmt(mv, d.serial, d.allocSize - 1);
+			s = s $ "\tfor (int v = 0; v < %^; ++v) p->voice_d%^_mask[v] = %^;\n" fmt(_vl(mv), d.serial, d.allocSize - 1);
 		} else if (d.maxDelay != NONE) {
 			let headroom = max(4, d.maxOverread);
 			let maxExpr = genExpr(ctx, ctx.ins[d.maxDelay][0], "0");
 			let ty = cppType(d.typ);
 			s = s $ "\t{\n";
 			s = s $ "\t\tu64 d%^_size = nextPowerOfTwo(%^+u64(ceil(%^)));\n" fmt(d.serial, headroom, maxExpr);
-			s = s $ "\t\tfor (int v = 0; v < %^; ++v) {\n" fmt(mv);
+			s = s $ "\t\tfor (int v = 0; v < %^; ++v) {\n" fmt(_vl(mv));
 			s = s $ "\t\t\tp->voice_d%^_mask[v] = d%^_size - 1;\n" fmt(d.serial, d.serial);
 			if (d.chans == 1) {
 				s = s $ "\t\t\tp->voice_d%^[v] = (%^*)calloc(d%^_size, sizeof(%^));\n" fmt(d.serial, ty, d.serial, ty);
@@ -3805,7 +3970,7 @@ fn genInitFun(ctx Ctx, name String) String {
 			let bg = ctx _voicerBodyGraph(v);
 			for (g : ctx _rngGraphs) {
 				if (g == bg) {
-					s = s $ "\tfor (int v = 0; v < %^; ++v) {\n\t\tarc4seedrand(p->voice_rgen%^[v]);\n\t}\n" fmt(mv, g);
+					s = s $ "\tfor (int v = 0; v < %^; ++v) {\n\t\tarc4seedrand(p->voice_rgen%^[v]);\n\t}\n" fmt(_vl(mv), g);
 				}
 			}
 		}
@@ -3815,10 +3980,11 @@ fn genInitFun(ctx Ctx, name String) String {
 		-- lives inside voice_state, so the wipe must come first).
 		for (v : ctx _voicerNodes) {
 			let mv = ctx _voicerMaxVoices(v);
-			s = s $ "\tmemset(p->voice_state, 0, sizeof(p->voice_state));\n";
+			s = s $ (`cgDynVoices ? "\tmemset(p->voice_state, 0, sizeof(*p->voice_state) * (size_t)p->nvp);\n"
+			                      : "\tmemset(p->voice_state, 0, sizeof(p->voice_state));\n");
 			for (g : ctx _rngGraphs) {
 				if (ctx _isVoiceGraphDeep(g)) {
-					s = s $ "\tfor (int v = 0; v < %^; ++v) {\n\t\tarc4seedrand(p->voice_state[v].rgen%^);\n\t}\n" fmt(mv, g);
+					s = s $ "\tfor (int v = 0; v < %^; ++v) {\n\t\tarc4seedrand(p->voice_state[v].rgen%^);\n\t}\n" fmt(_vl(mv), g);
 				}
 			}
 		}
@@ -3908,14 +4074,14 @@ fn genVoicerNoteFuns(ctx Ctx, name String) String {
 	let bg = ctx _voicerBodyGraph(v);
 	var s = "";
 	s = s $ "tzpl_SErr %^_resetVoice(%^* p, i32 vi, i32 off) {\n" fmt(name, name);
-	s = s $ "\tif (vi < 0 || vi >= %^) return tzpl_errNoteNotFound;\n" fmt(ctx _voicerMaxVoices(v));
+	s = s $ "\tif (vi < 0 || vi >= %^) return tzpl_errNoteNotFound;\n" fmt(_vp(ctx _voicerMaxVoices(v)));
 	s = s $ "\t%^_gather(p, off, 1);\n" fmt(name);
 	for (x : ctx.inlets) {
 		match (ctx.kind[x]) {
 			inletK(_, sn, _): {
 				let ty = cppType(ctx.typ[x]);
 				if (ctx _directPort(x)) {}
-				else if (ctx.chans[x] > 1) { s = s $ "\t%^* in%^ = p->bin%^ + off * %^;\n" fmt(ty, sn, sn, ctx _portElems(x)); }
+				else if (ctx.chans[x] > 1) { s = s $ "\t%^* in%^ = p->bin%^ + off * %^;\n" fmt(ty, sn, sn, ctx _portElemsS(x)); }
 				else { s = s $ "\t%^* in%^ = (%^*)p->ins[%^].chans[0] + off;\n" fmt(ty, sn, ty, sn); }
 			}
 			_: {}
@@ -4219,7 +4385,7 @@ fn genUninitFun(ctx Ctx, name String) String {
 			if (ctx _isVoiceGraph(ctx _delayGraph(d))) {
 				-- per-voice runtime ring buffers: free each voice's (chan's) buffer
 				let mv = ctx _voicerMaxForGraph(ctx _delayGraph(d));
-				s = s $ "\tfor (int v = 0; v < %^; ++v) {\n" fmt(mv);
+				s = s $ "\tfor (int v = 0; v < %^; ++v) {\n" fmt(_vl(mv));
 				if (d.chans == 1) {
 					s = s $ "\t\tfree(p->voice_d%^[v]); p->voice_d%^[v] = nullptr;\n" fmt(d.serial, d.serial);
 				} else {
@@ -4245,7 +4411,7 @@ fn genUninitFun(ctx Ctx, name String) String {
 			if (!has) {
 				has = true;
 				let mv = ctx _voicerMaxVoices(ctx _voicerNodes[0]);
-				s = s $ "\tfor (int v = 0; v < %^; ++v) {\n" fmt(mv);
+				s = s $ "\tfor (int v = 0; v < %^; ++v) {\n" fmt(_vl(mv));
 				s = s $ "\t\tauto& vs = p->voice_state[v];\n";
 			}
 			if (d.chans == 1) {
@@ -4298,7 +4464,7 @@ fn genDelayAdvance(ctx Ctx, graph Int) String {
 		if (d.allocSize != 1 && ctx _delayGraph(d) == graph) {
 			if (voiceG && `cgFlatVoice) {
 				s = s $ _tabs(`cgIndent) $ (`cgVoiceGroup ? "for (usize v = G; v < G + 4; ++v) ++p->voice_d%^_wrpos[v];\n" fmt(d.serial)
-					: "for (int v = 0; v < %^; ++v) ++p->voice_d%^_wrpos[v];\n" fmt(mv, d.serial));
+					: "for (int v = 0; v < %^; ++v) ++p->voice_d%^_wrpos[v];\n" fmt(_vl(mv), d.serial));
 			} else {
 				-- AoS voice delays advance inside the per-voice loop as
 				-- vs. members.
@@ -4345,8 +4511,8 @@ fn genGatherFun(ctx Ctx, name String) String {
 			inletK(_, sn, _): {
 				if (ctx.chans[n] > 1 && !(ctx _directPort(n))) {
 					let t = cppType(ctx.typ[n]);
-					let e = ctx _portElems(n);
-					s = s $ "\tfor (int c = 0; c < %^; ++c) {\n" fmt(ctx.chans[n]);
+					let e = ctx _portElemsS(n);
+					s = s $ "\tfor (int c = 0; c < %^; ++c) {\n" fmt(ctx _chansS(n));
 					s = s $ "\t\tconst %^* src = (const %^*)p->ins[%^].chans[c];\n" fmt(t, t, sn);
 					s = s $ "\t\tfor (i32 i = from; i < from + count; ++i) p->bin%^[i * %^ + c] = src[i];\n\t}\n" fmt(sn, e);
 				}
@@ -4428,11 +4594,11 @@ fn genParamGroupDecls(ctx Ctx) String {
 		s = s $ "\tu32 pgv%^[%^];\n" fmt(sn, ctx.chans[ctx _pgInlet(sn)]);
 	}
 	if (ctx _pgUsesNotes) {
-		s = s $ "\tu32 pgv%^[%^];\n" fmt(`cgNotesSn, ctx.chans[ctx _pgInlet(`cgNotesSn)]);
+		s = s $ _vDecl("u32", "pgv%^" fmt(`cgNotesSn), ctx.chans[ctx _pgInlet(`cgNotesSn)], `cgNotesCols);
 	}
 	s = s $ "\tu8 pg_first;\n";
 	let mv = ctx _pgVoices;
-	if (mv > 0) { s = s $ "\tu8 pg_vforce[%^];\n" fmt(mv); }
+	if (mv > 0) { s = s $ _vDecl("u8", "pg_vforce", mv, 1); }
 	s $ "\n"
 }
 
@@ -4442,10 +4608,13 @@ fn genParamGroupInit(ctx Ctx) String {
 	var s = "";
 	for (sn : ctx _pgInputs) { s = s $ "\tmemset(p->pgv%^, 0xff, sizeof(p->pgv%^));\n" fmt(sn, sn); }
 	if (ctx _pgUsesNotes) {
-		s = s $ "\tmemset(p->pgv%^, 0xff, sizeof(p->pgv%^));\n" fmt(`cgNotesSn, `cgNotesSn);
+		s = s $ (`cgDynVoices ? "\tmemset(p->pgv%^, 0xff, sizeof(u32) * (size_t)p->nvp * %^);\n" fmt(`cgNotesSn, `cgNotesCols)
+		                      : "\tmemset(p->pgv%^, 0xff, sizeof(p->pgv%^));\n" fmt(`cgNotesSn, `cgNotesSn));
 	}
 	s = s $ "\tp->pg_first = 1;\n";
-	if (ctx _pgVoices > 0) { s = s $ "\tmemset(p->pg_vforce, 1, sizeof(p->pg_vforce));\n"; }
+	if (ctx _pgVoices > 0) {
+		s = s $ (`cgDynVoices ? "\tmemset(p->pg_vforce, 1, (size_t)p->nvp);\n" : "\tmemset(p->pg_vforce, 1, sizeof(p->pg_vforce));\n");
+	}
 	s
 }
 
@@ -4453,8 +4622,10 @@ fn genParamGroupInit(ctx Ctx) String {
 -- per-channel array) and refresh the cache.
 fn _pgClassify(ctx Ctx, sn Int, chans Int, perChan Bool) String {
 	var s = "";
-	if (perChan) { s = s $ "\tu8 pgd%^[%^];\n\tu8 pgd%^_any = 0;\n" fmt(sn, chans, sn); } else { s = s $ "\tu8 pgd%^ = 0;\n" fmt(sn); }
-	s = s $ "\tfor (int c = 0; c < %^; ++c) {\n" fmt(chans);
+	let dyn = perChan && `cgDynVoices;   -- the notes input
+	if (dyn) { s = s $ "\t" $ _vLocalDyn("u8", "pgd%^" fmt(sn), `cgNotesCols) $ "\n\tu8 pgd%^_any = 0;\n" fmt(sn); }
+	else if (perChan) { s = s $ "\tu8 pgd%^[%^];\n\tu8 pgd%^_any = 0;\n" fmt(sn, chans, sn); } else { s = s $ "\tu8 pgd%^ = 0;\n" fmt(sn); }
+	s = s $ "\tfor (int c = 0; c < %^; ++c) {\n" fmt(dyn ? "p->nv * %^" fmt(`cgNotesCols) : chans toString);
 	s = s $ "\t\tbool k = p->ins[%^].isConst[c];\n" fmt(sn);
 	s = s $ "\t\tu32 v = p->ins[%^].version[c];\n" fmt(sn);
 	s = s $ "\t\tu8 d = !k ? 2 : (v != p->pgv%^[c] ? 1 : 0);\n" fmt(sn);
@@ -4476,12 +4647,12 @@ fn _genProcessGather(ctx Ctx) String {
 					for (c : ctx.consumers[x]) { if (ctx.nrate[c] != Rate.block) { blockOnly = false; } }
 					let watched = (ctx _pgInputs) contains(sn) || (sn == ctx _pgNotesSn && ctx _pgUsesNotes);
 					let t = cppType(ctx.typ[x]);
-					let e = ctx _portElems(x);
+					let e = ctx _portElemsS(x);
 					var cond = "";
 					if (blockOnly && watched) {
 						cond = sn == ctx _pgNotesSn ? "if (p->pg_first || pgd%^_any) " fmt(sn) : "if (p->pg_first || pgd%^) " fmt(sn);
 					}
-					s = s $ "\t%^for (int c = 0; c < %^; ++c) {\n" fmt(cond, ctx.chans[x]);
+					s = s $ "\t%^for (int c = 0; c < %^; ++c) {\n" fmt(cond, ctx _chansS(x));
 					s = s $ "\t\tconst %^* src = (const %^*)p->ins[%^].chans[c];\n" fmt(t, t, sn);
 					s = s $ "\t\tfor (i32 i = off; i < off + n; ++i) p->bin%^[i * %^ + c] = src[i];\n\t}\n" fmt(sn, e);
 				}
@@ -4508,8 +4679,9 @@ fn genParamGroupModes(ctx Ctx) String {
 		for (sn : pg.inputs) { if (sn != ctx _pgNotesSn) { terms push!("pgd%^" fmt(sn)); } }
 		if (_pgGroupIsVoiced(ctx, g) && mv > 0) {
 			terms push!("p->pg_vforce[v]");
-			s = s $ "\tu8 pg%^[%^];\n\tu8 pg%^_any = 0;\n" fmt(g, mv, g);
-			s = s $ "\tfor (int v = 0; v < %^; ++v) {\n" fmt(mv);
+			s = s $ (`cgDynVoices ? "\t" $ _vLocalDyn("u8", "pg%^" fmt(g), 1) $ "\n\tu8 pg%^_any = 0;\n" fmt(g)
+			                      : "\tu8 pg%^[%^];\n\tu8 pg%^_any = 0;\n" fmt(g, mv, g));
+			s = s $ "\tfor (int v = 0; v < %^; ++v) {\n" fmt(_vl(mv));
 			s = s $ "\t\tu8 m = std::max<u8>({%^});\n" fmt(terms join(", "));
 			for (c : pg.noteCols) {
 				s = s $ "\t\tm = std::max(m, pgd%^[v * %^ + %^]);\n" fmt(`cgNotesSn, `cgNotesCols, c);
@@ -4590,7 +4762,7 @@ fn _guardedVoiceLoop(ctx Ctx, li Int) String {
 	-- Skip the whole voice scan when no voice's group is due.
 	let head = _tabs(`cgIndent) $ "if %^\n" fmt(_pgDue("pg%^_any" fmt(g)))
 		$ _tabs(`cgIndent) $ (`cgVoiceGroup ? "for (usize vi = G; vi < G + 4; ++vi) {\n"
-			: "for (int vi = 0; vi < %^; ++vi) {\n" fmt(`cgVoiceCount));
+			: "for (int vi = 0; vi < %^; ++vi) {\n" fmt(_vl(`cgVoiceCount)));
 	var `cgIndent Int = `cgIndent + 1;
 	var `cgSingleVoice Bool = true;
 	let code = ctx _pgLoopCode(li);
@@ -4901,7 +5073,7 @@ fn _rowEntries(ctx Ctx, row String) [RowEntry] {
 				} else {
 					let init = ctx.chans[x] == 1 ? "(%^*)p->ins[%^].chans[0]" fmt(ty, sn) : "p->bin%^" fmt(sn);
 					out push!(RowEntry { name: nm, baseType: ty, baseInit: init,
-					                     rowDef: "%^* %^ = r_%^ + (%^) * %^;" fmt(ty, nm, nm, row, ctx _portElems(x)) });
+					                     rowDef: "%^* %^ = r_%^ + (%^) * %^;" fmt(ty, nm, nm, row, ctx _portElemsS(x)) });
 				}
 			}
 			_: {}
@@ -4917,7 +5089,7 @@ fn _rowEntries(ctx Ctx, row String) [RowEntry] {
 				} else {
 					let init = ctx.chans[x] == 1 ? "(%^*)p->outs[%^].chans[0]" fmt(ty, sn) : "p->bout%^" fmt(sn);
 					out push!(RowEntry { name: nm, baseType: ty, baseInit: init,
-					                     rowDef: "%^* %^ = r_%^ + (%^) * %^;" fmt(ty, nm, nm, row, ctx _portElems(x)) });
+					                     rowDef: "%^* %^ = r_%^ + (%^) * %^;" fmt(ty, nm, nm, row, ctx _portElemsS(x)) });
 				}
 			}
 			_: {}
@@ -4939,7 +5111,7 @@ fn _rowEntries(ctx Ctx, row String) [RowEntry] {
 		let def = ctx.chans[x] == 1
 			? (`cgSampleVec ? "%^* %^ = r_%^ + (%^);" fmt(ty, nm, nm, row) : "%^& %^ = r_%^[%^];" fmt(ty, nm, nm, row))
 			: (ctx _planarTemp(x) ? "%^* %^ = r_%^ + (%^);" fmt(ty, nm, nm, row)   -- channel c at [c * mb]
-			                      : "%^* %^ = r_%^ + (%^) * %^;" fmt(ty, nm, nm, row, ctx _rowElems(x)));
+			                      : "%^* %^ = r_%^ + (%^) * %^;" fmt(ty, nm, nm, row, ctx _rowElemsS(x)));
 		out push!(RowEntry { name: nm, baseType: ty, baseInit: "p->bt%^" fmt(ctx.serial[x]), rowDef: def });
 	}
 	out
@@ -5941,7 +6113,7 @@ fn _genVoiceGroups(ctx Ctx, region [Int], root NIdx) String {
 		body = _rebaseIndex(body, pv $ "[", lv, "o_" $ nm);
 		-- a use that is not indexed: keep the per-sample form
 		if (_usesName(body, pv)) { return ""; }
-		let per = "(sizeof(%^) / sizeof(%^[0]) / %^)" fmt(pv, pv, mv);
+		let per = `cgDynVoices ? "(%^)" fmt(_dynPerOf("voice_" $ nm)) : "(sizeof(%^) / sizeof(%^[0]) / %^)" fmt(pv, pv, mv);
 		load = load $ "\t\tconst i64 o_%^ = i64(G) * i64%^;\n" fmt(nm, per)
 			$ "\t\talignas(32) std::remove_reference_t<decltype(%^[0])> %^[4 * %^];\n" fmt(pv, lv, per)
 			$ "\t\tstd::memcpy(%^, &%^[o_%^], sizeof %^);\n" fmt(lv, pv, nm, lv);
@@ -5957,7 +6129,7 @@ fn _genVoiceGroups(ctx Ctx, region [Int], root NIdx) String {
 	}
 	let rl = ctx _rowLocalsFor("bi", body);
 	"\t{\n" $ rl.bases
-		$ "\tfor (usize G = 0; G < %^; G += 4) {\n" fmt(mv) $ idle $ load
+		$ "\tfor (usize G = 0; G < %^; G += 4) {\n" fmt(_vl(mv)) $ idle $ load
 		$ "\t\tfor (i32 bi = off; bi < off + n; ++bi) {\n" $ rl.rows $ body $ "\t\t}\n"
 		$ store $ "\t}\n\t}\n"
 }
@@ -6182,10 +6354,47 @@ fn genTickFun(ctx Ctx, name String) String {
 	s = s $ "\t%^_scatter(p, off, n);\n" fmt(name);
 	if (ctx _pgActive) {
 		s = s $ "\tp->pg_first = 0;\n";
-		if (ctx _pgVoices > 0) { s = s $ "\tmemset(p->pg_vforce, 0, sizeof(p->pg_vforce));\n"; }
+		if (ctx _pgVoices > 0) {
+			s = s $ (`cgDynVoices ? "\tmemset(p->pg_vforce, 0, (size_t)p->nvp);\n" : "\tmemset(p->pg_vforce, 0, sizeof(p->pg_vforce));\n");
+		}
 	}
 	s = s $ "}\n\n";
-	s
+	`cgDynVoices ? _hoistDynMembers(s, name) : s
+}
+
+-- Run-time voices: the body of process is a function whose parameters are
+-- the voice counts and the per-voice array pointers, and process calls it
+-- with the instance's. Read through `p` they would be loaded again after
+-- every vector store (a store through a vector type may alias anything),
+-- where a fixed def's arrays are at constant offsets in the struct.
+-- (Declaring the parameters __restrict as well measured no faster.)
+fn _hoistDynMembers(code String, name String) String {
+	let at = match (code indexOf("{\n")) { some(k): k + 2; none: 0; };
+	var body = code substring(at, code length - at);
+	-- longest names first: one may be the start of another (voice_d0, voice_d0_mask)
+	var names = `cgDynNames copy;
+	var k = 1;
+	while (k < names length) {
+		var j = k;
+		while (j > 0 && names[j] length > names[j - 1] length) {
+			let t = names[j]; names[j] = names[j - 1]; names[j - 1] = t;
+			j = j - 1;
+		}
+		k = k + 1;
+	}
+	var params = "";
+	var args = "";
+	for (nm : names) {
+		if (_usesName(body, "p->" $ nm)) {
+			body = body replace("p->" $ nm, "h_" $ nm);
+			params = params $ ",\n\t\tdecltype(%^::%^) const h_%^" fmt(name, nm, nm);
+			args = args $ ", p->%^" fmt(nm);
+		}
+	}
+	body = body replace("p->nvp", "h_nvp") replace("p->nv", "h_nv");
+	"static inline void %^_processVoices(%^* p, i32 off, i32 n, const i32 h_nv, const i32 h_nvp%^) {\n" fmt(name, name, params)
+		$ "\t(void)h_nv; (void)h_nvp;\n" $ body
+		$ "void %^_process(%^* p, i32 off, i32 n) {\n\t%^_processVoices(p, off, n, p->nv, p->nvp%^);\n}\n\n" fmt(name, name, name, args)
 }
 
 fn genFunPtrs(ctx Ctx, name String) String {
@@ -6326,7 +6535,7 @@ fn genSwapSampleBankFun(ctx Ctx, name String) String {
 				-- checks isVoicerSubgraph transitively).
 				if (ctx _isVoiceGraphDeep(ctx.graphOf[lu])) {
 					let mv = ctx _voicerMaxVoices(ctx _voicerNodes[0]);
-					s = s $ "\t\t\tfor (int v = 0; v < %^; ++v) %^_lu%^_resolve(p, v);\n" fmt(mv, name, ctx.serial[lu]);
+					s = s $ "\t\t\tfor (int v = 0; v < %^; ++v) %^_lu%^_resolve(p, v);\n" fmt(_vl(mv), name, ctx.serial[lu]);
 				} else {
 					s = s $ "\t\t\t%^_lu%^_resolve(p);\n" fmt(name, ctx.serial[lu]);
 				}
@@ -6353,7 +6562,14 @@ fn _portDef(ctx Ctx, n NIdx, fallback String, sn Int, withShape Bool = true) Str
 		outletK(name, _):   name length == 0 ? "%^%^" fmt(fallback, sn) : name;
 		_: fallback;
 	};
-	let ty = _sigType(withShape ? ctx.shape[n] : scalarShape(), ctx.typ[n], ctx.nrate[n]);
+	-- With run-time voices the port table describes the default count.
+	var psh = ctx.shape[n];
+	if (ctx _isDynPort(n)) {
+		var dims = psh.dims copy;
+		dims[MAX_RANK - 2] = `cgDynDefault;
+		psh = Shape { dims: dims, rank: psh.rank };
+	}
+	let ty = _sigType(withShape ? psh : scalarShape(), ctx.typ[n], ctx.nrate[n]);
 	let spec = match (ctx.kind[n]) {
 		inletK(_, _, sp): match (sp) {
 			-- The ABI warp ordinal is the lang ControlWarp ordinal + 1 (0 is
@@ -6416,12 +6632,28 @@ fn genLoad(ctx Ctx, name String) String {
 		s = s $ "\t};\n\tdef.outs = outs;\n";
 	}
 	if (ctx _voicerNodes length > 0) {
-		s = s $ "\tdef.voiced = 1;\n\tdef.maxVoices = %^;\n" fmt(ctx _voicerMaxVoices(ctx _voicerNodes[0]));
+		s = s $ "\tdef.voiced = 1;\n\tdef.maxVoices = %^;\n"
+			fmt(`cgDynVoices ? `cgDynDefault : ctx _voicerMaxVoices(ctx _voicerNodes[0]));
 		var defs [String] = [];
 		for (x : ctx _noteDefaults) { defs push!(ftosF64(x) $ "f"); }
 		s = s $ "\tstatic const float noteDefaults[] = {%^};\n\tdef.noteDefaults = noteDefaults;\n" fmt(defs join(", "));
 	}
 	s = s $ "\treturn def;\n}\n\n\n";
+	s $ ctx _genLoadArgDefsDyn(name)
+}
+
+-- Run-time voices: the def's one argument, `voices`. The shape function
+-- sets the rows of `notes`; it is the validator too.
+fn _genLoadArgDefsDyn(ctx Ctx, name String) String {
+	if (!`cgDynVoices) { return ""; }
+	var at = 0;
+	var k = 0;
+	while (k < ctx.inlets length) { if (ctx.inlets[k] == ctx.notesInlets[0]) { at = k; } k = k + 1; }
+	var s = "static tzpl_SErr %^_shapes(const int64_t* a, tzpl_Shape* ins, tzpl_Shape* outs) {\n\t(void)outs;\n" fmt(name);
+	s = s $ "\tif (a[0] * %^ > 65536) return tzpl_errResourceLimit;\n" fmt(`cgNotesCols);
+	s = s $ "\tins[%^].dims[%^] = (uint32_t)a[0];\n\treturn tzpl_errNone;\n}\n\n" fmt(at, MAX_RANK - 2);
+	s = s $ _entryLinkage() $ "tzpl_ArgDefList loadArgDefs() {\n\tstatic const tzpl_ArgDef args[] = { {\"voices\", %^} };\n" fmt(`cgDynDefault);
+	s = s $ "\ttzpl_ArgDefList list = {1, args, %^_shapes, (tzpl_SynthData* (*)(int32_t, const int64_t*))%^_allocArgs};\n\treturn list;\n}\n\n" fmt(name, name);
 	s
 }
 
@@ -6525,12 +6757,28 @@ fn genStaticPlugin(ctx Ctx, name String) String {
 	s = s $ "\t%^,\n" fmt(ctx.tags length > 0 ? "loadTags" : "nullptr");
 	s = s $ "\t%^,\n" fmt(ctx.bankSerials length > 0 ? "swapSampleBank" : "nullptr");
 	s = s $ "\t%^,\n" fmt(ctx _usesSharedInput ? "&tzpl_sharedInput" : "nullptr");
+	if (`cgDynVoices) { s = s $ "\tloadArgDefs,\n"; }
 	s = s $ "};\n";
 	s
 }
 
+-- The voice count written in the graph (0: not voiced).
+fn declaredVoices(ctx Ctx) Int {
+	-- (every node, not ctx.sorted: this is asked of a graph just imported)
+	for (k : ctx.kind) { match (k) { voicerK(mv): { return mv; } _: {} } }
+	0
+}
+
+-- dynVoices > 0: the voice count is given when a node is made (see "Run-time
+-- voice count" above); dynVoices is the default count, and the ctx was
+-- imported at a stand-in count.
 fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false,
-          variant Bool = false) String {
+          variant Bool = false, dynVoices Int = 0) String {
+	var `cgDynVoices Bool = dynVoices > 0;
+	var `cgDynDefault Int = dynVoices;
+	var `cgDynNames [String] = [];
+	var `cgDynDecl [String] = [];
+	var `cgDynPer [Int] = [];
 	-- Context dynamic vars (declared here so they exist before any gen call).
 	var `cgStatic Bool = staticPlugin || variant;
 	-- One body of a def with instantiation arguments (genVariantPlugin): its
@@ -6659,27 +6907,37 @@ fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false,
 	s = s $ "\tint32_t num_ins;\n\tint32_t num_outs;\n\tint32_t maxBlock;\n";
 	s = s $ "\ttzpl_InPort* ins;\n\ttzpl_OutPort* outs;\n";
 	s = s $ "\tdouble fs, sd; // sample rate, sample dur\n\n";
+	if (`cgDynVoices) { s = s $ "\ti32 nv, nvp; // voices: the host's, and rounded up to 4\n\n"; }
 	s = s $ genDeclConstVars(ctx);
 	s = s $ genDeclInstVars(ctx);
 	s = s $ ctx genParamGroupDecls;
+	-- The functions come before the struct's end and alloc/free in
+	-- generation order (not in the text): with run-time voices they add
+	-- scratch members.
+	var fns = genSampleBankResolvers(ctx, name);
+	fns = fns $ genGatherFun(ctx, name);
+	fns = fns $ genInitFun(ctx, name);
+	fns = fns $ genUninitFun(ctx, name);
+	fns = fns $ genResetFun(ctx, name);
+	fns = fns $ genTickFun(ctx, name);
+	fns = fns $ genVoicerNoteFuns(ctx, name);
+	fns = fns $ genSwapBufferFun(ctx, name);
+	fns = fns $ genSwapSampleBankFun(ctx, name);
+	fns = fns $ genFunPtrs(ctx, name);
+	fns = fns $ genLoad(ctx, name);
+	fns = fns $ genLoadBufferDefs(ctx);
+	fns = fns $ genLoadSampleBankDefs(ctx);
+	fns = fns $ genLoadTags(ctx);
+	if (staticPlugin && !variant) { fns = fns $ genStaticPlugin(ctx, name); }
+	if (`cgDynVoices) {
+		var scratch = "";
+		for (d : `cgDynDecl) { scratch = scratch $ d; }
+		if (scratch length > 0) { s = s $ "\t// scratch: per-voice arrays local to a function\n" $ scratch $ "\n"; }
+	}
 	s = s $ "} %^;\n\n" fmt(name);
 	s = s $ genAllocFun(ctx, name);
 	s = s $ genFreeFun(ctx, name);
-	s = s $ genSampleBankResolvers(ctx, name);
-	s = s $ genGatherFun(ctx, name);
-	s = s $ genInitFun(ctx, name);
-	s = s $ genUninitFun(ctx, name);
-	s = s $ genResetFun(ctx, name);
-	s = s $ genTickFun(ctx, name);
-	s = s $ genVoicerNoteFuns(ctx, name);
-	s = s $ genSwapBufferFun(ctx, name);
-	s = s $ genSwapSampleBankFun(ctx, name);
-	s = s $ genFunPtrs(ctx, name);
-	s = s $ genLoad(ctx, name);
-	s = s $ genLoadBufferDefs(ctx);
-	s = s $ genLoadSampleBankDefs(ctx);
-	s = s $ genLoadTags(ctx);
-	if (staticPlugin && !variant) { s = s $ genStaticPlugin(ctx, name); }
+	s = s $ fns;
 	-- Channel map tables used by the code above go before the struct.
 	let tables = `cgTables join;
 	if (tables length > 0) {
@@ -6714,13 +6972,15 @@ struct VariantCode {
 	voiced Bool,
 }
 
-fn genVariant(ctx Ctx, vname String, simdWidth Int) VariantCode {
+-- dynVoices > 0: a general body, its voice count given at run time (see
+-- genCpp); it then has its own loadArgDefs in its namespace.
+fn genVariant(ctx Ctx, vname String, simdWidth Int, dynVoices Int = 0) VariantCode {
 	var sig = "";
 	for (n : ctx.inlets) { sig = sig $ _portDef(ctx, n, "in", _portSerial(ctx, n), false); }
 	sig = sig $ "--\n";
 	for (n : ctx.outlets) { sig = sig $ _portDef(ctx, n, "out", _portSerial(ctx, n), false); }
 	VariantCode {
-		src: genCpp(ctx, vname, simdWidth, false, true),
+		src: genCpp(ctx, vname, simdWidth, false, true, dynVoices),
 		sig: sig,
 		numIns: ctx.inlets length,
 		numOuts: ctx.outlets length,
@@ -6736,8 +6996,14 @@ fn variantNamespace(name String, k Int) String = "tzplv_%^_%^" fmt(name, k);
 
 -- The plugin source for def `name` from its variants. tuples[k] are the
 -- arguments of vs[k]; tuples[defaultIdx] are the defaults.
+--
+-- `general` holds at most one more body, for every argument tuple that is
+-- not in `tuples`: one whose sizes are run-time values (genVariant with
+-- dynVoices). It validates and allocates through its own loadArgDefs.
+-- Without it, other tuples are refused.
 fn genVariantPlugin(name String, staticPlugin Bool, argNames [String], tuples [[Int]],
-                    defaultIdx Int, vs [VariantCode]) String {
+                    defaultIdx Int, vs [VariantCode], general [VariantCode] = [VariantCode]()) String {
+	let gns = "tzplv_%^_g" fmt(name);
 	let link = staticPlugin ? "static " : "extern \"C\" ";
 	let nv = vs length;
 	let na = argNames length;
@@ -6757,11 +7023,21 @@ fn genVariantPlugin(name String, staticPlugin Bool, argNames [String], tuples [[
 		}
 		bodies push!(body);
 	}
+	var generalBody = "";
+	for (v : general) {
+		for (line : v.src split("\n")) {
+			if (line startsWith("#include")) {
+				if (!(includes contains(line))) { includes push!(line); }
+			} else {
+				generalBody = generalBody $ line $ "\n";
+			}
+		}
+	}
 	var s = "\n" $ includes join("\n") $ "\n\n";
 
 	var anyShared = false;
 	var anyBanks = false;
-	for (v : vs) {
+	for (v : vs $ general) {
 		if (v.usesShared) { anyShared = true; }
 		if (v.hasBanks) { anyBanks = true; }
 	}
@@ -6775,6 +7051,11 @@ fn genVariantPlugin(name String, staticPlugin Bool, argNames [String], tuples [[
 		s = s $ "// ---- variant %^: %^(%^)\n" fmt(k, name, tuples[k] @ toString join(", "));
 		s = s $ "namespace %^ {\n%^\n} // namespace %^\n\n" fmt(variantNamespace(name, k), bodies[k], variantNamespace(name, k));
 		k = k + 1;
+	}
+
+	if (general length > 0) {
+		s = s $ "// ---- the general body: any other arguments\n";
+		s = s $ "namespace %^ {\n%^\n} // namespace %^\n\n" fmt(gns, generalBody, gns);
 	}
 
 	-- The variant table.
@@ -6797,14 +7078,16 @@ fn genVariantPlugin(name String, staticPlugin Bool, argNames [String], tuples [[
 	s = s $ "} // namespace\n\n";
 
 	s = s $ "static tzpl_SErr %^_shapes(const int64_t* a, tzpl_Shape* ins, tzpl_Shape* outs) {\n" fmt(name);
-	s = s $ "\tint k = %^_findVariant(a);\n\tif (k < 0) return tzpl_errNotImplemented;\n" fmt(name);
+	s = s $ "\tint k = %^_findVariant(a);\n\tif (k < 0) return %^;\n"
+		fmt(name, general length > 0 ? "%^::loadArgDefs().shapes(a, ins, outs)" fmt(gns) : "tzpl_errNotImplemented");
 	s = s $ "\ttzpl_SynthDef const& d = %^_variants().defs[k];\n" fmt(name);
 	s = s $ "\tfor (int i = 0; i < d.num_ins; ++i) ins[i] = d.ins[i].type.shape;\n";
 	s = s $ "\tfor (int i = 0; i < d.num_outs; ++i) outs[i] = d.outs[i].type.shape;\n";
 	s = s $ "\treturn tzpl_errNone;\n}\n\n";
 
 	s = s $ "static tzpl_SynthData* %^_allocArgs(int32_t maxBlock, const int64_t* a) {\n" fmt(name);
-	s = s $ "\tint k = %^_findVariant(a);\n\tif (k < 0) return nullptr;\n" fmt(name);
+	s = s $ "\tint k = %^_findVariant(a);\n\tif (k < 0) return %^;\n"
+		fmt(name, general length > 0 ? "%^::loadArgDefs().alloc(maxBlock, a)" fmt(gns) : "nullptr");
 	s = s $ "\ttzpl_SynthDef const& d = %^_variants().defs[k];\n" fmt(name);
 	s = s $ "\ttzpl_SynthData* p = d.funs.alloc(maxBlock);\n\tif (p) p->funs = d.funs;\n\treturn p;\n}\n\n";
 
@@ -6836,6 +7119,11 @@ fn genVariantPlugin(name String, staticPlugin Bool, argNames [String], tuples [[
 					fmt(name, k, variantNamespace(name, k));
 			}
 			k = k + 1;
+		}
+		for (v : general) {
+			if (v.hasBanks) {
+				s = s $ "\tif (p->funs.process == %^::load().funs.process) return %^::swapSampleBank(p, bankID, newBank);\n" fmt(gns, gns);
+			}
 		}
 		s = s $ "\treturn newBank;\n}\n\n";
 	}

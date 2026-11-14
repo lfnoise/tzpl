@@ -21,10 +21,13 @@
 //
 // Usage: forms_equiv AUTO_BUILD_DIR SERIAL_BUILD_DIR [name-substring | =name]
 //        forms_equiv --time BUILD_DIR [name-substring]
+//        forms_equiv --timeall BUILD_DIR [name-substring]
 //        forms_equiv --zero BUILD_DIR [name-substring]
 //        forms_equiv --idle BUILD_DIR NOIDLE_BUILD_DIR
 //   --time: ns per sample of each synth in whole blocks (best of 5), for
-//   measuring the code generator's cost table against variant builds.
+//   measuring the code generator's cost table against variant builds. One
+//   voice of a voiced synth plays; --timeall is the same with every voice
+//   playing.
 //   --zero: every output sample of every synth is 0 (within 1e-4), in whole
 //   blocks and odd chunks: for tests whose synths output (result - expected),
 //   such as run_shape_ops_test.sh.
@@ -228,7 +231,10 @@ int timeAll(char const* dir, char const* filter) {
         Instance in;
         std::string err;
         if (!in.open(path, err)) { std::println("TIME {} error {}", name, err); continue; }
-        if (in.def.voiced && in.def.funs.resetVoice) { fillInputs(in, 0); in.def.funs.resetVoice(in.p, 0, 0); }
+        if (in.def.voiced && in.def.funs.resetVoice) {
+            fillInputs(in, 0);
+            for (int v = 0; v < (gAllVoices ? in.def.maxVoices : 1); ++v) in.def.funs.resetVoice(in.p, v, 0);
+        }
         fillInputs(in, 0);
         for (int b = 0; b < 200; ++b) in.def.funs.process(in.p, 0, kBlock);
         double best = 1e30;
@@ -331,6 +337,10 @@ int idleAll(char const* dir, char const* noidleDir) {
 int main(int argc, char** argv) {
     if (argc >= 4 && std::string_view(argv[1]) == "--idle") return idleAll(argv[2], argv[3]);
     if (argc >= 3 && std::string_view(argv[1]) == "--time") return timeAll(argv[2], argc > 3 ? argv[3] : nullptr);
+    if (argc >= 3 && std::string_view(argv[1]) == "--timeall") {
+        gAllVoices = true;
+        return timeAll(argv[2], argc > 3 ? argv[3] : nullptr);
+    }
     if (argc >= 3 && std::string_view(argv[1]) == "--zero") return zeroAll(argv[2], argc > 3 ? argv[3] : nullptr);
     if (argc < 3) {
         std::println(stderr, "usage: forms_equiv AUTO_BUILD_DIR SERIAL_BUILD_DIR [name-substring]");

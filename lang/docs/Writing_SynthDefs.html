@@ -1827,6 +1827,35 @@ newNode(<span class="hl-str">"gainN"</span>, 102, [<span class="hl-str">"chans"<
             <code>play(<span class="hl-str">"gainN"</span>, [<span class="hl-str">"chans"</span>: 4])</code>
             play a node of a given size.</p>
 
+            <h3>A voice count per node</h3>
+
+            <p>With <code>defSynth</code>, the count given to <code>voicer</code> is the most
+            voices a node can have, and every node holds state for all of them. A node can ask
+            for fewer (<code>newNode(<span class="hl-str">"ksPluck"</span>, 100, [4])</code>),
+            never more. <code>defSynthVoices</code> builds the def so that each node has the
+            voices it asks for:</p>
+
+<pre><code>ksPluck() defSynthVoices(<span class="hl-str">"ksPluck"</span>) <span class="hl-kw">await</span>;
+
+newNode(<span class="hl-str">"ksPluck"</span>, 100);                    <span class="cmt">-- the count in the graph</span>
+newNode(<span class="hl-str">"ksPluck"</span>, 101, [64]);              <span class="cmt">-- 64 voices</span>
+newNode(<span class="hl-str">"ksPluck"</span>, 102, [<span class="hl-str">"voices"</span>: 3]);   <span class="cmt">-- 3 voices, and the memory for 3</span></code></pre>
+
+            <p>A node made with the count in the graph runs the same code
+            <code>defSynth</code> makes. Any other count runs a general form of the def, which
+            is somewhat slower per voice (measured at 1.04 to 1.36 times on the library
+            instruments) and allocates its voice state for that count.</p>
+
+            <p>This works when the only thing done with the voicer's output is to reduce over
+            the voices (<code>sum</code>, <code>sum(0)</code>), which is what an instrument
+            normally does. A graph that uses the count as a number, for example
+            <code>reshape([-1, 2])</code> to pair the voices up, is refused with a message;
+            use <code>defSynth</code> for it.</p>
+
+            <p>When defs are exported as static plugins for a platform with no compiler,
+            every voiced def that allows it is built this way, <code>defSynth</code> ones
+            included, since there no other count can be compiled later.</p>
+
             <h3>Tags</h3>
 
             <p>Tags are free-form category strings attached to a def

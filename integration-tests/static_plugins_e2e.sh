@@ -37,6 +37,8 @@ grep -q 'extern "C" const tzpl_StaticPlugin tzplp_fxEcho' "$SRC/fxEcho_static.cp
     || fail "fxEcho_static.cpp exports no tzplp_fxEcho"
 grep -q 'extern "C" const tzpl_StaticPlugin tzplp_spGainN' "$SRC/spGainN_static.cpp" \
     || fail "spGainN_static.cpp exports no tzplp_spGainN"
+grep -q 'ksPluck_g_allocArgs' "$SRC/ksPluck_static.cpp" \
+    || fail "ksPluck_static.cpp has no general body (a run-time voice count)"
 if grep -q '^extern "C" tzpl_SynthDef load' "$SRC/fxEcho_static.cpp"; then
     fail "fxEcho_static.cpp still exports the fixed dylib entry names"
 fi
@@ -62,7 +64,7 @@ for run in ref static; do
     grep -q '^FAIL ' "$WORK/$run.log" && FAILED=1
 done
 [ "$(grep -c '^PASS ' "$WORK/ref.log")" -eq 5 ] || fail "[ref] expected 5 script checks"
-[ "$(grep -c '^PASS ' "$WORK/static.log")" -eq 6 ] || fail "[static] expected 6 script checks"
+[ "$(grep -c '^PASS ' "$WORK/static.log")" -eq 7 ] || fail "[static] expected 7 script checks"
 grep -q "using the precompiled def" "$WORK/static.log" || fail "[static] defSynth did not use the precompiled defs"
 grep -q "compiled successfully" "$WORK/static.log" && fail "[static] something was compiled at run time"
 if [ -n "$(ls -A "$WORK/empty-build")" ]; then fail "[static] the plugin build dir was written to"; fi

@@ -46,6 +46,10 @@ if (!exporting) {
     check("fxEcho has its controls", defInputs("fxEcho") map(fn(p DefPort) String { p.name }) contains("feedback"));
 
     if (!compilerAvailable()) {
+        -- A shipped voiced def was exported with a run-time voice count: it
+        -- takes more voices than its graph declares (8).
+        let np = defInputs("ksPluck", [64]) filter(fn(p DefPort) Bool { p.name == "notes" });
+        check("a shipped voiced def takes any voice count", np length == 1 && np[0].shape[0] == 64);
         -- A def that was not shipped cannot be made here; the error says so.
         match (fxTremolo defSynthChecked("notShipped") await) {
             ok(cpp): check("an unshipped def is refused without a compiler", false);
@@ -67,6 +71,10 @@ if (!exporting) {
     connect(102, 0, 0, 0);
     newNode("spShared", 103);
     connect(103, 0, 0, 0);
+    -- 3 voices: the compiled-in limit on the dylib build, the general body
+    -- on the static one (silent either way: no notes)
+    newNode("ksPluck", 105, [3]);
+    connect(105, 0, 0, 0);
     newNode("spGainN", 104, [1]);
     setInput(104, "gain", 0.2);
     connect(104, 0, 0, 0);

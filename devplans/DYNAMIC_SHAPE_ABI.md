@@ -31,10 +31,45 @@ integers given when a node is created.
   (`getNodeDefDesc`).
 - `play(def, [4])` and `play(def, ["chans": 4])`.
 
+**Step 3 is done:** a run-time voice count (Tier 1), the first general body.
+
+- `defSynthVoices(fn, name)` builds a voiced def whose voice count is given per node:
+  `newNode(def, id, [voices])`. The count in the graph is the default. The plugin holds two
+  bodies: the def exactly as `defSynth` compiles it, used at the default count, and a general
+  body used at every other count. A static plugin export does this for every voiced def that
+  allows it, `defSynth` included; otherwise `defSynth` is unchanged.
+- The general body (`genCpp(..., dynVoices)` in `codegen.x`, "Run-time voice count"):
+  - The instance holds `nv`, the host's voices, and `nvp`, `nv` rounded up to 4. All per-voice
+    storage has `nvp` voices and a flat layout's loops run over all of them, so the
+    four-voices-at-a-time code has no tail. The padding voices never get a note.
+  - Per-voice state is allocated in `<name>_allocArgs`; arrays that were locals of `process`
+    are scratch members of the instance.
+  - The sum over voices folds `nv` rows (`reduce_rows_n`).
+- **How a missed literal is caught.** `compile.x` imports and generates the def at two stand-in
+  voice counts (20 and 28) and requires the same text. A graph that needs the number (it
+  reshapes or indexes the voicer's output) fails that check and is refused with a message;
+  so would a place in the code generator that still wrote the count as a number. In the dump
+  corpus 29 of the 38 voiced graphs pass; the other 9 all `reshape([-1, 2])` the voices.
+- `genVariantPlugin` takes an optional general body: tuples in the variant list get their
+  specialised body, everything else goes to the general body's own `shapes` and `alloc`.
+  Tiers 2 and 3 plug in the same way.
+- Tests: `integration-tests/run_dyn_voices_test.sh`. It renders nodes of 4, 16, 3, 5 and 6
+  voices from defs that declare 4, and it builds every corpus synth that has a general body
+  both ways (general body alone, and the same count compiled in) and requires the same
+  samples from `forms_equiv`, at the declared count and at 3.
+- Cost, measured with `forms_equiv --timeall` (every voice playing, the count the graph
+  declares): the general body takes 1.04 to 1.36 times as long as the fixed body on the
+  library instruments, and 1 to 2 ns a sample more on trivial synths (up to 2.6 times a
+  very small number). Passing the per-voice pointers to `process` as parameters, with or
+  without `__restrict`, did not change that, so it is not aliasing. What is left is the
+  loop forms: with the count unknown the voice loops are not unrolled or fused with the sum
+  over voices, and the voicer's output goes through memory. Not yet attempted: folding the
+  sum into the voice loop.
+
 **Not done:**
 
-- The general body (a def sized at run time for arguments outside its variant list): Tiers 1
-  to 3 of the study.
+- A run-time replication width or other dimensions (Tiers 2 and 3 of the study).
+- The general body's cost, above.
 - Default variants. The author lists every tuple; nothing adds 1 and 2 automatically.
 - The live module. A proxy compiles its own def from a graph function at the width `ndef`
   was given, so it has nothing to pass arguments to until proxies can play a named def
@@ -138,8 +173,8 @@ runs the whole pipeline on it with every dimension a literal, exactly as for a d
 those numbers, so it gets every optimisation it gets today. Nothing new is needed in the
 compiler to make one.
 
-By default a def is specialised for each argument at 1 and 2, and for the all-default
-arguments; the def's author can list other argument tuples. `alloc` picks:
+A def is specialised for the argument tuples its author lists (`defSynthArgs`), or for the
+all-default arguments alone (`defSynthVoices`). `alloc` picks:
 
 ```c
 tzpl_SynthData* lpf_alloc(int32_t maxBlock, const int64_t* args) {
@@ -197,31 +232,42 @@ visible outside the plugin.
 
 No struct that crosses the boundary changes layout, so `TZPL_PLUGIN_ABI_VERSION` stays 3.
 
-## What synthc emits (Tier 1 example)
+## What synthc emits (Tier 1)
 
-For `voicer(8, ...)` in a def whose voice count is an argument:
+For `voicer(8, ...)` compiled with a run-time voice count:
 
 ```c
-static const tzpl_ArgDef ksPluck_args[] = { {"voices", 8} };
+typedef struct ksPluck {
+    ...
+    i32 nv, nvp;            // voices: the host's, and rounded up to 4
+    f32 (*voice_v5);        // was f32 voice_v5[8]
+    ...
+    f32* s_v67;             // scratch: was a local array of process
+} ksPluck;
+
+ksPluck* ksPluck_allocArgs(int32_t maxBlock, const int64_t* a) {
+    ksPluck* p = (ksPluck*)calloc(1, sizeof(ksPluck));
+    p->funs = ksPluck_funs;
+    p->nv = (i32)a[0];
+    p->nvp = (p->nv + 3) & ~3;
+    ok &= (p->voice_v5 = (decltype(p->voice_v5))voice_calloc((size_t)p->nvp * 1, sizeof(*p->voice_v5))) != nullptr;
+    ...
+    if (!ok) { ksPluck_release(p); return nullptr; }
+    for (int v = p->nv; v < p->nvp; ++v) p->vidle[v] = 1;   // the padding voices
+    return p;
+}
+
+ksPluck* ksPluck_alloc(int32_t maxBlock) { const int64_t a[1] = {8}; return ksPluck_allocArgs(maxBlock, a); }
 
 static tzpl_SErr ksPluck_shapes(const int64_t* a, tzpl_Shape* ins, tzpl_Shape* outs) {
-    if (a[0] > 65536) return tzpl_errResourceLimit;
+    if (a[0] * 3 > 65536) return tzpl_errResourceLimit;
     ins[3].dims[2] = (uint32_t)a[0];        /* notes: {voices, 3} */
     return tzpl_errNone;
 }
-
-tzpl_SynthData* ksPluck_allocArgs(int32_t maxBlock, const int64_t* a) {
-    ksPluck* p = (ksPluck*)calloc(1, sizeof(ksPluck));
-    p->nv  = (int32_t)a[0];
-    p->nvp = (p->nv + 3) & ~3;              /* padded: voices run four at a time */
-    p->voice_v5 = (f32*)calloc(p->nvp, sizeof(f32));
-    ...
-    p->funs = ksPluck_funs;
-    return (tzpl_SynthData*)p;
-}
 ```
 
-`funs.alloc(maxBlock)` becomes `ksPluck_allocArgs(maxBlock, defaults)`.
+Loops over voice state run to `nvp`; anything that faces the host (the channels of `notes`,
+`resetVoice`'s bound, the idle bookkeeping, the sum over voices) runs to `nv`.
 
 ## Decisions (settled)
 

@@ -38,14 +38,126 @@ fn compileToCpp(g SignalGraph, name String, applyRewrites Bool = true, simdWidth
 	genCpp(ctx, name, simdWidth, staticPlugin)
 }
 
+-- Run-time voice counts
+--
+-- A voiced def can take its voice count when a node is made:
+-- newNode(def, id, [voices]), with the count written in the graph as the
+-- default. Voice state is then allocated per node, so memory follows the
+-- count, and the count may exceed the one written.
+--
+-- The general body is compiled at two stand-in voice counts, and the two
+-- results must be the same text: every use of the count is then a run-time
+-- value. A graph that needs the number itself (it reshapes or indexes the
+-- voicer's output, or does anything with it but reduce over the voices)
+-- fails that check, as would a place in the code generator that still wrote
+-- a literal. The stand-ins are multiples of 4 above 8 that are not powers of
+-- two, so the code is the general four-voices-at-a-time form.
+
+-- The general body, as a whole plugin (variant false) or as one body of a
+-- plugin (variant true); with it, the count written in the graph.
+fn _dynVoicesBody(g SignalGraph, name String, tags [String], staticPlugin Bool,
+                  variant Bool, label String) Result<(VariantCode, Int), String> {
+	let declared = declaredVoices(g importGraph(name, true, tags));
+	if (declared == 0) { return Result<(VariantCode, Int), String>.err(label $ " has no voicer"); }
+	var bodies [VariantCode] = [];
+	for (standIn : [20, 28]) {
+		var `scVoiceOverride Int = standIn;
+		let ctx = g importGraph(name, true, tags) analyzeForCodegen;
+		if (ctx.errors length > 0) {
+			var msg = "error: " $ name $ " analysis:";
+			for (e : ctx.errors) { msg = msg $ "\n  " $ e; }
+			return Result<(VariantCode, Int), String>.err(msg);
+		}
+		if (variant) {
+			bodies push!(genVariant(ctx, name, 4, declared));
+		} else {
+			var v = genVariant(ctx, name, 0, 0);    -- for the port facts only
+			bodies push!(VariantCode { ...v, src: genCpp(ctx, name, 4, staticPlugin, false, declared) });
+		}
+	}
+	if (bodies[0].src != bodies[1].src) {
+		-- (SYNTHC_CORPUS_MODE=cppdyn20 / cppdyn28 print the two sources)
+		return Result<(VariantCode, Int), String>.err(
+			"%^: the voice count cannot be given per node here, because the graph uses the count as a number. "
+			$ "Only reducing over the voices (sum) leaves the count open; reshaping or indexing the voicer's output fixes it."
+			fmt(label));
+	}
+	Result<(VariantCode, Int), String>.ok((bodies[0], declared))
+}
+
+-- A plugin that is the general body alone: every count, the default
+-- included, runs the same code. ok(source), or err with the reason.
+fn compileDynVoicesToCpp(g SignalGraph, name String, tags [String] = [String](),
+                         staticPlugin Bool = false) Result<String, String> {
+	let r = _dynVoicesBody(g, name, tags, staticPlugin, false, name) try;
+	Result<String, String>.ok(r.0.src)
+}
+
+-- The plugin defSynthVoices builds: the def exactly as defSynth compiles it,
+-- for the default count, and the general body for every other count.
+fn compileVoicesToCpp(g SignalGraph, name String, tags [String] = [String](),
+                      staticPlugin Bool = false) Result<String, String> {
+	let r = _dynVoicesBody(g, name $ "_g", tags, false, true, name) try;
+	let ctx = g importGraph(name $ "_v0", true, tags) analyzeForCodegen;
+	if (ctx.errors length > 0) {
+		var msg = "error: " $ name $ " analysis:";
+		for (e : ctx.errors) { msg = msg $ "\n  " $ e; }
+		return Result<String, String>.err(msg);
+	}
+	Result<String, String>.ok(genVariantPlugin(name, staticPlugin, ["voices"], [[r.1]], 0,
+	                                           [genVariant(ctx, name $ "_v0", 4)], [r.0]))
+}
+
+-- One stand-in's raw output: diff two to find what still depends on the
+-- count (a debugging aid for the code generator).
+fn _dumpStandIn(f GraphFn, name String, label String, standIn Int) Void {
+	let g = makeGraph(f);
+	let declared = declaredVoices(g importGraph(name, true, [String]()));
+	if (declared == 0) { return; }
+	var `scVoiceOverride Int = standIn;
+	println("=== " $ label);
+	println(genCpp(g importGraph(name, true, [String]()) analyzeForCodegen, name, 4, false, false, declared));
+}
+
 -- Print the analysis dump of each (name, graph function), for the golden
 -- dump tests (integration-tests/run_synthc_dump_test.sh). With
 -- SYNTHC_CORPUS_MODE=compile, compile and load each one instead and print
 -- "COMPILE OK <name>" or "COMPILE FAIL <name>: <error>".
 fn dumpCorpus(entries [(String, GraphFn)]) Void {
-	let compile = match (getEnv("SYNTHC_CORPUS_MODE")) { some(m): m == "compile"; none: false; };
+	let mode = match (getEnv("SYNTHC_CORPUS_MODE")) { some(m): m; none: ""; };
+	let compile = mode == "compile";
+	-- SYNTHC_VOICES=n: every voicer has n voices, whatever the graph says
+	-- (for comparing a run-time count with the same count compiled in).
+	var `scVoiceOverride Int = match (getEnv("SYNTHC_VOICES")) {
+		some(v): match (parseInt(v)) { some(n): n; none: 0; };
+		none: 0;
+	};
 	for (e : entries) {
-		if (compile) {
+		if (mode == "cppdyn20" || mode == "cppdyn28") {
+			_dumpStandIn(e.1, "corpus_" $ e.0, e.0, mode == "cppdyn20" ? 20 : 28);
+		} else if (mode == "compiledyn") {
+			-- voiced graphs as their general body alone (every count, the
+			-- default included, runs it), compiled and loaded; a graph that
+			-- cannot have a run-time voice count prints COMPILE FIXED
+			match (compileDynVoicesToCpp(makeGraph(e.1), "corpus_" $ e.0)) {
+				ok(cpp): {
+					let err = writeCompileAndLoadAsync("corpus_" $ e.0, cpp) await;
+					if (err length == 0) { println("COMPILE OK " $ e.0); }
+					else { println("COMPILE FAIL " $ e.0 $ ": " $ err); }
+				}
+				err(msg): { println("COMPILE FIXED " $ e.0); }
+			}
+		} else if (mode == "cppdyn") {
+			-- voiced graphs with a run-time voice count
+			match (compileDynVoicesToCpp(makeGraph(e.1), "corpus_" $ e.0)) {
+				ok(cpp): { println("=== " $ e.0); println(cpp); }
+				err(msg): { println("=== " $ e.0); println("NOT DYNAMIC " $ msg); }
+			}
+		} else if (mode == "cpp") {
+			-- the generated source, for before/after diffs of the code generator
+			println("=== " $ e.0);
+			println(compileToCpp(makeGraph(e.1), "corpus_" $ e.0));
+		} else if (compile) {
 			match (defSynthChecked(e.1, "corpus_" $ e.0) await) {
 				ok(_): println("COMPILE OK " $ e.0);
 				err(msg): println("COMPILE FAIL " $ e.0 $ ": " $ msg);
@@ -153,8 +265,17 @@ fn defSynthXChecked(synthFun GraphFn, synthName String, tags [String]) Future<Re
 	defSynthChecked(synthFun, synthName, tags);
 
 -- Write a graph as a static plugin source, <dir>/<name>_static.cpp.
+--
+-- A voiced def is exported with a run-time voice count where it can have one
+-- (compileVoicesToCpp): where the plugin is linked in there is no compiler
+-- to make another count with. One that cannot is exported as written, and
+-- takes fewer voices than that only (the engine's per-node limit).
 fn exportStaticPlugin(g SignalGraph, synthName String, tags [String], dir String) Result<String, String> {
-	let cpp = compileToCpp(g, synthName, true, 4, tags, true);
+	var cpp = "";
+	match (compileVoicesToCpp(g, synthName, tags, true)) {
+		ok(src): { cpp = src; }
+		err(_): { cpp = compileToCpp(g, synthName, true, 4, tags, true); }
+	}
 	if (cpp startsWith("error:")) {
 		return Result<String, String>.err("compiling " $ synthName $ " (synthc) failed: " $ cpp);
 	}
@@ -340,6 +461,64 @@ async fn defSynthArgs(synthFun GraphArgsFn, synthName String, args [(String, Int
 		ok(cpp): {
 			if (cpp isEmpty) { println(synthName $ ": using the precompiled def."); }
 			else { println("%^ compiled successfully (synthc, %^ variants)." fmt(synthName, variants length)); }
+			cpp
+		}
+		err(msg): { panic(msg); "" }
+	}
+}
+
+
+---------------------------------------------------------------------------
+-- defSynthVoices: a voiced def whose voice count is given per node.
+--
+--     ksPluck() defSynthVoices("ksPluck") await;
+--     newNode("ksPluck", 100);            -- the count in the graph
+--     newNode("ksPluck", 101, [64]);      -- 64 voices, allocated for this node
+--     newNode("ksPluck", 102, ["voices": 3]);
+--
+-- With defSynth the count in the graph is the most a node can have, and
+-- every node holds state for all of them. Here a node made with the default
+-- count runs exactly the code defSynth makes; any other count runs a general
+-- body, four voices at a time, with its state allocated for that count.
+--
+-- Fails for a graph that uses the count as a number: anything done with the
+-- voicer's output other than reducing over the voices (`sum`).
+--
+-- A static plugin export (TZPL_STATIC_PLUGIN_OUT) does this for every voiced
+-- def that allows it, defSynth included.
+
+fn defSynthVoicesChecked(synthFun GraphFn, synthName String) Future<Result<String, String>> =
+	defSynthVoicesChecked(synthFun, synthName, [String]());
+
+async fn defSynthVoicesChecked(synthFun GraphFn, synthName String, tags [String]) Result<String, String> {
+	let g = makeGraph(synthFun);
+	let allTags = mergeSynthTags(tags, defaultSynthTags());
+	match (getEnv("TZPL_STATIC_PLUGIN_OUT")) {
+		Option.some(dir): { return exportStaticPlugin(g, synthName, allTags, dir); }
+		Option.none: {}
+	}
+	if (!compilerAvailable()) {
+		if (ae.hasSynthDef(synthName)) { return Result<String, String>.ok(""); }
+		return Result<String, String>.err(
+			"defSynthVoices " $ synthName $ ": there is no C++ compiler on this platform and no "
+			$ "precompiled def of that name.");
+	}
+	let cpp = compileVoicesToCpp(g, synthName, allTags, false) try;
+	let err = writeCompileAndLoadAsync(synthName, cpp) await;
+	if (err length > 0) {
+		return Result<String, String>.err("compiling " $ synthName $ " (synthc) failed: " $ err);
+	}
+	Result<String, String>.ok(cpp)
+}
+
+fn defSynthVoices(synthFun GraphFn, synthName String) Future<String> =
+	defSynthVoices(synthFun, synthName, [String]());
+
+async fn defSynthVoices(synthFun GraphFn, synthName String, tags [String]) String {
+	match (defSynthVoicesChecked(synthFun, synthName, tags) await) {
+		ok(cpp): {
+			if (cpp isEmpty) { println(synthName $ ": using the precompiled def."); }
+			else { println(synthName $ " compiled successfully (synthc, run-time voices)."); }
 			cpp
 		}
 		err(msg): { panic(msg); "" }

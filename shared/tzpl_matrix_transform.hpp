@@ -25,6 +25,7 @@
 
 #include "synthdef_types.hpp"
 #include <cstring>
+#include <cstdlib>
 #include "tzpl_simd.hpp"
 #include <bit>
 #include <type_traits>
@@ -549,6 +550,28 @@ T reduce_rows(usize col, T const* in, F f) {
         z = f(z, inp[row * Cols]);
     } 
     return z;
+}
+
+// reduce_rows with the row count known only at run time (a voicer whose
+// voice count is given when the node is made).
+template <typename T, typename F>
+T reduce_rows_n(usize rows, usize cols, usize col, T const* in, F f) {
+    T const* inp = in + col;
+    T z = inp[0];
+    for (usize row = 1; row < rows; ++row) {
+        z = f(z, inp[row * cols]);
+    }
+    return z;
+}
+
+// Zeroed, 64-byte aligned memory for per-voice state sized at run time.
+// Release with free().
+inline void* voice_calloc(size_t count, size_t size) {
+    size_t bytes = (count * size + 63) & ~size_t(63);
+    if (bytes == 0) bytes = 64;
+    void* m = std::aligned_alloc(64, bytes);
+    if (m) std::memset(m, 0, bytes);
+    return m;
 }
 
 // The running f over `count` elements Stride apart from in[base]: one

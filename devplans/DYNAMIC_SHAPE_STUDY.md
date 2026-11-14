@@ -103,6 +103,11 @@ A dynamic voicer's output could only feed a reduction over the voice axis. Any o
 (indexing a particular voice, reshaping) needs the number. Every library instrument already
 fits.
 
+**Implemented** (`defSynthVoices`; see step 3 in `DYNAMIC_SHAPE_ABI.md`). The speed
+expectation above was wrong: the general body measured 1.04 to 1.36 times the fixed body on
+the library instruments, and the cause is not aliasing. The default count therefore keeps
+the fixed body.
+
 ## Tier 2: channels as replication (medium to large)
 
 A channel count is harder than a voice count if it stays an ordinary dimension, because the
