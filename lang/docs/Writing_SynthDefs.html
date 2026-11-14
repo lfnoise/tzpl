@@ -1823,7 +1823,9 @@ newNode(<span class="hl-str">"gainN"</span>, 102, [<span class="hl-str">"chans"<
             nothing else: every size must have the same ports, with the same names, element
             types and specs. <code>defArgs(name)</code> lists a def's arguments, and
             <code>defInputs(name, [4])</code> / <code>defOutputs(name, [4])</code> give its
-            ports at a size.</p>
+            ports at a size. <code>play(<span class="hl-str">"gainN"</span>, [4])</code> and
+            <code>play(<span class="hl-str">"gainN"</span>, [<span class="hl-str">"chans"</span>: 4])</code>
+            play a node of a given size.</p>
 
             <h3>Tags</h3>
 

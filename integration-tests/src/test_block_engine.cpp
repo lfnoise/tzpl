@@ -854,6 +854,101 @@ void testNodeArgs() {
         check(all, "every voice sounds");
     }
     {
+        gCase = "node args: graph def";
+        Rig r(64, 100);
+        // pg(chans = 2): passN(chans) -> passN(6). Up to 6 broadcast into 6.
+        GraphDefDesc d;
+        d.name = "pg";
+        d.nodes = {"passN", "passN"};
+        d.links = {{0, 0, 1, 0}};
+        d.inlets = {{"in", {{0, 0}}}};
+        d.outlets = {{"out", 1, 0}};
+        d.args = {{"chans", 2}};
+        d.nodeArgs = {{0, {{true, 0}}}, {1, {{false, 6}}}};
+        std::string msg;
+        check(defineGraph(r.e, d, &msg) == tzpl_errNone, "define a graph def with an argument: " + msg);
+        DefDesc dd;
+        check(getDefDesc(r.e, "pg", dd) && dd.args.size() == 1 && dd.args[0].name == "chans" && dd.args[0].init == 2
+              && tzpl::chans(dd.ins[0].type.shape) == 2 && tzpl::chans(dd.outs[0].type.shape) == 6,
+              "the graph def has the argument; its ports are those of the defaults");
+        i64 three[1] = {3}, eight[1] = {8};
+        check(getDefDesc(r.e, "pg", three, dd) == tzpl_errNone && tzpl::chans(dd.ins[0].type.shape) == 3
+              && tzpl::chans(dd.outs[0].type.shape) == 6, "ports for [3]");
+        addRec(r, "rec", tzpl::shapeRow(6), 10);
+        check(r.now([&] { newNode("pg", 11, three); connect({11, 0}, {10, 0}); }) == tzpl_errNone, "a node with [3]");
+        Node* n = r.e->silos_[0].nrt_getNode(11);
+        Node* a = subgraphInner(n, 0);
+        Node* b = subgraphInner(n, 1);
+        check(n && n->ins[0].chans_ == 3 && n->outs[0].chans_ == 6, "the outer ports are 3 in, 6 out");
+        check(a && b && a->outs[0].chans_ == 3 && b->ins[0].chans_ == 6, "the inner nodes are sized");
+        check(a && b && b->ins[0].chanPtrs_[4] == a->outs[0].bufs_[1], "inner link broadcasts by pointer");
+        r.now([&] { setAll(11, 0, {1., 2., 3.}); });
+        r.renderTo(200);
+        bool ok = true;
+        for (int c = 0; c < 6; ++c) ok = ok && rec("rec", c)[150] == (f32)(c % 3 + 1);
+        check(ok, "3 channels come out as 6");
+        check(r.now([&] { newNode("pg", 12); }) == tzpl_errNone, "a node at the defaults");
+        n = r.e->silos_[0].nrt_getNode(12);
+        check(n && n->ins[0].chans_ == 2, "is 2 wide");
+        check(r.now([&] { newNode("pg", 13, eight); }) == tzpl_errChanMismatch, "[8] is refused: 8 does not broadcast to 6");
+        check(r.e->silos_[0].nrt_getNode(13) == nullptr, "and makes no node");
+
+        // constants only: a graph def with no arguments of its own
+        GraphDefDesc c;
+        c.name = "p5";
+        c.nodes = {"passN"};
+        c.inlets = {{"in", {{0, 0}}}};
+        c.outlets = {{"out", 0, 0}};
+        c.nodeArgs = {{0, {{false, 5}}}};
+        check(defineGraph(r.e, c, &msg) == tzpl_errNone, "an inner node with a constant argument: " + msg);
+        check(getDefDesc(r.e, "p5", dd) && dd.args.empty() && tzpl::chans(dd.outs[0].type.shape) == 5, "5 wide, no arguments");
+        check(r.now([&] { newNode("p5", 14); }) == tzpl_errNone, "a node of it");
+        n = r.e->silos_[0].nrt_getNode(14);
+        check(n && n->outs[0].chans_ == 5 && subgraphInner(n, 0)->ins[0].chans_ == 5, "is 5 wide inside and out");
+
+        // a voiced inner def sized by the graph def's argument
+        GraphDefDesc v;
+        v.name = "vg";
+        v.nodes = {"vtestN"};
+        v.inlets = {{"notes", {{0, 0}}}};
+        v.outlets = {{"out", 0, 0}};
+        v.args = {{"voices", 4}};
+        v.nodeArgs = {{0, {{true, 0}}}};
+        check(defineGraph(r.e, v, &msg) == tzpl_errNone, "a voiced graph def with a voice count: " + msg);
+        i64 seven[1] = {7};
+        check(r.now([&] { newNode("vg", 15, seven); connect({15, 0}, kOut); }) == tzpl_errNone, "seven voices");
+        n = r.e->silos_[0].nrt_getNode(15);
+        check(n && n->voicer_ && n->ins[0].chans_ == 14 && n->outs[0].chans_ == 7, "the outer voicer has seven rows");
+        f32 p[1] = {100.f};
+        vtestResets.clear();
+        for (int k = 0; k < 7; ++k) r.at(210. + k, [&] { noteOn(15, k + 1, 1, p); });
+        r.renderTo(300);
+        bool distinct = vtestResets.size() == 7;
+        for (size_t x = 0; x < vtestResets.size(); ++x)
+            for (size_t y = x + 1; y < vtestResets.size(); ++y) distinct = distinct && vtestResets[x].voice != vtestResets[y].voice;
+        check(distinct, "seven notes on seven voices");
+
+        // definition errors
+        GraphDefDesc e1 = d; e1.name = "bad"; e1.nodeArgs = {{0, {{true, 3}}}};
+        check(defineGraph(r.e, e1, &msg) != tzpl_errNone, "a reference to an argument the graph def lacks");
+        GraphDefDesc e2 = d; e2.name = "bad"; e2.nodeArgs = {{0, {{false, 8}}}, {1, {{false, 6}}}};
+        check(defineGraph(r.e, e2, &msg) == tzpl_errChanMismatch, "a link that does not broadcast at the defaults");
+        GraphDefDesc e3 = d; e3.name = "bad"; e3.nodeArgs = {{0, {{false, 9}, {false, 9}}}};
+        check(defineGraph(r.e, e3, &msg) == tzpl_errResourceLimit, "arguments the inner def refuses");
+        GraphDefDesc e4 = v; e4.name = "bad"; e4.nodes = {"vtest"};
+        check(defineGraph(r.e, e4, &msg) == tzpl_errNotImplemented, "a fixed-size voiced def cannot be limited inside a graph def");
+        check(!getDefDesc(r.e, "bad", dd), "nothing was registered");
+
+        // an NRT render's engine gets the same graph defs
+        EngineConfig cfg; cfg.blockSize = 64;
+        AudioStreamParameters asp{}; asp.deviceName = "nrt"; asp.channels = 2; asp.bufferFrames = 64; asp.sampleRate = 1000.;
+        Engine* e2n = newEngineNRT(cfg, asp);
+        copyNodeDefs(r.e, e2n);
+        check(getDefDesc(e2n, "pg", three, dd) == tzpl_errNone && tzpl::chans(dd.ins[0].type.shape) == 3,
+              "copyNodeDefs carries the arguments");
+        freeEngine(e2n);
+    }
+    {
         gCase = "node args: churn";
         Rig r(64, 64);
         for (int k = 0; k < 200; ++k) {

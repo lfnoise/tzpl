@@ -31,6 +31,26 @@
 --   controlExp(name, lo, hi, init)   exponential.
 --   outlet(x), outlet(x, name)       an output of the graph def.
 --
+-- Sizes. A def may take instantiation arguments (a channel count, a voice
+-- count: audio_engine's defArgs). Give an inner node its sizes with the *N
+-- forms, each a constant, dim(4), or an argument of the graph def itself,
+-- arg("chans", 2), which newNode("name", id, [8]) then sets per node:
+--
+--     defGraph("trem", fn() Void {
+--         let n = arg("chans", 2);
+--         ugenN("gainN", [n], [inlet("in"), lfo]) outlet;
+--     });
+--
+--   arg(name, init)               an argument of the graph def (default init)
+--   dim(4)                        a constant size
+--   nodeN(def, sizes)             as node, made with those sizes
+--   ugenN(def, sizes, args)       as ugen;  ugenOutsN likewise
+--
+-- A node made without sizes has its def's defaults. Sizes change shapes,
+-- not the patch. Shapes are checked at the defaults when the graph is
+-- defined, and again for each node made (newNode fails if they no longer
+-- fit).
+--
 -- An input takes ONE source; sum with an explicit node, as in a synthdef.
 -- For a loop, make the node first and feed it afterwards:
 --
@@ -51,6 +71,12 @@ struct G {
     vals [Float],    -- kind 1
 }
 
+-- A size for an inner node: a constant, or an argument of the graph def.
+struct GSize {
+    isArg Bool,
+    v Int,           -- the constant, or the argument's index
+}
+
 -- A node of the graph being built.
 struct GNode {
     idx Int,
@@ -68,6 +94,9 @@ var _inletSpecs = [Float]();
 var _outletNames = [String]();
 var _outlets = [Int]();
 var _errors = [String]();
+var _argNames = [String]();
+var _argInits = [Int]();
+var _nodeArgs = [Int]();
 
 fn _reset() Void {
     _nodes clear!;
@@ -80,6 +109,9 @@ fn _reset() Void {
     _outletNames clear!;
     _outlets clear!;
     _errors clear!;
+    _argNames clear!;
+    _argInits clear!;
+    _nodeArgs clear!;
 }
 
 fn _err(msg String) Void { _errors push!(msg); }
@@ -104,6 +136,38 @@ fn _addInlet(name String, hasSpec Bool, lo Float, hi Float, init Float, warp Int
 fn inlet(name String) G = _addInlet(name, false, 0.0, 0.0, 0.0, 0);
 fn control(name String, lo Float, hi Float, init Float) G = _addInlet(name, true, lo, hi, init, 1);
 fn controlExp(name String, lo Float, hi Float, init Float) G = _addInlet(name, true, lo, hi, init, 2);
+
+-- An argument of the graph def: a size, `init` when newNode gives none.
+-- Declaring a name again returns the same argument.
+fn arg(name String, init Int) GSize {
+    _check();
+    var i = 0;
+    while (i < _argNames length) {
+        if (_argNames[i] == name) { return GSize { true, i }; }
+        i = i + 1;
+    }
+    if (init < 1) { _err("argument '" $ name $ "' needs a default of at least 1"); }
+    _argNames push!(name);
+    _argInits push!(init);
+    GSize { true, _argNames length - 1 }
+}
+
+-- A constant size.
+fn dim(n Int) GSize = GSize { false, n };
+
+-- Add a node of def `def`, made with `sizes` (its def's instantiation
+-- arguments, in order; ones not given take their defaults).
+fn nodeN(def String, sizes [GSize]) GNode {
+    let n = node(def);
+    if (hasSynthDef(def) && sizes length > defArgNames(def) length) {
+        _err("'" $ def $ "' takes " $ (defArgNames(def) length toString) $ " sizes, not " $ (sizes length toString));
+    }
+    if (!(sizes isEmpty)) {
+        _nodeArgs append!([n.idx, sizes length]);
+        for (z : sizes) { _nodeArgs append!([z.isArg ? 1 : 0, z.v]); }
+    }
+    n
+}
 
 -- Add a node of def `def`.
 fn node(def String) GNode {
@@ -153,6 +217,26 @@ fn input(n GNode, port String, x G) GNode {
     _err("'" $ n.def $ "' has no input named '" $ port $ "'");
     n
 }
+
+fn _feed(n GNode, args [G]) GNode {
+    var i = 0;
+    while (i < args length) {
+        input(n, i, args[i]);
+        i = i + 1;
+    }
+    n
+}
+
+fn _feed(n GNode, named [String: G]) GNode {
+    for (k : named keys) { input(n, k, named[k] unwrap); }
+    n
+}
+
+fn ugenN(def String, sizes [GSize], args [G]) G = nodeN(def, sizes) _feed(args) out;
+fn ugenN(def String, sizes [GSize], named [String: G]) G = nodeN(def, sizes) _feed(named) out;
+fn ugenN(def String, sizes [GSize]) G = nodeN(def, sizes) out;
+fn ugenOutsN(def String, sizes [GSize], args [G]) [G] = nodeN(def, sizes) _feed(args) _outs;
+fn ugenOutsN(def String, sizes [GSize], named [String: G]) [G] = nodeN(def, sizes) _feed(named) _outs;
 
 fn _ugenNode(def String, args [G]) GNode {
     let n = node(def);
@@ -215,7 +299,8 @@ fn defGraph(name String, tags [String], build fn() Void) Bool {
     }
     let err = defineGraphRaw(name, _nodes, _links, _valueAddrs, _valueData,
                              _inletNames, _inletDsts, _inletSpecs,
-                             _outletNames, _outlets, tags);
+                             _outletNames, _outlets, tags,
+                             _argNames, _argInits, _nodeArgs);
     if (err != 0) {
         println("defGraph '" $ name $ "': " $ graphDefError());
         return false;

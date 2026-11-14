@@ -99,8 +99,12 @@ int materializeNodeControls(UIState* ui, engine::Engine* e,
                             long long nodeID, int silo,
                             char const* defName) {
     if (!ui || !e || !defName) return -1;
+    // The node's own ports if it is live (a node made with arguments has
+    // its own shapes); else the def's.
     engine::DefDesc def;
-    if (!engine::getDefDesc(e, defName, def)) return -1;
+    if (engine::getNodeDefDesc(e, silo, nodeID, def) != tzpl_errNone || def.name != defName) {
+        if (!engine::getDefDesc(e, defName, def)) return -1;
+    }
 
     // The controls are the inputs with a spec.
     int bound = 0;

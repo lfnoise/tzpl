@@ -158,6 +158,51 @@ void freeGraphDef(Engine* e, GraphDef* g) {
     delete g;
 }
 
+// The arguments an inner node is made with, given the graph def's own.
+static std::vector<i64> innerArgs(std::vector<GraphDefDesc::ArgRef> const& refs, std::span<i64 const> outer) {
+    std::vector<i64> out;
+    for (GraphDefDesc::ArgRef const& r : refs) out.push_back(r.isRef ? outer[(usize)r.value] : r.value);
+    return out;
+}
+
+// One inner node's shape. A fixed-size voiced def's `voices` (which limits
+// the allocator of the node that owns the voicer) does not reach through a
+// subgraph, whose voicer is the outer node's.
+static tzpl_SErr innerShape(NodeDef const* def, std::vector<i64> const& args, NodeShape& out) {
+    tzpl_SErr err = resolveNodeShape(def, args, out);
+    if (err == tzpl_errNone && out.voices > 0) err = tzpl_errNotImplemented;
+    return err;
+}
+
+tzpl_SErr graphShapes(GraphDef const& g, std::span<i64 const> args,
+                      std::vector<tzpl_Shape>& ins, std::vector<tzpl_Shape>& outs,
+                      std::vector<NodeShape>* innerOut, std::string* errMsg) {
+    std::vector<NodeShape> local;
+    std::vector<NodeShape>& inner = innerOut ? *innerOut : local;
+    inner.assign(g.nodes.size(), NodeShape{});
+    for (usize k = 0; k < g.nodes.size(); ++k) {
+        tzpl_SErr err = innerShape(g.nodes[k].def, innerArgs(g.nodes[k].args, args), inner[k]);
+        if (err != tzpl_errNone)
+            return fail(errMsg, err, std::format("inner node '{}' refuses its arguments", g.nodes[k].def->info_.name));
+    }
+    for (GraphDef::Link const& l : g.links) {
+        tzpl_Shape src = inner[l.srcNode].outs[l.srcPort], dst = inner[l.dstNode].ins[l.dstPort];
+        if (!tzpl::broadcastsTo(src, dst))
+            return fail(errMsg, tzpl_errChanMismatch, std::format("a link's shape {} does not broadcast to {}",
+                        tzpl::shapeString(src), tzpl::shapeString(dst)));
+    }
+    for (GraphDef::InletDst const& t : g.inletDsts)
+        if (t.first) ins[t.inlet] = inner[t.node].ins[t.port];
+    for (GraphDef::InletDst const& t : g.inletDsts) {
+        tzpl_Shape dst = inner[t.node].ins[t.port];
+        if (!tzpl::broadcastsTo(ins[t.inlet], dst))
+            return fail(errMsg, tzpl_errChanMismatch, std::format("inlet {}: shape {} does not broadcast to {}",
+                        t.inlet, tzpl::shapeString(ins[t.inlet]), tzpl::shapeString(dst)));
+    }
+    for (usize k = 0; k < g.outlets.size(); ++k) outs[k] = inner[g.outlets[k].node].outs[g.outlets[k].port];
+    return tzpl_errNone;
+}
+
 tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& d, std::string* errMsg) {
     int numNodes = (int)d.nodes.size();
     if (d.name.empty()) return fail(errMsg, tzpl_errInternal, "graph def has no name");
@@ -194,15 +239,42 @@ tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& d, std::string* errMsg) {
         release();
         return fail(errMsg, err, std::move(msg));
     };
+
+    // Instantiation arguments: the graph def's own, and each inner node's.
+    for (GraphDefDesc::Arg const& a : d.args)
+        if (a.name.empty() || a.init < 1) return bad(tzpl_errInternal, "an argument needs a name and a default of at least 1");
+    std::vector<i64> defaults;
+    for (GraphDefDesc::Arg const& a : d.args) defaults.push_back(a.init);
+    std::vector<std::vector<GraphDefDesc::ArgRef>> nodeArgs(numNodes);
+    for (GraphDefDesc::NodeArgs const& na : d.nodeArgs) {
+        if (na.node < 0 || na.node >= numNodes) return bad(tzpl_errNodeNotFound, std::format("arguments for node {}: no such node", na.node));
+        for (GraphDefDesc::ArgRef const& r : na.args)
+            if (r.isRef && (r.value < 0 || r.value >= (i64)d.args.size()))
+                return bad(tzpl_errInternal, std::format("node {}: no graph def argument {}", na.node, r.value));
+        nodeArgs[na.node] = na.args;
+    }
+    // The inner ports at the default arguments: what the checks below, and
+    // the def's static port table, are made from.
+    std::vector<std::vector<PortInfo>> pins(numNodes), pouts(numNodes);
+    for (int i = 0; i < numNodes; ++i) {
+        NodeDefInfo const& info = defs[i]->info_;
+        NodeShape sh;
+        tzpl_SErr err = innerShape(defs[i], innerArgs(nodeArgs[i], defaults), sh);
+        if (err != tzpl_errNone)
+            return bad(err, std::format("node {}: '{}' refuses its arguments{}", i, d.nodes[i],
+                       sh.voices > 0 ? " (a fixed-size voiced def cannot be limited inside a graph def)" : ""));
+        pins[i].assign(info.ins, info.ins + info.num_ins);
+        pouts[i].assign(info.outs, info.outs + info.num_outs);
+        for (int k = 0; k < info.num_ins; ++k) pins[i][k].type.shape = sh.ins[k];
+        for (int k = 0; k < info.num_outs; ++k) pouts[i][k].type.shape = sh.outs[k];
+    }
     auto inPort = [&](int node, int port) -> PortInfo const* {
         if (node < 0 || node >= numNodes) return nullptr;
-        NodeDefInfo const& info = defs[node]->info_;
-        return port >= 0 && port < info.num_ins ? &info.ins[port] : nullptr;
+        return port >= 0 && port < (int)pins[node].size() ? &pins[node][port] : nullptr;
     };
     auto outPort = [&](int node, int port) -> PortInfo const* {
         if (node < 0 || node >= numNodes) return nullptr;
-        NodeDefInfo const& info = defs[node]->info_;
-        return port >= 0 && port < info.num_outs ? &info.outs[port] : nullptr;
+        return port >= 0 && port < (int)pouts[node].size() ? &pouts[node][port] : nullptr;
     };
 
     // What feeds each inner input: at most one of a link, an inlet, a value.
@@ -285,7 +357,9 @@ tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& d, std::string* errMsg) {
     }
 
     for (int k = 0; k < (int)sorter.order.size(); ++k)
-        g->nodes.push_back({defs[sorter.order[k]], sorter.sccLen[k]});
+        g->nodes.push_back({defs[sorter.order[k]], sorter.sccLen[k], nodeArgs[sorter.order[k]]});
+    for (GraphDef::Inner const& in : g->nodes) g->sizedNodes = g->sizedNodes || !in.args.empty();
+    for (GraphDefDesc::Arg const& a : gd.args) g->args.push_back({a.name.c_str(), a.init});
     for (int li = 0; li < (int)gd.links.size(); ++li) {
         GraphDefDesc::Link const& l = gd.links[li];
         if (pos[l.dstNode] < 0) continue;   // (its source may still be live)
@@ -293,9 +367,13 @@ tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& d, std::string* errMsg) {
     }
     for (GraphDefDesc::Value const& v : gd.values)
         if (pos[v.node] >= 0) g->values.push_back({pos[v.node], v.port, v.values});
-    for (int k = 0; k < (int)gd.inlets.size(); ++k)
-        for (GraphDefDesc::Dst const& t : gd.inlets[k].dsts)
-            if (pos[t.node] >= 0) g->inletDsts.push_back({k, pos[t.node], t.port});
+    for (int k = 0; k < (int)gd.inlets.size(); ++k) {
+        bool first = true;
+        for (GraphDefDesc::Dst const& t : gd.inlets[k].dsts) {
+            if (pos[t.node] >= 0) g->inletDsts.push_back({k, pos[t.node], t.port, first});
+            first = false;
+        }
+    }
     for (GraphDefDesc::Outlet const& o : gd.outlets) g->outlets.push_back({pos[o.node], o.port});
 
     NodeDefInfo info{};
@@ -309,6 +387,9 @@ tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& d, std::string* errMsg) {
     info.num_outs = (int)g->outs.size();
     info.ins = g->ins.data();
     info.outs = g->outs.data();
+    // A graph def's arguments have no plugin functions behind them:
+    // resolveNodeShape asks graphShapes, and the inner nodes size themselves.
+    if (!g->args.empty()) info.argDefs = {(int)g->args.size(), g->args.data(), nullptr, nullptr};
 
     // Voiced: the "notes" inlet feeds exactly the notes input of a voiced def.
     for (int k = 0; k < (int)gd.inlets.size(); ++k) {
@@ -348,9 +429,20 @@ void buildSubgraph(Engine* e, Node* outer) {
     int maxBlock = outer->synth->maxBlock;
 
     try {
+        // Inner nodes made with arguments: work out each one's shape from
+        // the outer node's. (applyNewNode already checked they resolve.)
+        std::vector<NodeShape> shapes;
+        if (g.sizedNodes) {
+            std::vector<tzpl_Shape> ins, outs;
+            for (InPort const& p : outer->ins) ins.push_back(p.type_.shape);
+            for (OutPort const& p : outer->outs) outs.push_back(p.type_.shape);
+            tzpl_SErr err = graphShapes(g, outer->args_, ins, outs, &shapes);
+            if (err != tzpl_errNone) throw err;
+        }
         sd->nodes.reserve(g.nodes.size());
-        for (GraphDef::Inner const& in : g.nodes) {
-            Node* n = new Node(e, outer->silo_, in.def, -1);
+        for (usize k = 0; k < g.nodes.size(); ++k) {
+            GraphDef::Inner const& in = g.nodes[k];
+            Node* n = new Node(e, outer->silo_, in.def, -1, g.sizedNodes ? &shapes[k] : nullptr);
             n->started_ = true;   // runs whenever the subgraph node does
             n->sccLen_ = in.sccLen;
             if (!sd->nodes.empty()) sd->nodes.back()->sorted_next = n;

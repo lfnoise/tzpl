@@ -864,6 +864,21 @@ tzpl_SErr getDefDesc(Engine* e, const char* defName, std::span<i64 const> args, 
     return tzpl_errNone;
 }
 
+tzpl_SErr getNodeDefDesc(Engine* e, int silo, i64 nodeID, DefDesc& out) {
+    if (silo < 0 || silo >= (int)e->silos_.size()) return tzpl_errNodeNotFound;
+    std::string name;
+    std::vector<i64> args;
+    {
+        std::lock_guard<std::mutex> lck(e->shadowMtx_);
+        GraphShadow const& sh = e->silos_[silo].shadow_;
+        auto it = sh.nodes.find(nodeID);
+        if (it == sh.nodes.end()) return tzpl_errNodeNotFound;
+        name = it->second;
+        if (auto a = sh.nodeArgs.find(nodeID); a != sh.nodeArgs.end()) args = a->second;
+    }
+    return getDefDesc(e, name.c_str(), args, out);
+}
+
 void listDefDescs(Engine* e, std::vector<DefDesc>& out) {
     {
         std::lock_guard<std::mutex> lck(e->nrt_lock_);

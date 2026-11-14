@@ -19,16 +19,28 @@ integers given when a node is created.
 - Tests: `integration-tests/run_node_args_test.sh`; `static_plugins_e2e.sh` covers a variants
   def linked statically.
 
+**Step 2 is done:** the surface around step 1.
+
+- Graph defs: `GraphDefDesc::args` (the graph def's own arguments) and `nodeArgs` (an inner
+  node's, each a constant or one of the graph def's). `graphShapes` works out the inner and
+  outer shapes for given arguments; `resolveNodeShape` calls it for a graph def, and
+  `buildSubgraph` sizes the inner nodes. In `graphdef.x`: `arg(name, init)`, `dim(n)`,
+  `nodeN`, `ugenN`, `ugenOutsN`.
+- App: the graph view shows a sized node with its own port shapes and its arguments in the
+  title (`gainN(4)`); the control builder and `ui.control` use the node's shapes
+  (`getNodeDefDesc`).
+- `play(def, [4])` and `play(def, ["chans": 4])`.
+
 **Not done:**
 
 - The general body (a def sized at run time for arguments outside its variant list): Tiers 1
   to 3 of the study.
-- Arguments on the inner nodes of a graph def ("Graph defs" below). An inner node is made with
-  its def's default arguments.
 - Default variants. The author lists every tuple; nothing adds 1 and 2 automatically.
-- The app: the graph view and the node-control builder read ports from the def name alone, so
-  they show a sized node with its def's default shapes. `LiveNodeDesc::args` is there for them.
-- `play` and the live module take no arguments yet.
+- The live module. A proxy compiles its own def from a graph function at the width `ndef`
+  was given, so it has nothing to pass arguments to until proxies can play a named def
+  (milestone 5 of `SUBGRAPH_PLAN.md`).
+- A fixed-size voiced def's `voices` limit does not reach through a graph def (the voicer is
+  the outer node's); `defineGraph` refuses it. A voiced def that sizes itself works.
 
 ## Goals and constraints
 
@@ -168,9 +180,12 @@ visible outside the plugin.
 - An inner node may be given arguments. Each is a constant or a reference to one of the graph
   def's own arguments, which makes the graph def itself parameterised.
 - The run order is still worked out at definition: arguments change shapes, not topology.
-- A link between ports whose shapes depend on arguments cannot be type-checked at definition.
-  Those links are checked when a node is built, after the inner shapes are known, and a
-  mismatch fails the bundle. Links between fixed-shape ports are checked at definition as now.
+- Every link is checked at the default arguments when the graph is defined, so a definition
+  error shows up there. For a node made with other arguments the links are checked again
+  once the inner shapes are known, and a shape that no longer broadcasts fails the bundle
+  (`errChanMismatch`).
+- A graph def has no plugin functions behind its arguments: `NodeDefInfo::argDefs` carries
+  the names and defaults only, and the engine asks `graphShapes`.
 
 ## Compatibility
 

@@ -289,13 +289,16 @@ tzpl_SErr resolveNodeShape(NodeDef const* def, std::span<i64 const> args, NodeSh
     }
 
     if ((int)args.size() > ad.num_args) return tzpl_errNotImplemented;
-    out.sized = true;
+    // A graph def's arguments size its inner nodes; it has no alloc of its own.
+    out.sized = def->graph_ == nullptr;
     out.args.resize(ad.num_args);
     for (int i = 0; i < ad.num_args; ++i) {
         out.args[i] = i < (int)args.size() ? args[i] : ad.args[i].init;
         if (out.args[i] < 1) return tzpl_errResourceLimit;
     }
-    tzpl_SErr err = ad.shapes(reinterpret_cast<int64_t const*>(out.args.data()), out.ins.data(), out.outs.data());
+    tzpl_SErr err = def->graph_
+        ? graphShapes(*def->graph_, out.args, out.ins, out.outs)
+        : ad.shapes(reinterpret_cast<int64_t const*>(out.args.data()), out.ins.data(), out.outs.data());
     if (err != tzpl_errNone) return err;
     for (tzpl_Shape sh : out.ins)  if (!validPortShape(sh)) return tzpl_errInternal;
     for (tzpl_Shape sh : out.outs) if (!validPortShape(sh)) return tzpl_errInternal;
@@ -440,7 +443,8 @@ Node::Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID, NodeShape const* sha
         shape = &defaults;
     }
     int voices = shape ? shape->voices : 0;
-    bool sized = shape && shape->sized;
+    // (true for a graph def with arguments too, whose voiced inner node is sized)
+    bool sized = info.argDefs.num_args > 0;
     synth = setupSynth(e, info, shape);
     if (def->graph_) buildSubgraph(e, this);
 

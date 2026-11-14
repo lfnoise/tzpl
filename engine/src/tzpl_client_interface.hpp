@@ -224,6 +224,20 @@ struct GraphDefDesc {
     struct Outlet { std::string name; int node, port; };
     std::vector<Outlet> outlets;
     std::vector<std::string> tags;
+
+    // Instantiation arguments (see newNode). `args` are the graph def's own:
+    // newNode(name, id, args) takes them like any def's. `nodeArgs` gives an
+    // inner node the arguments ITS def takes, each a constant or one of the
+    // graph def's arguments (by index); inner nodes not listed are made with
+    // their defaults. Arguments change shapes, never the patch: the run
+    // order is still fixed here. Links are checked at the default arguments
+    // now, and again for the arguments of each node made (newNode fails
+    // with errChanMismatch if a shape no longer broadcasts).
+    struct Arg { std::string name; i64 init = 1; };
+    std::vector<Arg> args;
+    struct ArgRef { bool isRef = false; i64 value = 1; };   // value: the constant, or the index in `args`
+    struct NodeArgs { int node; std::vector<ArgRef> args; };
+    std::vector<NodeArgs> nodeArgs;
 };
 
 // Register a graph def under desc.name (NRT; superseding an older def of
@@ -279,6 +293,11 @@ bool getDefDesc(Engine* e, const char* defName, DefDesc& out);
 // The same for a node made with `args`: its ports have the shapes those
 // arguments give. Fails as newNode would for arguments the def refuses.
 tzpl_SErr getDefDesc(Engine* e, const char* defName, std::span<i64 const> args, DefDesc& out);
+
+// The same for live node `nodeID` of `silo`: its def's metadata, with the
+// port shapes its arguments gave it. Reads the topology shadow (so it sees
+// the node once its bundle has executed). errNodeNotFound if there is none.
+tzpl_SErr getNodeDefDesc(Engine* e, int silo, i64 nodeID, DefDesc& out);
 
 // Copy metadata for all non-superseded defs, sorted by name.
 void listDefDescs(Engine* e, std::vector<DefDesc>& out);

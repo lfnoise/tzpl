@@ -375,9 +375,9 @@ static void newNodeImpl(ts::VM& vm, u16 dst, u16 argBase, bool hasArgs) {
         }
     }
     tzpl_SErr err;
+    std::vector<engine::i64> args;
     if (hasArgs) {
         auto* arr = vm.reg(argBase + 2).o;
-        std::vector<engine::i64> args;
         for (usize i = 0, n = ts::arraySize(arr); i < n; ++i) args.push_back(ts::arrayGetInt(arr, i));
         err = engine::newNode(defName, nodeID, args);
     } else {
@@ -390,6 +390,8 @@ static void newNodeImpl(ts::VM& vm, u16 dst, u16 argBase, bool hasArgs) {
         if (auto* ctx = getAppContext(vm)) {
             std::lock_guard<std::mutex> lock(ctx->nodeDefNamesMtx);
             ctx->nodeDefNames[static_cast<std::int64_t>(nodeID)] = defName;
+            if (args.empty()) ctx->nodeDefArgs.erase(static_cast<std::int64_t>(nodeID));
+            else ctx->nodeDefArgs[static_cast<std::int64_t>(nodeID)].assign(args.begin(), args.end());
         }
     }
     returnErr(vm, dst, err, __func__);
@@ -406,6 +408,7 @@ static void ffi_freeNode(ts::VM& vm, u16 dst, u16, u16 argBase) {
         if (ctx) {
             std::lock_guard<std::mutex> lock(ctx->nodeDefNamesMtx);
             ctx->nodeDefNames.erase(static_cast<std::int64_t>(nodeID));
+            ctx->nodeDefArgs.erase(static_cast<std::int64_t>(nodeID));
         }
         unbindWidgetsForNode(ctx, static_cast<std::int64_t>(nodeID));
     }
@@ -419,6 +422,7 @@ static void ffi_freeAllNodes(ts::VM& vm, u16 dst, u16, u16) {
         if (ctx) {
             std::lock_guard<std::mutex> lock(ctx->nodeDefNamesMtx);
             ctx->nodeDefNames.clear();
+            ctx->nodeDefArgs.clear();
         }
         unbindWidgetsForNode(ctx, -1);
     }
@@ -971,7 +975,11 @@ static thread_local std::string tGraphError;
 //                   inletSpecs [Float],   -- hasSpec, lo, hi, init, warp each inlet
 //                   outletNames [String],
 //                   outlets [Int],        -- node, port each
-//                   tags [String]) Int
+//                   tags [String],
+//                   argNames [String],    -- the graph def's own arguments
+//                   argInits [Int],       -- and their defaults
+//                   nodeArgs [Int]) Int   -- per sized node: node, count, then
+//                                         -- count x (isRef, constant or arg index)
 // A GraphDefDesc, flattened (see engine::defineGraph). graphdef.x builds it.
 static void ffi_defineGraphRaw(ts::VM& vm, u16 dst, u16, u16 argBase) {
     engine::Engine* eng = getEngine(vm);
@@ -1054,6 +1062,22 @@ static void ffi_defineGraphRaw(ts::VM& vm, u16 dst, u16, u16 argBase) {
     for (usize i = 0; i < outletNames.size(); ++i)
         d.outlets.push_back({outletNames[i], outlets[i * 2], outlets[i * 2 + 1]});
     d.tags = strings(10);
+
+    auto argNames = strings(11);
+    auto argInits = ints(12);
+    if (argInits.size() != argNames.size()) return malformed("argInits");
+    for (usize i = 0; i < argNames.size(); ++i) d.args.push_back({argNames[i], argInits[i]});
+    auto nodeArgs = ints(13);
+    for (usize i = 0; i < nodeArgs.size();) {
+        if (i + 2 > nodeArgs.size()) return malformed("nodeArgs");
+        engine::GraphDefDesc::NodeArgs na;
+        na.node = nodeArgs[i];
+        int count = nodeArgs[i + 1];
+        i += 2;
+        if (count < 0 || i + (usize)count * 2 > nodeArgs.size()) return malformed("nodeArgs");
+        for (int k = 0; k < count; ++k, i += 2) na.args.push_back({nodeArgs[i] != 0, nodeArgs[i + 1]});
+        d.nodeArgs.push_back(std::move(na));
+    }
 
     vm.reg(dst).i = engine::defineGraph(eng, d, &tGraphError);
 }
@@ -2283,7 +2307,8 @@ void registerAudioEngineFFI(ts::Compiler& compiler) {
     // Graph defs (subgraph nodes); graphdef.x is the front end.
     reg("defineGraphRaw",   Int, {String, StringArray, IntArray, IntArray, FloatArray,
                                   StringArray, IntArray, FloatArray, StringArray, IntArray,
-                                  StringArray},             ffi_defineGraphRaw);
+                                  StringArray, StringArray, IntArray, IntArray},
+                                                            ffi_defineGraphRaw);
     reg("graphDefError",    String, {},                     ffi_graphDefError);
 
     // Silo VM management (NRT only)

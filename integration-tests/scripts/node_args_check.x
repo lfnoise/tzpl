@@ -3,12 +3,14 @@
 --
 -- Prints PASS/FAIL lines for the definition and introspection checks, then
 -- sets up an NRT render that run_node_args_test.sh measures: a 1 channel and
--- a 2 channel node of the same def "gainN", giving DC 0.15 left, 0.35 right.
+-- a 2 channel node of the same def "gainN", and a 1 channel node of a graph
+-- def around it, giving DC 0.17 left, 0.37 right.
 import audio_engine.*;
 import synthdef.*;
 import synthc.compile.*;
 import common_ugens.*;
 import std.result.*;
+import graphdef as gd;
 
 fn check(what String, ok Bool) Void { println((ok ? "PASS " : "FAIL ") $ what); }
 
@@ -39,6 +41,23 @@ let vargs = defArgs("voxN");
 check("voxN takes voices, default 4", vargs length == 1 && vargs[0].name == "voices" && vargs[0].init == 4);
 check("notes has a row per voice", defInputs("voxN")[0].shape[0] == 4 && defInputs("voxN", [8])[0].shape[0] == 8);
 
+-- a graph def that passes its own argument to an inner node
+check("define gN", gd.defGraph("gN", fn() Void {
+    let n = gd.arg("chans", 2);
+    gd.outlet(gd.ugenN("gainN", [n], [gd.inlet("in"), gd.g(2.0)]));
+}));
+check("gN takes chans, default 2", defArgs("gN") length == 1 && defArgs("gN")[0].name == "chans"
+      && defArgs("gN")[0].init == 2 && defOutputs("gN")[0].shape == [2]);
+check("gN is 4 wide for [4], and has no size 3",
+      defOutputs("gN", [4])[0].shape == [4] && defInputs("gN", [4])[0].shape == [4] && defOutputs("gN", [3]) isEmpty);
+check("a constant size", gd.defGraph("g4", fn() Void {
+    gd.outlet(gd.ugenN("gainN", [gd.dim(4)], [gd.inlet("in")]));
+}) && defOutputs("g4")[0].shape == [4] && defArgs("g4") isEmpty);
+println("-- the next definition is refused, with a reason --");
+check("a size the inner def has no body for is refused", !gd.defGraph("badG", fn() Void {
+    gd.outlet(gd.ugenN("gainN", [gd.dim(3)], [gd.inlet("in")]));
+}));
+
 println("-- the next two definitions are refused, with reasons --");
 let r1 = defSynthArgsChecked(fn(a [Int]) S {
     a[0] > 1 ? (control("x", lspec(0.0, 1.0, 0.0)) |> outlet) : (control("y", lspec(0.0, 1.0, 0.0)) |> outlet)
@@ -62,9 +81,21 @@ connect(101, 0, 0, 0);
 newNode("gainN", 102, ["chans": 4]);
 newNode("voxN", 103, [8]);
 newNode("voxN", 104, ["voices": 1]);
+newNode("gN", 105, [1]);
+setInput(105, "in", 0.01);
+connect(105, 0, 0, 0);
+newNode("gN", 106, ["chans": 4]);
 check("the bundle is accepted", sched(0) == 0);
 
-println("-- the next three bundles are refused --");
+-- play with arguments: 4 channels of 0.0 into the output, by position and by name
+let pid = play("gainN", [4]);
+check("play with arguments", defInputs("gainN", [4]) length == 2 && pid >= 1000);
+check("play with named arguments", play("gainN", ["chans": 1]) == pid + 1);
+
+println("-- the next four bundles are refused --");
+begin();
+newNode("gN", 110, [3]);
+check("a graph def size its inner def has no body for is refused", sched(0) != 0);
 begin();
 newNode("gainN", 110, [3]);
 check("a size it was not built for is refused", sched(0) != 0);

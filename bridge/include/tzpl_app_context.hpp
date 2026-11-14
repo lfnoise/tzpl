@@ -136,6 +136,8 @@ struct AppContext {
     // threads, read by the ui FFI).
     std::mutex nodeDefNamesMtx;
     std::unordered_map<std::int64_t, std::string> nodeDefNames;
+    // ...and the instantiation arguments of those made with any.
+    std::unordered_map<std::int64_t, std::vector<std::int64_t>> nodeDefArgs;
 
     // (nodeID, bufID) -> audio file path, recorded by audio_engine.loadBuffer
     // on the live engine so ui.waveform can re-read the file for display.

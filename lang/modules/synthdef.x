@@ -1576,6 +1576,39 @@ fn play(defName String) Int {
 	play(defName, nodeID)
 }
 
+-- With instantiation arguments (a def made with defSynthArgs, or any def
+-- that takes them: ae.defArgs), by position or by name:
+--     play("gainN", [4]);   play("gainN", ["chans": 4]);
+fn play(defName String, nodeID Int, args [Int]) Int {
+	synthDefReady(defName) await;
+	ae.begin();
+	ae.newNode(defName, nodeID, args);
+	ae.connect(nodeID, 0, 0, 0);
+	ae.sched(0);
+	nodeID
+}
+
+fn play(defName String, args [Int]) Int {
+	let nodeID = _nextNodeID;
+	_nextNodeID = _nextNodeID + 1;
+	play(defName, nodeID, args)
+}
+
+fn play(defName String, nodeID Int, named [String: Int]) Int {
+	synthDefReady(defName) await;
+	ae.begin();
+	ae.newNode(defName, nodeID, named);
+	ae.connect(nodeID, 0, 0, 0);
+	ae.sched(0);
+	nodeID
+}
+
+fn play(defName String, named [String: Int]) Int {
+	let nodeID = _nextNodeID;
+	_nextNodeID = _nextNodeID + 1;
+	play(defName, nodeID, named)
+}
+
 fn stop(nodeID Int) Int {
 	ae.begin();
 	ae.freeNode(nodeID);

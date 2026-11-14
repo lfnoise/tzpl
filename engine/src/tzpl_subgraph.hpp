@@ -53,6 +53,8 @@ struct GraphDef {
     struct Inner {
         NodeDef* def;    // retained (refCount_) for the graph def's life
         int sccLen;      // > 0 on the first node of a cycle's group
+        // The node's instantiation arguments (GraphDefDesc::nodeArgs).
+        std::vector<GraphDefDesc::ArgRef> args;
     };
     std::vector<Inner> nodes;
 
@@ -65,7 +67,8 @@ struct GraphDef {
     struct Value { int node, port; std::vector<f64> values; };
     std::vector<Value> values;
 
-    struct InletDst { int inlet, node, port; };
+    // `first`: the inlet takes its shape from this one.
+    struct InletDst { int inlet, node, port; bool first; };
     std::vector<InletDst> inletDsts;
 
     struct Outlet { int node, port; };
@@ -73,10 +76,24 @@ struct GraphDef {
 
     int voicedNode = -1;   // the inner node behind the "notes" inlet
 
+    // The graph def's own arguments (what NodeDefInfo::argDefs.args points
+    // at), and whether any inner node is made with arguments.
+    std::vector<tzpl_ArgDef> args;
+    bool sizedNodes = false;
+
     // Storage the registered NodeDefInfo points at.
     std::vector<PortInfo> ins, outs;
     std::vector<char const*> tags;
 };
+
+// The shapes of a node of graph def `g` made with `args` (one per argument of
+// the graph def, defaults filled in): `ins` / `outs` arrive holding the
+// def's static shapes and are overwritten; `inner`, if given, gets each
+// inner node's shape, in run order. Fails as newNode would: an inner def
+// refuses its arguments, or a link's shapes no longer broadcast. NRT.
+tzpl_SErr graphShapes(GraphDef const& g, std::span<i64 const> args,
+                      std::vector<tzpl_Shape>& ins, std::vector<tzpl_Shape>& outs,
+                      std::vector<NodeShape>* inner = nullptr, std::string* errMsg = nullptr);
 
 // NRT, from Node's constructor (nrt_lock_ held): build the inner nodes of a
 // subgraph node and wire both of its edges. Throws tzpl_SErr.

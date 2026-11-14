@@ -5,13 +5,14 @@
 #
 # scripts/node_args_check.x prints PASS/FAIL for the definition and
 # introspection checks and sets up a render: a 1 channel node (0.05 to both
-# outputs) and a 2 channel node (0.1, 0.3) of the same def.
+# outputs) and a 2 channel node (0.1, 0.3) of the same def, and a node of a
+# graph def that passes its own argument to an inner node (0.02 to both).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${TZPL_BUILD_DIR:-$ROOT/build}/app/tzpl_app"
 SCRIPTS="$ROOT/integration-tests/scripts"
 MODS=(-I "$ROOT/lang/modules" -I "$ROOT/bridge/modules")
-EXPECTED=18
+EXPECTED=26
 
 [ -x "$APP" ] || { echo "tzpl_app not built at $APP"; exit 1; }
 
@@ -53,10 +54,10 @@ def check(text, cond):
         failures += 1
 
 check('render is long enough (%d frames)' % (len(frames) // ch), len(frames) // ch > 2048)
-for c, want in ((0, 0.15), (1, 0.35)):
+for c, want in ((0, 0.17), (1, 0.37)):
     sig = frames[c::ch][2048:]
     lo, hi = min(sig), max(sig)
-    check('ch %d: DC %.2f from a 1 channel and a 2 channel node (min %.7f max %.7f)' % (c, want, lo, hi),
+    check('ch %d: DC %.2f from the 1 and 2 channel nodes and the graph def node (min %.7f max %.7f)' % (c, want, lo, hi),
           abs(lo - want) < 1e-6 and abs(hi - want) < 1e-6)
 sys.exit(1 if failures else 0)
 PY

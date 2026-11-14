@@ -383,6 +383,11 @@ sort, `replaceNode`, the voicer) reads the node's own ports, so it needs no chan
 keeps its arguments (`Node::args_`), the topology shadow records them (`LiveNodeDesc::args`),
 and `getDefDesc(e, name, args, out)` gives the ports for any arguments.
 
+A graph def may take arguments too, and give its inner nodes theirs: each inner argument is a
+constant or one of the graph def's own (`GraphDefDesc::args`, `nodeArgs`). `graphShapes` works
+out the inner and outer shapes; links are checked at the defaults at definition and again for
+each node made. The run order does not depend on the arguments.
+
 synthc builds such a def as a set of variants (`defSynthArgs`): the graph function is run once
 per argument tuple and each result compiled as an ordinary def, all into one plugin whose
 `shapes` and `alloc` look the tuple up. See `devplans/DYNAMIC_SHAPE_ABI.md`.
