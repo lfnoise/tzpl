@@ -8,7 +8,8 @@ the synthc side.
 
 ## Status
 
-Step 0 is built (vector loops at any channel count, for fixed defs); the rest is design.
+Steps 0 and 1 are built (vector loops at any channel count for fixed defs; `Dim` in the
+front end); the rest is design.
 Second version. The first proposed inferring dimensions
 from two stand-in runs and restricted a dynamic dimension to elementwise use. Both are
 dropped: dimensions are symbolic values in the front end, any number of them, with arithmetic,
@@ -67,7 +68,7 @@ two `Dim`s are the same size at every instantiation exactly when they are the sa
 
 | | |
 |---|---|
-| Atom | An argument (`arg`), or an opaque derived size (an `lcm`, below) |
+| Atom | An argument (`arg`), or a least common multiple that could not be reduced (`lcm(chans, 2)`, below) |
 | Term | A rational coefficient and a sorted list of atoms |
 | `Dim` | A sorted list of terms. A plain number is a `Dim` with one term and no atoms |
 
@@ -79,7 +80,7 @@ Operators, overloaded for `Dim` with `Dim` and `Dim` with `Int`:
 | `a - b` | Polynomial difference | `a >= b`, unless it is known |
 | `a // k` | Coefficients divided by k | `k` divides `a`, unless every coefficient already divides |
 | `a // b` | Polynomial quotient when exact | Refused when not exact |
-| `lcm(a, b)` | Simplified if it can be, else an `lcm` atom | None |
+| `lcm(a, b)` | Reduced where it can be, else an `lcm` atom | None |
 | `a == b` | Structural: are they the same size always | None |
 
 - **Conditions** are the def's constraints on its arguments ("`chans` is even", "`ins` is at
@@ -95,9 +96,9 @@ Operators, overloaded for `Dim` with `Dim` and `Dim` with `Int`:
   built for listed sizes, as `defSynthArgs` does now.
 - **The size as a signal:** `n sig` is a node whose value is the dimension, set when the node
   is made. `x sum / n sig` is a mean over a dynamic axis.
-- `Shape.dims` holds `Dim`s. `AsShape` gains `[Dim]`; functions that take a count take
-  `Int | Dim`. About 60 library functions take a count (`white(chans)` and the like) and
-  nearly all pass it straight to `chansShape`, so the change to them is the parameter type.
+- `Shape.dims` holds `Dim`s. `AsShape` gains `[Dim]` and `Dim` itself (a row of that many
+  channels). The library functions that take a count (`white(chans)` and the like) all have
+  a form taking an `AsShape`, so a `Dim` goes where the count went and they did not change.
 
 ## Shape rules with symbolic dimensions
 
@@ -125,33 +126,35 @@ What a dynamic axis cannot do is hold a list of per-channel constants written ou
 
 ## Broadcasting
 
-Today's rule is the least common multiple per axis: 2 channels against 3 gives 6. Two choices
-for a symbolic dimension; both are implementable, and both come down to one more integer held
-in the instance.
+The rule is the least common multiple per axis, for fixed and symbolic dimensions alike:
+2 channels against 3 gives 6, and `n` against 2 gives `lcm(n, 2)`. Nothing is refused and
+no condition is recorded.
 
-| | Result of `a` against `b` | At `newNode` |
-|---|---|---|
-| **lcm, as now** | `lcm(a, b)` | Never fails (short of the channel limit) |
-| **Sub-multiple** | The larger; one must divide the other | Refused if neither divides the other |
+An earlier version of this design used a sub-multiple rule for symbolic dimensions (one size
+must divide the other; the result is the larger). It was dropped for these reasons:
 
-Either way it simplifies when it can be known: equal sizes, a size of 1, or one side a known
-multiple of the other (`n` against `2 * n`). Otherwise the result is an `lcm` atom, which is
-an ordinary `Dim` and can be used in further arithmetic. For `[1.0, 1.01] vec` against `n`:
+- **A def with arguments must behave as the same def written with the numbers.** With two
+  rules it does not: 3 against 2 is 6 in a fixed def and refused in one with arguments.
+- **Specialised bodies are that fixed def.** A specialised body at `n` = 3 would give 6
+  channels where the general body refused the same arguments.
+- **Strictness is available by declaration.** An author who wants odd sizes refused writes
+  `n multipleOf(2)`, which records the condition and makes `lcm(n, 2)` plain `n`.
 
-| `n` | lcm rule | Sub-multiple rule |
-|---|---|---|
-| 1 | 2 channels | 2 channels |
-| 2, 4, 6 | `n` channels | `n` channels |
-| 3 | 6 channels | Refused |
+`lcm` in `dims.x`:
 
-Decided: the sub-multiple rule for symbolic dimensions. A node whose width is 6 because 3
-was asked for is more likely a mistake than an intention, and with a fixed def the author sees
-that shape when writing it, while here it would appear only at some instantiations. Fixed
-dimensions keep lcm, so no existing def changes.
+| `a` against `b` | Result |
+|---|---|
+| Equal, or one is 1 | The other |
+| Two numbers | Their lcm |
+| One known to divide the other (`n` and `2 * n`; 2 and an `n` declared `multipleOf(2)`, or already divided by 2) | The larger |
+| Anything else | An atom, `lcm(2, n)`: an ordinary `Dim` for further arithmetic |
 
-An author who knows the relation can state it and get a plain dimension with no `lcm` atom:
-take `arg("pairs", 1)` and use `pairs * 2`, or declare `n multipleOf(2)`, which records the
-condition once and lets `lcm(n, 2)` simplify to `n`.
+The atom holds a set of sizes in canonical order, so it is commutative, associative and
+idempotent: `lcm(lcm(n, 2), 3)` is `lcm(6, n)`, and `lcm(lcm(n, m), m)` is `lcm(n, m)`.
+In the general body it is one more integer computed when the node is made.
+
+Where a later operation needs `lcm(n, 2)` to be `n` and the def has not said so, that
+equality is recorded as a condition and checked at `newNode`.
 
 ## One channel
 
@@ -280,6 +283,26 @@ shaper at 9 measured 1.16, and 0.86 x 12 / 9 is 1.15).
 - **Test:** `integration-tests/synthc_dump/widths.x`, 117 graphs at 3, 5, 6, 8, 11 and 12
   channels, compared with their serial forms by the forms equivalence test.
 
+## Step 1 as built
+
+- **`lang/modules/dims.x`:** `Dim`, its canonical form and arithmetic, `arg`, `multipleOf`,
+  `lcm`, the conditions (`DimCond`), and evaluation at argument values
+  (`eval`, `brokenCondition`), which is what a node's making will do.
+- **One `Shape` type.** Its dims are `Dim`s. A shape of numbers behaves as before.
+  `dimAt`, `chans`, `strides` and the other functions returning an `Int` ask for the number
+  and fail for a symbolic size; synthc reads sizes only through them. So a symbolic size
+  reaching code that has not been converted fails there, which is the mechanism step 2
+  relies on.
+- **The graph carries** the def's arguments, in the order `arg` first named them, and its
+  conditions (`SignalGraph.dimArgs`, `dimLcms`, `dimConds`).
+- **synthc refuses a def with arguments** at import, with one message, until step 2.
+- **Left for later steps:** the counts in channel operations (`take(n)`, `reshape`) are
+  still numbers, with step 6; `n sig` needs a node and comes with step 3; `graphdef.x` has
+  its own `arg`, and a file importing both modules with `*` gets one of the two (a type
+  error where it is the wrong one), until graph defs take `Dim`s in step 5.
+- **Tests:** `lang/tests/dims/dim_algebra.x`; `integration-tests/run_dim_shapes_test.sh`.
+  The generated C++ of the whole corpus is byte-identical to step 0's.
+
 ## Order of work
 
 Each step leaves the tree working and is tested alone. A symbolic dimension reaching code that
@@ -289,7 +312,7 @@ the node; it never produces wrong code. That list of refusals shrinks step by st
 | | What | Test |
 |---|---|---|
 | 0 | **Done.** Vector loops over channels at any count: multiples of 4 directly, others rounded up, padded lanes, padded port pointer tables. Fixed defs only. | `forms_equiv` against the serial form; the timing table above at 3, 5, 11, 12, 13, 20 |
-| 1 | `Dim` in the front end: the type, its arithmetic and canonical form, conditions, `arg`, `Shape` of `Dim`s, `Int | Dim` in the libraries. Numbers only reach synthc. | Unit tests of the algebra in `lang/tests`; the corpus C++ byte-identical |
+| 1 | **Done.** `Dim` in the front end: the type, its arithmetic and canonical form, conditions, `arg`, `Shape` of `Dim`s, `Int | Dim` in the libraries. Numbers only reach synthc. | Unit tests of the algebra in `lang/tests`; the corpus C++ byte-identical |
 | 2 | `Dim` through synthc: `ctx.shape` and `ctx.chans` symbolic, every shape rule in the table above, the conditions, the refusal of unconverted code. No general body yet. | The analysis dump shows symbolic shapes and conditions for a new corpus file; corpus C++ byte-identical |
 | 3 | General body, elementwise: storage in `allocArgs`, the loop of step 0 with `cp`, broadcasts, `shapes` with conditions. Any number of arguments, on any axes. | General body against the same sizes compiled in (`forms_equiv`), at 1, 2, 3, 4, 5, 8, 12 and at pairs of sizes; a render test |
 | 4 | State: recurrences, delays, random sources, parameter groups | Filters, oscillators, combs; the timing table, general against fixed |
@@ -314,7 +337,8 @@ change and belongs with step 5.
 
 ## Decisions
 
-1. **Broadcasting a symbolic dimension:** sub-multiple. Fixed dimensions keep lcm.
+1. **Broadcasting:** lcm for every dimension, fixed or symbolic (first decided as
+   sub-multiple for symbolic ones, then changed; see Broadcasting).
 2. **Where `arg` lives:** `arg(name, default)` inside the graph function with plain
    `defSynth`, matching `graphdef.x`. The specialised tuples are an optional argument to
    `defSynth`.
@@ -326,14 +350,12 @@ change and belongs with step 5.
 ## Not verified
 
 - The cost of a run-time bound and run-time strides against literals (steps 3, 4, 6 measure).
-- That operator overloading and the `Int | Dim` constraint carry the surface as written, in
-  particular defaulted count parameters (`white(chans = 1)`). Step 1 finds out early.
 - That random sources give channel c the same stream at every size, which comparing the
   general body with a fixed one needs.
 - That the canonical form decides every equality the shape rules ask for once `lcm` atoms and
   differences are in play. The error is one-sided. "Same" is always right. "Different" can be
   wrong, when two forms are equal at every instantiation the conditions allow but not as
-  polynomials (`lcm(n, 2)` and `n` when `n` is even and that was not declared). So a rule that
+  polynomials (`lcm(n, 2)` and `n` when `n` is always even and that was not declared). So a rule that
   needs two sizes equal and cannot show it records the equality as a condition and does not
   refuse. Nothing valid is refused and no wrong code is produced; the cost is that a def which
   can never be instantiated, or only at some sizes, is found at `newNode`, not at definition.

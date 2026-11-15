@@ -120,7 +120,7 @@ fn _axisOpShape(vop VecOp, s Shape) (Shape, String) {
 	let ax = vop vecAxis;
 	let d = s axisDim(ax);
 	if (d < 0) { return (s, _axisErr(ax, s)); }
-	let a = s.dims[d];
+	let a = s dimAt(d);
 	if (vop isReduceAxis) {
 		return (s removeDim(d), "");
 	}
@@ -171,13 +171,13 @@ fn _joinShape(shs [Shape], ax Int) (Shape, String) {
 		} else {
 			var k = 0;
 			while (k < MAX_RANK) {
-				if (k != d && x.dims[k] != out.dims[k]) {
+				if (k != d && x dimAt(k) != out dimAt(k)) {
 					return (out, "join: shapes %^ and %^ differ off axis %^" fmt(out toString, x toString, ax));
 				}
 				k = k + 1;
 			}
 		}
-		total = total + x.dims[d];
+		total = total + x dimAt(d);
 	}
 	if (first) { return (noShapeOfRank(1), ""); }
 	if (r == 1) { return (chansShape(total pow2Compat), ""); }
@@ -216,7 +216,7 @@ fn _stackShape(shs [Shape], ax Int) (Shape, String) {
 	(shape(dims), "")
 }
 
-fn noShapeOfRank(r Int) Shape = Shape { dims: [1, 1, 1, 0], rank: r };
+fn noShapeOfRank(r Int) Shape = shape4(1, 1, 1, 0, r);
 
 -- Axes permuted: output axis k is input axis perm[k] (perm [] reverses them).
 fn _permuteShape(s Shape, perm [Int]) (Shape, String) {

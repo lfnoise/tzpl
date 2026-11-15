@@ -4,6 +4,8 @@
 -- brings both. Synths are compiled by synthc: `defSynth` in synthc/compile.x.
 
 export synthdef_ffi.*;
+-- Symbolic dimensions (Dim, arg, the arithmetic on sizes): see dims.x.
+export dims.*;
 
 
 ---------------------------------------------------------------------------
@@ -110,48 +112,79 @@ fn numType(o Float) NumType = o isIntegerValued ? ANY_NUM : ANY_FLOAT;
 -- row-major flattening. `rank` counts the dimensions in use from the last:
 -- a scalar is rank 0, row(n) rank 1, and matrix(1, n) rank 2 although its
 -- dims equal row(n)'s. Mirrors tzpl_Shape in the plugin ABI.
+--
+-- A dimension is a Dim (dims.x): a number, or a size that depends on the
+-- def's instantiation arguments (`arg`). A shape of numbers only is what it
+-- always was. `dimAt`, `chans`, `strides` and the other functions that
+-- return an Int ask for the number, and fail for a symbolic size.
 
 struct Shape {
-	dims [Int],    -- always 4 entries
+	dims [Dim],    -- always 4 entries
 	rank Int,      -- 0 .. MAX_RANK
 }
 
 const MAX_RANK = 4;
 
-fn shape(dims [Int]) Shape {
-	var d [Int] = [];
+-- A size given as a number or as a Dim.
+constraint AsDim = Int | Dim;
+
+fn shape(dims [Dim]) Shape {
+	var d [Dim] = [];
 	var k = dims length;
-	while (k < MAX_RANK) { d push!(1); k = k + 1; }
+	while (k < MAX_RANK) { d push!(1 asDim); k = k + 1; }
 	for (x : dims) { d push!(x); }
 	Shape { dims: d, rank: dims length }
 }
-fn scalarShape() Shape = Shape { dims: [1, 1, 1, 1], rank: 0 };
+fn shape(dims [Int]) Shape {
+	var d [Dim] = [];
+	for (x : dims) { d push!(x asDim); }
+	shape(d)
+}
+-- A shape from its 4 dims as numbers and its rank.
+fn shape4(a Int, b Int, c Int, d Int, rank Int) Shape =
+	Shape { dims: [a asDim, b asDim, c asDim, d asDim], rank: rank };
+fn scalarShape() Shape = shape4(1, 1, 1, 1, 0);
 fn row(n Int) Shape = shape([n pow2Compat]);
+fn row(n Dim) Shape = n isNumber ? row(n value) : shape([n]);
 -- A signal of n channels given by count: a scalar for one, else a row.
 fn chansShape(n Int) Shape = n == 1 ? scalarShape() : row(n);
+fn chansShape(n Dim) Shape = n isNumber ? chansShape(n value) : row(n);
 
 -- Verification only: with TZPL_POW2_CHANS=1 channel counts round up to
 -- powers of two as they did before the block engine, so renders can be
 -- compared with references made then. Not a supported mode.
 fn pow2CompatOn() Bool = match (getEnv("TZPL_POW2_CHANS")) { some(v): v == "1"; none: false; };
 fn pow2Compat(n Int) Int = (pow2CompatOn() && n > 0) ? n bitCeil : n;
-fn matrix(rows Int, cols Int) Shape = shape([rows, cols]);
-fn cuboid(planes Int, rows Int, cols Int) Shape = shape([planes, rows, cols]);
+fn matrix(rows AsDim, cols AsDim) Shape = shape([rows asDim, cols asDim]);
+fn cuboid(planes AsDim, rows AsDim, cols AsDim) Shape = shape([planes asDim, rows asDim, cols asDim]);
 
 -- Anything that names a shape: a Shape, or its dimensions outermost first
--- ([2, 3] is 2 rows of 3; [] is a scalar). Every function taking a shape
--- takes an AsShape: tensor([2, 3], values), control("gains", spec, [4, 2]).
-constraint AsShape = Shape | [Int];
+-- ([2, 3] is 2 rows of 3; [] is a scalar), or one Dim (a row of that many
+-- channels). Every function taking a shape takes an AsShape:
+-- tensor([2, 3], values), control("gains", spec, [4, 2]), white(n).
+-- A list holding a Dim is a [Dim]: a number in it is written `2 asDim`.
+constraint AsShape = Shape | [Int] | [Dim] | Dim;
 fn asShape(s Shape) Shape = s;
 fn asShape(dims [Int]) Shape = shape(dims);
+fn asShape(dims [Dim]) Shape = shape(dims);
+fn asShape(n Dim) Shape = chansShape(n);
 
-fn chans(s Shape) Int = s.dims[0] * s.dims[1] * s.dims[2] * s.dims[3];
+-- Dimension d (0 .. MAX_RANK - 1) as a number.
+fn dimAt(s Shape, d Int) Int = s.dims[d] value;
+
+-- Whether any dimension depends on an instantiation argument.
+fn isSymbolic(s Shape) Bool =
+	s.dims[0] isSymbolic || s.dims[1] isSymbolic || s.dims[2] isSymbolic || s.dims[3] isSymbolic;
+
+-- The number of channels: as a number, and as a Dim.
+fn chans(s Shape) Int = s dimAt(0) * s dimAt(1) * s dimAt(2) * s dimAt(3);
+fn chansDim(s Shape) Dim = s.dims[0] * s.dims[1] * s.dims[2] * s.dims[3];
 
 -- The dimensions in use, outermost first ([] for a scalar).
 fn dimsInUse(s Shape) [Int] {
 	var out [Int] = [];
 	var d = MAX_RANK - s.rank;
-	while (d < MAX_RANK) { out push!(s.dims[d]); d = d + 1; }
+	while (d < MAX_RANK) { out push!(s dimAt(d)); d = d + 1; }
 	out
 }
 
@@ -160,23 +193,25 @@ fn ==(a Shape, b Shape) Bool =
 	&& a.dims[2] == b.dims[2] && a.dims[3] == b.dims[3];
 fn !=(a Shape, b Shape) Bool = !(a == b);
 
-fn _gcd(a Int, b Int) Int = b == 0 ? a : _gcd(b, a % b);
-fn _lcm(a Int, b Int) Int = (a == 0 || b == 0) ? max(a, b) : a // _gcd(a, b) * b;
+-- A shape with a dimension of 0 has no channels: it is not yet known.
+fn _noChans(s Shape) Bool = s.dims[0] == 0 || s.dims[1] == 0 || s.dims[2] == 0 || s.dims[3] == 0;
 
 -- Each dimension is the least common multiple of a's and b's, so a 2-channel
 -- signal times a 3-channel one is 6 channels, cycling each. The rank is the
 -- larger. A shape with 0 channels (not yet known) is the identity.
+-- A symbolic dimension broadcasts the same way: `chans` against 2 is
+-- lcm(chans, 2), which is `chans` once the def says it is even (lcm in dims.x).
 fn broadcast(a Shape, b Shape) Shape {
-	if (a chans == 0) { return b; }
-	if (b chans == 0) { return a; }
-	Shape { dims: [_lcm(a.dims[0], b.dims[0]), _lcm(a.dims[1], b.dims[1]),
-	               _lcm(a.dims[2], b.dims[2]), _lcm(a.dims[3], b.dims[3])],
+	if (a _noChans) { return b; }
+	if (b _noChans) { return a; }
+	Shape { dims: [broadcastDim(a.dims[0], b.dims[0]), broadcastDim(a.dims[1], b.dims[1]),
+	               broadcastDim(a.dims[2], b.dims[2]), broadcastDim(a.dims[3], b.dims[3])],
 	        rank: max(a.rank, b.rank) }
 }
 
 -- Row-major strides: the last dimension has stride 1.
 fn strides(s Shape) [Int] {
-	[s.dims[1] * s.dims[2] * s.dims[3], s.dims[2] * s.dims[3], s.dims[3], 1]
+	[s dimAt(1) * s dimAt(2) * s dimAt(3), s dimAt(2) * s dimAt(3), s dimAt(3), 1]
 }
 
 -- The source channel output channel w reads when src is broadcast to out:
@@ -187,21 +222,21 @@ fn broadcastChannel(src Shape, out Shape, w Int) Int {
 	var p = 0;
 	var d = MAX_RANK - 1;
 	while (d >= 0) {
-		p = p + (rem % out.dims[d] % src.dims[d]) * st[d];
-		rem = rem // out.dims[d];
+		p = p + (rem % out dimAt(d) % src dimAt(d)) * st[d];
+		rem = rem // out dimAt(d);
 		d = d - 1;
 	}
 	p
 }
 
--- "6", "2x3": the dimensions in use.
+-- "6", "2x3": the dimensions in use. With a symbolic one, "outs x ins".
 fn toString(s Shape) String {
 	let r = s.rank;
 	if (r == 0) { return "1"; }
 	var parts [String] = [];
 	var d = MAX_RANK - r;
 	while (d < MAX_RANK) { parts push!(s.dims[d] toString); d = d + 1; }
-	parts join("x")
+	parts join(s isSymbolic ? " x " : "x")
 }
 
 -- The dims index (0 .. MAX_RANK - 1) of an axis of s: axis 0 is the
@@ -214,15 +249,16 @@ fn axisDim(s Shape, axis Int) Int {
 }
 
 -- s with dims index d set to n; the rank grows to cover d.
-fn withDim(s Shape, d Int, n Int) Shape {
+fn withDim(s Shape, d Int, n Dim) Shape {
 	var dims = s.dims copy;
 	dims[d] = n;
 	Shape { dims: dims, rank: max(s.rank, MAX_RANK - d) }
 }
+fn withDim(s Shape, d Int, n Int) Shape = s withDim(d, n asDim);
 
 -- s without dims index d (rank one less).
 fn removeDim(s Shape, d Int) Shape {
-	var dims = [1];
+	var dims [Dim] = [1 asDim];
 	var k = 0;
 	while (k < MAX_RANK) { if (k != d) { dims push!(s.dims[k]); } k = k + 1; }
 	Shape { dims: dims, rank: max(s.rank, MAX_RANK - d) - 1 }
@@ -232,19 +268,20 @@ fn removeDim(s Shape, d Int) Shape {
 fn innerSize(s Shape, d Int) Int {
 	var n = 1;
 	var k = d + 1;
-	while (k < MAX_RANK) { n = n * s.dims[k]; k = k + 1; }
+	while (k < MAX_RANK) { n = n * s dimAt(k); k = k + 1; }
 	n
 }
 
 -- A leading voice dimension: n copies of s (for voicers). A rank-4 shape
 -- folds the new dimension into its first.
-fn prependDim(s Shape, n Int) Shape {
+fn prependDim(s Shape, n Dim) Shape {
 	let r = s.rank;
 	var dims = s.dims copy;
 	if (r < MAX_RANK) { dims[MAX_RANK - 1 - r] = n; }
 	else { dims[0] = n * dims[0]; }
 	Shape { dims: dims, rank: min(r + 1, MAX_RANK) }
 }
+fn prependDim(s Shape, n Int) Shape = s prependDim(n asDim);
 
 ---------------------------------------------------------------------------
 -- ControlSpec
@@ -313,6 +350,12 @@ struct SignalGraph {
 	buffers [BufferVar],
 	sampleBanks [SampleBankVar],
 	root SignalExpr,
+	-- The def's instantiation arguments, in the order `arg` first named them,
+	-- and what it recorded about them (dims.x). All of a def's graphs share
+	-- the root's lists.
+	dimArgs [DimArg],
+	dimLcms [[Dim]],
+	dimConds [DimCond],
 }
 
 ---------------------------------------------------------------------------
@@ -1420,6 +1463,10 @@ fn _makeTopGraph(f GraphFn) SignalGraph {
 	var `bufferVarIds Int = 0;
 	var `sampleBankVarIds Int = 0;
 	var `delayWrites [Int: S] = [:];   -- delayVar id -> written signal (for d(0))
+	-- the def's instantiation arguments and their conditions
+	var `dimArgs [DimArg] = [];
+	var `dimLcms [[Dim]] = [];
+	var `dimConds [DimCond] = [];
 
 	let root S = f();
 
@@ -1429,6 +1476,9 @@ fn _makeTopGraph(f GraphFn) SignalGraph {
 		buffers: `curGraphBuffers,
 		sampleBanks: `curGraphSampleBanks,
 		root: root,
+		dimArgs: `dimArgs,
+		dimLcms: `dimLcms,
+		dimConds: `dimConds,
 	};
 
 	graph
@@ -1449,6 +1499,9 @@ fn _makeSubGraph(f GraphFn) SignalGraph {
 		buffers: `curGraphBuffers,
 		sampleBanks: `curGraphSampleBanks,
 		root: root,
+		dimArgs: `dimArgs,
+		dimLcms: `dimLcms,
+		dimConds: `dimConds,
 	};
 
 	graph
@@ -1469,6 +1522,9 @@ fn _makeSubGraph1 (f GraphFn1, x S) SignalGraph {
 		buffers: `curGraphBuffers,
 		sampleBanks: `curGraphSampleBanks,
 		root: root,
+		dimArgs: `dimArgs,
+		dimLcms: `dimLcms,
+		dimConds: `dimConds,
 	};
 
 	graph

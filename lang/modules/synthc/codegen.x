@@ -813,7 +813,7 @@ fn _rotateIdx(ctx Ctx, n NIdx, c VIdx, inChans Int, cel String) VIdx {
 struct AxisSplit { o VIdx, a VIdx, i VIdx, inner Int }
 fn _axisSplit(c VIdx, sh Shape, d Int) AxisSplit {
 	let inner = sh innerSize(d);
-	let alen = sh.dims[d];
+	let alen = sh dimAt(d);
 	let outer = sh chans // max(alen * inner, 1);
 	var a = inner == 1 ? c : viDiv(c, VIdx.vc(inner));
 	if (outer > 1) { a = viRem(a, VIdx.vc(alen)); }
@@ -832,7 +832,7 @@ fn _axisIdx(ctx Ctx, n NIdx, vop VecOp, c VIdx, cel String) VIdx {
 	let out = ctx.shape[n];
 	let d = out axisDim(vop vecAxis);
 	if (d < 0) { return c; }                 -- reported at import
-	let ain = ctx.shape[inp].dims[d];
+	let ain = ctx.shape[inp] dimAt(d);
 	let sp = _axisSplit(c, out, d);
 	let a = sp.a;
 	let src = match (vop) {
@@ -863,7 +863,7 @@ fn _permuteIdx(c VIdx, ins Shape, out Shape, perm [Int]) VIdx {
 		let d = MAX_RANK - r + k;            -- output axis k
 		let inner = out innerSize(d);
 		var e = inner == 1 ? c : viDiv(c, VIdx.vc(inner));
-		if (k > 0) { e = viRem(e, VIdx.vc(out.dims[d])); }
+		if (k > 0) { e = viRem(e, VIdx.vc(out dimAt(d))); }
 		idx = viAdd(idx, viMul(e, VIdx.vc(st[MAX_RANK - r + p[k]])));
 		k = k + 1;
 	}
@@ -878,7 +878,7 @@ fn _genAxisFold(ctx Ctx, n NIdx, op BinaryOp, ax Int, c VIdx, cel String, isScan
 	let ins = ctx.shape[inp];
 	let d = ins axisDim(ax);
 	if (d < 0) { return genExpr(ctx, inp, cel); }
-	let alen = ins.dims[d];
+	let alen = ins dimAt(d);
 	if (alen == 1) { return genExpr(ctx, inp, c vxstr); }
 	let ty = cppType(ctx.typ[n]);
 	let lambda = "[](%^ z, %^ x){ return %^; }" fmt(ty, ty, genBinopStr(op, ctx.typ[n] _isF32, "z", "x"));
@@ -922,7 +922,7 @@ fn _inlineFold(ctx Ctx, n NIdx, op BinaryOp, base VIdx, count VIdx, stride Int) 
 -- d: c's outer block spread by the axis length (index 0 along the axis).
 fn _reduceToInput(c VIdx, ins Shape, d Int) VIdx {
 	let inner = ins innerSize(d);
-	let alen = ins.dims[d];
+	let alen = ins dimAt(d);
 	let outer = ins chans // (alen * inner);
 	if (outer == 1) { return c; }
 	let o = viDiv(c, VIdx.vc(inner));
@@ -938,7 +938,7 @@ fn _genAtAxis(ctx Ctx, n NIdx, ax Int, cel String) String {
 	let ix = ctx.ins[n][1];
 	let ash = ctx.shape[a];
 	let d = ash axisDim(ax);
-	let alen = ash.dims[d];
+	let alen = ash dimAt(d);
 	let local = ctx _isVoiceLocalStorage(a);
 	let c = viOf(!local ? cel : (`cgFlatChanShift == 0 ? "0" : "(%^ & %^)" fmt(cel, `cgFlatChanMask)));
 	let sp = _axisSplit(c, ash withDim(d, ctx.chans[ix]), d);
@@ -1122,7 +1122,7 @@ fn _genVecPutAxis(ctx Ctx, root NIdx) String {
 	let ash = ctx.shape[a];
 	let ax = match (ctx.kind[root]) { vecK(vop): match (vop) { put(x): x; _: -1; }; _: -1; };
 	let d = ash axisDim(ax);
-	let alen = ash.dims[d];
+	let alen = ash dimAt(d);
 	let inner = ash innerSize(d);
 	let outer = ash chans // (alen * inner);
 	let k = ctx.chans[i];
@@ -1164,7 +1164,7 @@ fn _genVecJoinBlocks(ctx Ctx, root NIdx, d Int) String {
 	let ty = cppType(ctx.typ[root]);
 	let out = ctx.shape[root];
 	let inner = out innerSize(d);
-	let outBlock = out.dims[d] * inner;
+	let outBlock = out dimAt(d) * inner;
 	let outer = out chans // outBlock;
 	let t = _tabs(`cgIndent);
 	let outv = `cgFlatOwnLoop ? "%^ + i * %^" fmt(_varName(ctx, root), out chans) : _varName(ctx, root);
@@ -1200,7 +1200,7 @@ fn _genVecJoin(ctx Ctx, root NIdx) String {
 		vecK(vop): {
 			let out = ctx.shape[root];
 			let d = out axisDim(vop vecAxis);
-			if (d >= 0 && out chans > out.dims[d] * out innerSize(d)) {
+			if (d >= 0 && out chans > out dimAt(d) * out innerSize(d)) {
 				return ctx _genVecJoinBlocks(root, d);
 			}
 		}
@@ -2865,7 +2865,7 @@ fn _vecSimdDisqualified(ctx Ctx, n NIdx, vop VecOp) Bool = match (vop) {
 fn _rowAxis(ctx Ctx, n NIdx, ax Int) Bool {
 	let sh = ctx.shape[n];
 	let d = sh axisDim(ax);
-	d == MAX_RANK - 1 && sh.dims[d] == sh chans
+	d == MAX_RANK - 1 && sh dimAt(d) == sh chans
 }
 -- Whether an expression disqualifies its loop from SIMD. ctx-aware so a delay's
 -- allocSize can gate it: M5.2 vectorizes 1-sample delays (allocSize==1); ring
@@ -6683,7 +6683,7 @@ fn genSwapSampleBankFun(ctx Ctx, name String) String {
 
 -- A tzpl_SignalType initializer: {{{dims}, rank}, elem, rate}.
 fn _sigType(sh Shape, t NumType, r Rate) String =
-	"{{{%^, %^, %^, %^}, %^}, %^, %^}" fmt(sh.dims[0], sh.dims[1], sh.dims[2], sh.dims[3],
+	"{{{%^, %^, %^, %^}, %^}, %^, %^}" fmt(sh dimAt(0), sh dimAt(1), sh dimAt(2), sh dimAt(3),
 		sh.rank, _typeTag(t), _rateCode(r));
 
 fn _portDef(ctx Ctx, n NIdx, fallback String, sn Int, withShape Bool = true) String {
@@ -6696,12 +6696,12 @@ fn _portDef(ctx Ctx, n NIdx, fallback String, sn Int, withShape Bool = true) Str
 	var psh = ctx.shape[n];
 	if (ctx _isDynPort(n)) {
 		var dims = psh.dims copy;
-		dims[MAX_RANK - 2] = `cgDynDefault;
+		dims[MAX_RANK - 2] = `cgDynDefault asDim;
 		psh = Shape { dims: dims, rank: psh.rank };
 	}
 	if (ctx _isDynOut(n)) {
 		var dims = psh.dims copy;
-		dims[MAX_RANK - psh.rank] = `cgDynDefault;
+		dims[MAX_RANK - psh.rank] = `cgDynDefault asDim;
 		psh = Shape { dims: dims, rank: psh.rank };
 	}
 	let ty = _sigType(withShape ? psh : scalarShape(), ctx.typ[n], ctx.nrate[n]);
@@ -6999,7 +6999,7 @@ fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false,
 	if (ctx.notesInlets length > 0) {
 		let ni = ctx.notesInlets[0];
 		match (ctx.kind[ni]) { inletK(_, sn, _): { `cgNotesSn = sn; } _: {} }
-		`cgNotesCols = ctx.shape[ni].dims[3];
+		`cgNotesCols = ctx.shape[ni] dimAt(3);
 	}
 	var `cgDstShape Shape = scalarShape();
 	var `cgTables [String] = [];

@@ -131,6 +131,7 @@ Flat (audio-domain):
 
 - `common_ugens.x` -- Audio unit generators (oscillators, noise, envelopes)
 - `synthdef.x` -- SynthDef integration framework
+- `dims.x` -- Symbolic dimensions (`Dim`, `arg`): sizes that depend on a def's instantiation arguments, with exact arithmetic and recorded conditions; re-exported by `synthdef`
 - `graphdef.x` -- Graph defs: patch registered defs into a graph that is defined once and played as one node (no compiler needed; the engine's subgraph nodes)
 - `wavetables.x` -- Band-limited wavetable bank generation (for the `osc` family; NRT, uses the fft builtins)
 - `dsp_math.x` -- DSP math utilities

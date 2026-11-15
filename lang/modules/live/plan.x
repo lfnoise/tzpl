@@ -35,7 +35,7 @@ fn shapeTag(sh Shape) String {
 	var d = MAX_RANK - r;
 	while (d < MAX_RANK) {
 		if (out length > 0) { out = out $ "x"; }
-		out = out $ sh.dims[d] toString;
+		out = out $ sh dimAt(d) toString;
 		d = d + 1;
 	}
 	out

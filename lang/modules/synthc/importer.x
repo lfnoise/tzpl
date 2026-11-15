@@ -49,6 +49,15 @@ fn importGraph(g SignalGraph, name String, applyRewrites Bool = false,
 	var `scRandSerials Int = 0;
 	var `scDebugSerials Int = 0;
 
+	-- Instantiation arguments (`arg`, dims.x): sizes that depend on them are
+	-- symbolic, and the passes and the code generator still read every size
+	-- as a number. Refused here until they take symbolic sizes.
+	if (!(g.dimArgs isEmpty)) {
+		var names [String] = [];
+		for (a : g.dimArgs) { names push!(a.name); }
+		_impError("the def takes instantiation arguments (%^); sizes that depend on an argument are not compiled yet" fmt(names join(", ")));
+		return `scCtx;
+	}
 	for (e : g.exprs) {
 		_importExpr(e);
 	}

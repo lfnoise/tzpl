@@ -1004,6 +1004,7 @@ fn dust2(density AsSignal, sh AsShape) S = birand(sh) * velvet(density, sh);
 -- randomly panned, randomly timed, random amplitude impulses: a 2 x chans
 -- matrix (row 0 left, row 1 right); `sum(cols)` mixes it to stereo.
 fn pandust(density AsSignal, chans Int = 1) S = urand(chans) panfuns stack * velvet(density, chans);
+fn pandust(density AsSignal, sh AsShape) S = urand(sh) panfuns stack * velvet(density, sh);
 
 fn dustep(freq AsSignal, chans Int = 1) S = white(chans) sampleAndHold(velvet(freq, chans));
 fn dustep(freq AsSignal, sh AsShape) S = white(sh) sampleAndHold(velvet(freq, sh));
