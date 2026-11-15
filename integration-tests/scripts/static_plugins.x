@@ -12,7 +12,9 @@
 -- plus a DC from a def that reads a shared-input slot (the pointer a static
 -- plugin has the host aim at the engine's table), plus another from a def
 -- with an instantiation argument (several variants in one plugin, which
--- share that pointer).
+-- share that pointer), plus two defs whose size is a symbolic argument
+-- (`arg`): one that is its general body alone, and one with bodies for 1 and
+-- 2 channels beside it.
 import synthdef.*;
 import synthc.compile.*;
 import std.result.*;
@@ -33,6 +35,11 @@ ksPluck() defSynth("ksPluck", ["note"]) await;
 defSynthArgs(fn(a [Int]) S { sharedIn(5) * control("gain", lspec(0.0, 4.0, 1.0), a[0]) |> outlet },
              "spGainN", [("chans", 2)], [[1], [2]]) await;
 
+-- sizes as symbolic arguments: the general body, and with bodies for 1 and 2
+fn spGainSym() S { sharedIn(5) * control("gain", lspec(0.0, 4.0, 1.0), arg("chans", 2)) |> outlet }
+spGainSym defSynth("spGainG") await;
+spGainSym defSynth("spGainD", [[1], [2]]) await;
+
 let exporting = getEnv("TZPL_STATIC_PLUGIN_OUT") isSome;
 
 if (!exporting) {
@@ -43,6 +50,10 @@ if (!exporting) {
           defArgs("spGainN") length == 1 && defArgs("spGainN")[0].name == "chans"
           && defOutputs("spGainN")[0].shape == [2] && defOutputs("spGainN", [1])[0].shape isEmpty
           && defOutputs("spGainN", [3]) isEmpty);
+    check("spGainG and spGainD take chans at any size",
+          defArgs("spGainG") length == 1 && defArgs("spGainD")[0].name == "chans"
+          && defOutputs("spGainG", [7])[0].shape == [7] && defOutputs("spGainD", [5])[0].shape == [5]
+          && defOutputs("spGainD", [1])[0].shape == [1]);
     check("fxEcho has its controls", defInputs("fxEcho") map(fn(p DefPort) String { p.name }) contains("feedback"));
 
     if (!compilerAvailable()) {
@@ -78,5 +89,16 @@ if (!exporting) {
     newNode("spGainN", 104, [1]);
     setInput(104, "gain", 0.2);
     connect(104, 0, 0, 0);
+    -- 3 channels of the general-only def (0.005 each), 2 of spGainD (its
+    -- body for 2; 0.025 each) and 5 of it (the general body; 0.01 each)
+    newNode("spGainG", 106, [3]);
+    setInput(106, "gain", 0.02);
+    connect(106, 0, 0, 0);
+    newNode("spGainD", 107);
+    setInput(107, "gain", 0.1);
+    connect(107, 0, 0, 0);
+    newNode("spGainD", 108, [5]);
+    setInput(108, "gain", 0.04);
+    connect(108, 0, 0, 0);
     check("the bundle is accepted", sched(0) == 0);
 }

@@ -979,7 +979,10 @@ static thread_local std::string tGraphError;
 //                   argNames [String],    -- the graph def's own arguments
 //                   argInits [Int],       -- and their defaults
 //                   nodeArgs [Int]) Int   -- per sized node: node, count, then
-//                                         -- count x (isRef, constant or arg index)
+//                                         -- per size: its length n, and n x (op, value),
+//                                         -- an expression in postfix order
+//                                         -- (GraphDefDesc::ArgOp: 0 constant, 1 argument
+//                                         -- by index, 2 add, 3 multiply, 4 divide, 5 lcm)
 // A GraphDefDesc, flattened (see engine::defineGraph). graphdef.x builds it.
 static void ffi_defineGraphRaw(ts::VM& vm, u16 dst, u16, u16 argBase) {
     engine::Engine* eng = getEngine(vm);
@@ -1074,8 +1077,16 @@ static void ffi_defineGraphRaw(ts::VM& vm, u16 dst, u16, u16 argBase) {
         na.node = nodeArgs[i];
         int count = nodeArgs[i + 1];
         i += 2;
-        if (count < 0 || i + (usize)count * 2 > nodeArgs.size()) return malformed("nodeArgs");
-        for (int k = 0; k < count; ++k, i += 2) na.args.push_back({nodeArgs[i] != 0, nodeArgs[i + 1]});
+        if (count < 0) return malformed("nodeArgs");
+        for (int k = 0; k < count; ++k) {
+            // one size: its length, then that many (op, value) pairs
+            if (i >= nodeArgs.size()) return malformed("nodeArgs");
+            auto len = nodeArgs[i++];
+            if (len < 1 || i + (usize)len * 2 > nodeArgs.size()) return malformed("nodeArgs");
+            engine::GraphDefDesc::ArgRef r;
+            for (int j = 0; j < (int)len; ++j, i += 2) r.expr.push_back({(int)nodeArgs[i], nodeArgs[i + 1]});
+            na.args.push_back(std::move(r));
+        }
         d.nodeArgs.push_back(std::move(na));
     }
 

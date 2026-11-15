@@ -8,10 +8,12 @@ the synthc side.
 
 ## Status
 
-Steps 0 to 4 are built: vector loops at any channel count for fixed defs; `Dim` in the
-front end; symbolic sizes through synthc's analysis; and the general body, which plain
+Steps 0 to 5 are built: vector loops at any channel count for fixed defs; `Dim` in the
+front end; symbolic sizes through synthc's analysis; the general body, which plain
 `defSynth` builds and the engine plays at any arguments, for elementwise graphs and for
-state (delays, recurrences, random draws). Reductions, the operations along an axis, buffers,
+state (delays, recurrences, random draws); and around it specialised bodies for listed
+sizes, static plugin export, and graph defs that pass arguments through and size their
+inner nodes by arithmetic on them. Reductions, the operations along an axis, buffers,
 control flow and voicers are still refused for a size that depends on an argument. The rest
 is design.
 Second version. The first proposed inferring dimensions
@@ -491,6 +493,67 @@ Tests: `synthc_dump/dims.x` has eleven more defs with state (30 general bodies i
 `run_dim_bodies_test.sh` compares with the fixed defs at the nine tuples;
 `run_dim_args_test.sh` plays a def whose state is a held pair of values through the engine.
 
+## Step 5 as built
+
+**Specialised bodies.** `defSynth(fn, name, sizes)` builds the general body and, for each
+tuple of `sizes`, the same graph function with those numbers in place of its arguments
+(`dimFixed`): an ordinary def with every optimisation.
+
+```
+lpfN defSynth("lpfN", [[1], [2]]) await;
+newNode("lpfN", 100, [2]);     -- the body built for 2
+newNode("lpfN", 101, [5]);     -- the general body
+```
+
+- The plugin is `genVariantPlugin`'s: each body in its own namespace, and a wrapper that
+  takes the specialised body for a node's arguments if there is one, else the general body.
+- **The defaults need not be listed.** The def at its defaults is then the general body
+  (`load()` and the buffer, bank and tag tables come from it).
+- **Shapes come from the general body at every size**, so a port has the same axes
+  whichever body runs: 1 wide is `[1]` from the body built for 1 too.
+- **A tuple that breaks one of the def's conditions is an error of the definition**
+  ("evenS at the sizes [3]: the sizes do not allow this: 2 divides 3").
+- **A def the general body does not compile yet is still built for its listed sizes** and
+  its defaults; `defSynth` says so, with the reason, and other sizes are refused when a node
+  is made. So a def that uses a reduction can be given sizes today. Its 1 wide port is a
+  scalar, as from `defSynthArgs`: there is no general body to give the shape.
+- The bodies must have the same ports but for shape, and the same buffers, sample banks and
+  voicing.
+
+**Static plugins.** A def with arguments exports like any other
+(`TZPL_STATIC_PLUGIN_OUT`): the general body alone from plain `defSynth`, or with its
+specialised bodies. The static plugin table of a general-only def now carries
+`loadArgDefs` (it was left out).
+
+**Graph defs.** `graphdef.x` takes its sizes from `dims.x`: `arg` there is the same
+function, and an inner node's size is a `Dim`, so arithmetic works as in a synthdef.
+
+```
+defGraph("wideG", fn() Void {
+    let n = arg("chans", 2);
+    ugenN("gainD", [n], [inlet("in")]) outlet("narrow");
+    ugenN("pairD", [n * 2], [inlet("wide")]) outlet("pairs");
+});
+```
+
+- The engine holds a size as a small expression in postfix order
+  (`GraphDefDesc::ArgOp`: constant, argument, add, multiply, divide, lcm), checked for
+  form when the graph is defined and evaluated for each node made. The earlier constant or
+  argument index (`ArgRef::isRef`, `value`) still works.
+- A size that does not come to a whole number of at least 1 refuses the node
+  (`n // 2` at 5), as the def's own conditions do.
+- Conditions recorded while a graph def is built (`multipleOf`) are not sent to the
+  engine: the inner defs check their own, and a division checks itself.
+
+Tests: `run_dim_sizes_test.sh` (bodies for 1 and 2 beside the general body, an unlisted
+default, a def with no general body, a tuple the def refuses, a render);
+`run_dim_args_test.sh` has the graph defs; `static_plugins_e2e.sh` exports and links a
+general-only def and one with bodies for 1 and 2, and requires the same samples as the
+dylib build.
+
+Not done here: the ugen library itself (the plan's "can start"), and the user guide. The
+older `defSynthArgs` (a graph function of `[Int]`, variants only) is unchanged.
+
 ## Order of work
 
 Each step leaves the tree working and is tested alone. A symbolic dimension reaching code that
@@ -504,7 +567,7 @@ the node; it never produces wrong code. That list of refusals shrinks step by st
 | 2 | **Done.** `Dim` through synthc: `ctx.shape` and `ctx.chans` symbolic, every shape rule in the table above, the conditions, the refusal of unconverted code. No general body yet. | The analysis dump shows symbolic shapes and conditions for a new corpus file; corpus C++ byte-identical |
 | 3 | **Done.** General body, elementwise: storage in `allocArgs`, the loop of step 0 with `cp`, broadcasts, `shapes` with conditions. Any number of arguments, on any axes. | General body against the same sizes compiled in (`forms_equiv`), at 1, 2, 3, 4, 5, 8, 12 and at pairs of sizes; a render test |
 | 4 | **Done.** State: recurrences, delays, random sources, parameter groups | Filters, oscillators, combs; the timing table, general against fixed |
-| 5 | `defSynth` builds it; specialised bodies; static plugin export; a graph def passing arguments through | `static_plugins_e2e`; the ugen library can start |
+| 5 | **Done.** `defSynth` builds it; specialised bodies; static plugin export; a graph def passing arguments through | `static_plugins_e2e`; the ugen library can start |
 | 6 | Along an axis: `reduce`, `scan`, `at`, `put`, then `take` / `drop` / `slice` / `stride` / `stutter` / `rotate` / `reverse` / `permute` / `reshape` / `join` | The corpus's shape-operation graphs, rewritten with an argument |
 | 7 | The voice count as an ordinary `Dim`; voices by channels; step 3's stand-in runs removed | `run_dyn_voices_test.sh` unchanged in what it checks |
 | 8 | Control flow (`if_`, `for_`, `pause`) and `spectralChain` over symbolic widths | Their corpus graphs with an argument |
@@ -514,6 +577,31 @@ By a grep, about 300 lines in synthc read a channel count or a dimension as a nu
 them in `codegen.x`. Step 2 turns each into either a symbolic use or a guarded request for the number,
 which is where the refusals come from. That step is the bulk of the mechanical work; steps 3,
 4 and 6 are where the code generation is new.
+
+## The ugen library (not a step of this order)
+
+The library of precompiled ugens (math operators, `common_ugens.x`, `filters.x`, the
+`effects.x` ugen layer) is milestone 4 of `devplans/SUBGRAPH_PLAN.md`, not started. With
+this work each ugen can be one def with a `chans` argument, bodies for 1 and 2, and the
+general body, in place of that plan's fixed width variants.
+
+The surface wanted for a graph def is a synthdef's: `in combn(delayTime, decayTime)`, the
+widths inferred from the inputs, with `ugenN(def, sizes, args)` as the low-level form the
+wrappers call. That needs, in `graphdef.x`:
+
+- a signal type that carries its shape (a `G` is a node and a port index today), so each
+  generated wrapper sizes its node from its inputs: the lcm of their shapes, a `Dim`,
+  passed as the inner node's argument (the size expressions of step 5);
+- the output shape of each ugen by rule from the manifest;
+- the operators mapped to the math-operator defs the same way.
+
+What does not fit a compiled def directly: ugens the general body does not compile yet
+(reductions, axis operations, control flow: steps 6 and 8), ugens whose node count depends
+on a size (`pink(n)` as written), and compile-time arguments (an interpolation kind, a
+maximum delay time), which become a def per choice or init-time inputs.
+
+Suggested place: after step 6, since reductions unblock a large share of the library; it
+can start earlier on what compiles now. Not decided.
 
 ## Step 9: performance to revisit
 
@@ -554,10 +642,9 @@ Each is a change to how a region of the general body is generated, not to what i
 
 No ABI change is expected: `loadArgDefs`, `shapes` and `alloc` with arguments carry all of it.
 
-One addition on the graph def side: an inner node's argument is today a number or one of the
-graph def's arguments (`GSize` in `graphdef.x`). With `Dim` it should be any expression of
-them (an inner node of `2 * n` channels), evaluated by `graphShapes`. That is a small engine
-change and belongs with step 5.
+One addition on the graph def side, made in step 5: an inner node's argument was a number or
+one of the graph def's arguments. It is now any expression of them (an inner node of `2 * n`
+channels), which the engine holds in postfix order and evaluates for each node made.
 
 ## Decisions
 

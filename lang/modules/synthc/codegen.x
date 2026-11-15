@@ -7412,7 +7412,7 @@ fn genStaticPlugin(ctx Ctx, name String) String {
 	s = s $ "\t%^,\n" fmt(ctx.tags length > 0 ? "loadTags" : "nullptr");
 	s = s $ "\t%^,\n" fmt(ctx.bankSerials length > 0 ? "swapSampleBank" : "nullptr");
 	s = s $ "\t%^,\n" fmt(ctx _usesSharedInput ? "&tzpl_sharedInput" : "nullptr");
-	if (`cgDynVoices) { s = s $ "\tloadArgDefs,\n"; }
+	if (`cgDynVoices || `cgSym) { s = s $ "\tloadArgDefs,\n"; }
 	s = s $ "};\n";
 	s
 }
@@ -7683,15 +7683,19 @@ fn variantNamespace(name String, k Int) String = "tzplv_%^_%^" fmt(name, k);
 --
 -- `general` holds at most one more body, for every argument tuple that is
 -- not in `tuples`: one whose sizes are run-time values (genVariant with
--- dynVoices). It validates and allocates through its own loadArgDefs.
--- Without it, other tuples are refused.
+-- dynVoices, or of a graph with symbolic sizes). It validates and allocates
+-- through its own loadArgDefs. Without it, other tuples are refused.
+-- With it, the defaults need not be among `tuples`: defaultIdx is then NONE
+-- and `defaults` gives them; the def at its defaults is the general body.
 fn genVariantPlugin(name String, staticPlugin Bool, argNames [String], tuples [[Int]],
-                    defaultIdx Int, vs [VariantCode], general [VariantCode] = [VariantCode]()) String {
+                    defaultIdx Int, vs [VariantCode], general [VariantCode] = [VariantCode](),
+                    defaults [Int] = [Int]()) String {
 	let gns = "tzplv_%^_g" fmt(name);
 	let link = staticPlugin ? "static " : "extern \"C\" ";
 	let nv = vs length;
 	let na = argNames length;
-	let dns = variantNamespace(name, defaultIdx);
+	let dns = defaultIdx == NONE ? gns : variantNamespace(name, defaultIdx);
+	let defs = defaults isEmpty ? tuples[defaultIdx] : defaults;
 
 	-- Headers once, ahead of the namespaces.
 	var includes [String] = [];
@@ -7762,12 +7766,18 @@ fn genVariantPlugin(name String, staticPlugin Bool, argNames [String], tuples [[
 	s = s $ "} // namespace\n\n";
 
 	s = s $ "static tzpl_SErr %^_shapes(const int64_t* a, tzpl_Shape* ins, tzpl_Shape* outs) {\n" fmt(name);
-	s = s $ "\tint k = %^_findVariant(a);\n\tif (k < 0) return %^;\n"
-		fmt(name, general length > 0 ? "%^::loadArgDefs().shapes(a, ins, outs)" fmt(gns) : "tzpl_errNotImplemented");
-	s = s $ "\ttzpl_SynthDef const& d = %^_variants().defs[k];\n" fmt(name);
-	s = s $ "\tfor (int i = 0; i < d.num_ins; ++i) ins[i] = d.ins[i].type.shape;\n";
-	s = s $ "\tfor (int i = 0; i < d.num_outs; ++i) outs[i] = d.outs[i].type.shape;\n";
-	s = s $ "\treturn tzpl_errNone;\n}\n\n";
+	if (general length > 0 && defaults length > 0) {
+		-- the general body gives the shapes at every size, so a port has
+		-- the same axes whichever body runs (an axis of 1 included)
+		s = s $ "\treturn %^::loadArgDefs().shapes(a, ins, outs);\n}\n\n" fmt(gns);
+	} else {
+		s = s $ "\tint k = %^_findVariant(a);\n\tif (k < 0) return %^;\n"
+			fmt(name, general length > 0 ? "%^::loadArgDefs().shapes(a, ins, outs)" fmt(gns) : "tzpl_errNotImplemented");
+		s = s $ "\ttzpl_SynthDef const& d = %^_variants().defs[k];\n" fmt(name);
+		s = s $ "\tfor (int i = 0; i < d.num_ins; ++i) ins[i] = d.ins[i].type.shape;\n";
+		s = s $ "\tfor (int i = 0; i < d.num_outs; ++i) outs[i] = d.outs[i].type.shape;\n";
+		s = s $ "\treturn tzpl_errNone;\n}\n\n";
+	}
 
 	s = s $ "static tzpl_SynthData* %^_allocArgs(int32_t maxBlock, const int64_t* a) {\n" fmt(name);
 	s = s $ "\tint k = %^_findVariant(a);\n\tif (k < 0) return %^;\n"
@@ -7777,19 +7787,20 @@ fn genVariantPlugin(name String, staticPlugin Bool, argNames [String], tuples [[
 
 	if (!staticPlugin) { s = s $ "extern \"C\" int64_t tzpl_abi_version = TZPL_PLUGIN_ABI_VERSION;\n\n"; }
 	-- load(): the def at its default arguments.
-	s = s $ link $ "tzpl_SynthDef load() {\n\ttzpl_SynthDef def = %^_variants().defs[%^];\n" fmt(name, defaultIdx);
+	s = s $ link $ "tzpl_SynthDef load() {\n\ttzpl_SynthDef def = %^;\n"
+		fmt(defaultIdx == NONE ? "%^::load()" fmt(gns) : "%^_variants().defs[%^]" fmt(name, defaultIdx));
 	s = s $ "\tdef.name = \"%^\";\n\treturn def;\n}\n\n" fmt(name);
 	s = s $ link $ "tzpl_ArgDefList loadArgDefs() {\n\tstatic const tzpl_ArgDef args[] = {\n";
 	var i = 0;
 	while (i < na) {
-		s = s $ "\t\t{\"%^\", %^},\n" fmt(argNames[i], tuples[defaultIdx][i]);
+		s = s $ "\t\t{\"%^\", %^},\n" fmt(argNames[i], defs[i]);
 		i = i + 1;
 	}
 	s = s $ "\t};\n\ttzpl_ArgDefList list = {%^, args, %^_shapes, %^_allocArgs};\n\treturn list;\n}\n\n" fmt(na, name, name);
 
 	-- Buffers, sample banks and tags are the default variant's: they are
 	-- addressed by id, so every variant must declare the same ones.
-	let dv = vs[defaultIdx];
+	let dv = defaultIdx == NONE ? general[0] : vs[defaultIdx];
 	if (dv.hasBufs) { s = s $ link $ "tzpl_BufferDefList loadBufferDefs() { return %^::loadBufferDefs(); }\n\n" fmt(dns); }
 	if (dv.hasBanks) { s = s $ link $ "tzpl_SampleBankDefList loadSampleBankDefs() { return %^::loadSampleBankDefs(); }\n\n" fmt(dns); }
 	if (dv.hasTags) { s = s $ link $ "tzpl_TagList loadTags() { return %^::loadTags(); }\n\n" fmt(dns); }

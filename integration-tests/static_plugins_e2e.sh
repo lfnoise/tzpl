@@ -30,7 +30,7 @@ fail() { echo "FAIL $1"; FAILED=1; }
 echo "== 1. export =="
 TZPL_STATIC_PLUGIN_OUT="$SRC" "$HOST_APP" --nogui "${MODS[@]}" "$SCRIPT" >"$WORK/export.log" 2>&1 || true
 ls "$SRC"
-for d in fxEcho fxFilter spShared ksPluck spGainN; do
+for d in fxEcho fxFilter spShared ksPluck spGainN spGainG spGainD; do
     [ -f "$SRC/${d}_static.cpp" ] || fail "export wrote no ${d}_static.cpp"
 done
 grep -q 'extern "C" const tzpl_StaticPlugin tzplp_fxEcho' "$SRC/fxEcho_static.cpp" \
@@ -39,6 +39,10 @@ grep -q 'extern "C" const tzpl_StaticPlugin tzplp_spGainN' "$SRC/spGainN_static.
     || fail "spGainN_static.cpp exports no tzplp_spGainN"
 grep -q 'ksPluck_g_allocArgs' "$SRC/ksPluck_static.cpp" \
     || fail "ksPluck_static.cpp has no general body (a run-time voice count)"
+grep -q 'spGainG_allocArgs' "$SRC/spGainG_static.cpp" \
+    || fail "spGainG_static.cpp is not a general body (sizes from arguments)"
+grep -q 'variant 0: spGainD(1)' "$SRC/spGainD_static.cpp" && grep -q 'the general body' "$SRC/spGainD_static.cpp" \
+    || fail "spGainD_static.cpp lacks its body for 1 channel or its general body"
 if grep -q '^extern "C" tzpl_SynthDef load' "$SRC/fxEcho_static.cpp"; then
     fail "fxEcho_static.cpp still exports the fixed dylib entry names"
 fi
@@ -63,8 +67,8 @@ for run in ref static; do
     grep -E '^(PASS|FAIL) ' "$WORK/$run.log" | sed -E "s/^(PASS|FAIL) /&[$run] /" || true
     grep -q '^FAIL ' "$WORK/$run.log" && FAILED=1
 done
-[ "$(grep -c '^PASS ' "$WORK/ref.log")" -eq 5 ] || fail "[ref] expected 5 script checks"
-[ "$(grep -c '^PASS ' "$WORK/static.log")" -eq 7 ] || fail "[static] expected 7 script checks"
+[ "$(grep -c '^PASS ' "$WORK/ref.log")" -eq 6 ] || fail "[ref] expected 6 script checks"
+[ "$(grep -c '^PASS ' "$WORK/static.log")" -eq 8 ] || fail "[static] expected 8 script checks"
 grep -q "using the precompiled def" "$WORK/static.log" || fail "[static] defSynth did not use the precompiled defs"
 grep -q "compiled successfully" "$WORK/static.log" && fail "[static] something was compiled at run time"
 if [ -n "$(ls -A "$WORK/empty-build")" ]; then fail "[static] the plugin build dir was written to"; fi
@@ -97,7 +101,7 @@ check('both renders have samples (%d, %d)' % (len(a), len(b)), len(a) > 4096 and
 tail = a[4096:]
 check('the reference is not silent (peak %.4f)' % max(abs(v) for v in tail), max(abs(v) for v in tail) > 0.05)
 mean = sum(tail) / len(tail)
-check('the shared-input defs contribute their DC (mean %.4f, want about 0.175)' % mean, abs(mean - 0.175) < 0.02)
+check('the shared-input defs contribute their DC (mean %.4f, want about 0.2325)' % mean, abs(mean - 0.2325) < 0.02)
 diff = max((abs(x - y) for x, y in zip(a, b)), default=1.0)
 check('static build is sample-identical to the dylib build (max diff %g)' % diff, diff == 0.0)
 sys.exit(1 if failures else 0)

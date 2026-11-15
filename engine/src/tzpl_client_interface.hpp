@@ -227,15 +227,26 @@ struct GraphDefDesc {
 
     // Instantiation arguments (see newNode). `args` are the graph def's own:
     // newNode(name, id, args) takes them like any def's. `nodeArgs` gives an
-    // inner node the arguments ITS def takes, each a constant or one of the
-    // graph def's arguments (by index); inner nodes not listed are made with
-    // their defaults. Arguments change shapes, never the patch: the run
+    // inner node the arguments ITS def takes, each a constant, one of the
+    // graph def's arguments (by index), or an expression of them (`expr`);
+    // inner nodes not listed are made with their defaults. Arguments change shapes, never the patch: the run
     // order is still fixed here. Links are checked at the default arguments
     // now, and again for the arguments of each node made (newNode fails
     // with errChanMismatch if a shape no longer broadcasts).
     struct Arg { std::string name; i64 init = 1; };
     std::vector<Arg> args;
-    struct ArgRef { bool isRef = false; i64 value = 1; };   // value: the constant, or the index in `args`
+    // An expression of the graph def's arguments, in postfix order: a size
+    // such as twice an argument, or half of one. It must come to an integer
+    // of at least 1 for the arguments a node is made with (a division that
+    // leaves a remainder refuses the node).
+    struct ArgOp {
+        enum { Const, Arg, Add, Mul, Div, Lcm };
+        int op = Const;
+        i64 v = 0;            // Const: the value; Arg: the index in `args`
+    };
+    // value: the constant, or the index in `args`; `expr`, when not empty,
+    // is used in place of both.
+    struct ArgRef { bool isRef = false; i64 value = 1; std::vector<ArgOp> expr; };
     struct NodeArgs { int node; std::vector<ArgRef> args; };
     std::vector<NodeArgs> nodeArgs;
 };

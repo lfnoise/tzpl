@@ -384,7 +384,9 @@ keeps its arguments (`Node::args_`), the topology shadow records them (`LiveNode
 and `getDefDesc(e, name, args, out)` gives the ports for any arguments.
 
 A graph def may take arguments too, and give its inner nodes theirs: each inner argument is a
-constant or one of the graph def's own (`GraphDefDesc::args`, `nodeArgs`). `graphShapes` works
+constant, one of the graph def's own, or an expression of them in postfix order, such as
+twice an argument (`GraphDefDesc::args`, `nodeArgs`, `ArgOp`). An expression that does not
+come to a whole number of at least 1 for a node's arguments refuses the node. `graphShapes` works
 out the inner and outer shapes; links are checked at the defaults at definition and again for
 each node made. The run order does not depend on the arguments.
 

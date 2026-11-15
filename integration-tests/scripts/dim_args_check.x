@@ -12,6 +12,7 @@ import synthdef.*;
 import synthc.compile.*;
 import common_ugens.*;
 import std.result.*;
+import graphdef as gd;
 
 fn check(what String, ok Bool) Void { println((ok ? "PASS " : "FAIL ") $ what); }
 
@@ -60,6 +61,23 @@ check("define holdD", defSynthChecked(fn() S {
 }, "holdD") await isOk);
 check("holdD is 6 wide for [6]", defOutputs("holdD", [6])[0].shape == [6]);
 
+-- a graph def passes its argument through, and sizes an inner node by
+-- arithmetic on it (step 5): gainD at `chans`, pairD at twice that
+check("define wideG", gd.defGraph("wideG", fn() Void {
+    let n = gd.arg("chans", 2);
+    gd.outlet(gd.ugenN("gainD", [n], [gd.inlet("in")]), "narrow");
+    gd.outlet(gd.ugenN("pairD", [n * 2], [gd.inlet("wide")]), "pairs");
+}));
+check("wideG takes chans", defArgs("wideG") length == 1 && defArgs("wideG")[0].name == "chans" && defArgs("wideG")[0].init == 2);
+check("wideG is 2 and 4 wide by default", defOutputs("wideG")[0].shape == [2] && defOutputs("wideG")[1].shape == [4]);
+check("wideG is 3 and 6 wide for [3]", defOutputs("wideG", [3])[0].shape == [3] && defOutputs("wideG", [3])[1].shape == [6]
+      && defInputs("wideG", [3])[1].shape == [6]);
+-- half the size: whole for an even size only
+check("define halfG", gd.defGraph("halfG", fn() Void {
+    gd.outlet(gd.ugenN("gainD", [gd.arg("chans", 4) // 2], [gd.inlet("in")]));
+}));
+check("halfG is 3 wide for [6], and has no ports for [5]", defOutputs("halfG", [6])[0].shape == [3] && defOutputs("halfG", [5]) isEmpty);
+
 safetyLimiter(false);
 begin();
 newNode("gainD", 100, [1]);
@@ -81,6 +99,8 @@ newNode("matD", 107, ["ins": 7]);
 newNode("holdD", 108);
 connect(108, 0, 0, 0);
 newNode("holdD", 109, [6]);
+newNode("wideG", 111, [3]);
+newNode("halfG", 112, [6]);
 check("the bundle is accepted", sched(0) == 0);
 
 println("-- the next two bundles are refused --");
@@ -90,3 +110,6 @@ check("an odd size is refused by pairD", sched(0) != 0);
 begin();
 newNode("gainD", 110, ["width": 2]);
 check("an unknown argument name is refused", sched(0) != 0);
+begin();
+newNode("halfG", 110, [5]);
+check("halfG refuses an odd size", sched(0) != 0);

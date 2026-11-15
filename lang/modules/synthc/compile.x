@@ -258,6 +258,148 @@ async fn defSynth(synthFun GraphFn, synthName String, tags [String]) String {
 	}
 }
 
+-- defSynth with specialised bodies. For a def with instantiation arguments
+-- (`arg` in the graph function), `sizes` lists argument tuples to build
+-- as well as the general body: each is the same graph function compiled with
+-- those numbers in place of the arguments, an ordinary def with every
+-- optimisation. The plugin holds them beside the general body, and newNode
+-- takes the one for its arguments if there is one:
+--
+--     lpfN defSynth("lpfN", [[1], [2]]) await;
+--     newNode("lpfN", 100, [2]);     -- the body built for 2
+--     newNode("lpfN", 101, [5]);     -- the general body
+--
+-- A def the general body does not compile yet is still built for the sizes
+-- listed (and its defaults); other sizes are then refused when a node is made.
+fn defSynth(synthFun GraphFn, synthName String, sizes [[Int]]) Future<String> =
+	defSynth(synthFun, synthName, sizes, [String]());
+
+async fn defSynth(synthFun GraphFn, synthName String, sizes [[Int]], tags [String]) String {
+	match (defSynthChecked(synthFun, synthName, sizes, tags) await) {
+		ok(cpp): {
+			if (cpp isEmpty) { println(synthName $ ": using the precompiled def."); }
+			else {
+				println("%^ compiled successfully (synthc, %^ sizes)." fmt(synthName, sizes length));
+				-- a def built for its listed sizes only says so in its first lines
+				for (line : cpp split("\n")) { if (line startsWith("// note: ")) { println(line substring(9, line length - 9)); } }
+			}
+			cpp
+		}
+		err(msg): { panic(msg); "" }
+	}
+}
+
+fn defSynthChecked(synthFun GraphFn, synthName String, sizes [[Int]]) Future<Result<String, String>> =
+	defSynthChecked(synthFun, synthName, sizes, [String]());
+
+async fn defSynthChecked(synthFun GraphFn, synthName String, sizes [[Int]], tags [String]) Result<String, String> {
+	let allTags = mergeSynthTags(tags, defaultSynthTags());
+	match (getEnv("TZPL_STATIC_PLUGIN_OUT")) {
+		Option.some(dir): {
+			let cpp = compileSizesToCpp(synthFun, synthName, sizes, allTags, true) try;
+			let path = dir $ "/" $ synthName $ "_static.cpp";
+			if (!writeFile(path, cpp)) {
+				return Result<String, String>.err("exporting " $ synthName $ ": cannot write " $ path);
+			}
+			return Result<String, String>.ok(cpp);
+		}
+		Option.none: {}
+	}
+	if (!compilerAvailable()) {
+		if (ae.hasSynthDef(synthName)) { return Result<String, String>.ok(""); }
+		return Result<String, String>.err(
+			"defSynth " $ synthName $ ": there is no C++ compiler on this platform and no "
+			$ "precompiled def of that name. Patch one from precompiled defs with defGraph (graphdef.x).");
+	}
+	let cpp = compileSizesToCpp(synthFun, synthName, sizes, allTags, false) try;
+	let err = writeCompileAndLoadAsync(synthName, cpp) await;
+	if (err length > 0) {
+		return Result<String, String>.err("compiling " $ synthName $ " (synthc) failed: " $ err);
+	}
+	Result<String, String>.ok(cpp)
+}
+
+-- The plugin source of a def with instantiation arguments: its general body
+-- and a specialised body for each tuple of `sizes`. ok(source), or err.
+fn compileSizesToCpp(synthFun GraphFn, name String, sizes [[Int]], tags [String],
+                     staticPlugin Bool) Result<String, String> {
+	let g = makeGraph(synthFun);
+	if (g.dimArgs isEmpty) {
+		return Result<String, String>.err("%^: sizes were listed, but the def takes no arguments (arg)" fmt(name));
+	}
+	var argNames [String] = [];
+	var defaults [Int] = [];
+	for (a : g.dimArgs) { argNames push!(a.name); defaults push!(a.init); }
+	var tuples [[Int]] = [];
+	for (t : sizes) {
+		if (t length != argNames length) {
+			return Result<String, String>.err("%^: the sizes %^ give %^ arguments; the def takes %^ (%^)"
+				fmt(name, t toString, t length, argNames length, argNames join(", ")));
+		}
+		for (x : t) {
+			if (x < 1) { return Result<String, String>.err("%^: the sizes %^: an argument must be at least 1" fmt(name, t toString)); }
+		}
+		if (!(tuples contains(t))) { tuples push!(t); }
+	}
+	-- the general body
+	let gname = name $ "_g";
+	let gctx = g importGraph(gname, true, tags) analyzeForCodegen;
+	if (gctx.errors length > 0) {
+		var msg = "error: " $ name $ " analysis:";
+		for (e : gctx.errors) { msg = msg $ "\n  " $ e; }
+		return Result<String, String>.err(msg);
+	}
+	var general [VariantCode] = [];
+	var note = "";
+	let gv = genVariant(gctx, gname, 4);
+	if (gv.src startsWith("error:")) {
+		-- not compiled yet: the def is its listed sizes and its defaults
+		note = "// note: %^ is built for the sizes listed only; other sizes are refused, because:\n" fmt(name);
+		for (line : gv.src split("\n") drop(1)) { note = note $ "// note: " $ line $ "\n"; }
+		if (!(tuples contains(defaults))) { tuples push!(defaults); }
+	} else {
+		general push!(gv);
+	}
+	var defaultIdx = NONE;
+	var k = 0;
+	while (k < tuples length) {
+		if (tuples[k] == defaults) { defaultIdx = k; }
+		k = k + 1;
+	}
+	-- the specialised bodies: the graph function run with the numbers written in
+	var vs [VariantCode] = [];
+	k = 0;
+	while (k < tuples length) {
+		let t = tuples[k];
+		let vname = "%^_v%^" fmt(name, k);
+		var `dimArgValues [Int] = t;
+		var `dimFixed Bool = true;
+		let ctx = makeGraph(synthFun) importGraph(vname, true, tags) analyzeForCodegen;
+		if (ctx.errors length > 0) {
+			var msg = "%^ at the sizes %^:" fmt(name, t toString);
+			for (e : ctx.errors) { msg = msg $ "\n  " $ e; }
+			return Result<String, String>.err(msg);
+		}
+		let v = genVariant(ctx, vname, 4);
+		if (v.src startsWith("error:")) { return Result<String, String>.err("%^ at the sizes %^: %^" fmt(name, t toString, v.src)); }
+		vs push!(v);
+		k = k + 1;
+	}
+	-- Only shapes may differ between the bodies.
+	let d = general isEmpty ? vs[defaultIdx] : general[0];
+	k = 0;
+	while (k < vs length) {
+		let v = vs[k];
+		if (v.sig != d.sig || v.hasBufs != d.hasBufs || v.hasBanks != d.hasBanks || v.voiced != d.voiced) {
+			return Result<String, String>.err(
+				"%^: at the sizes %^ the def's ports, buffers, sample banks or voicing differ in more than shape (a def's arguments may change port shapes only)"
+				fmt(name, tuples[k] toString));
+		}
+		k = k + 1;
+	}
+	Result<String, String>.ok(note $ genVariantPlugin(name, staticPlugin, argNames, tuples, defaultIdx, vs, general, defaults))
+}
+
 -- defSynth with strict recurrences: every recurrence (filters, phasors,
 -- envelopes) runs in its plain sample order instead of a block form, so the
 -- synth matches its per-sample definition exactly rather than within

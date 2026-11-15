@@ -33,12 +33,15 @@
 --
 -- Sizes. A def may take instantiation arguments (a channel count, a voice
 -- count: audio_engine's defArgs). Give an inner node its sizes with the *N
--- forms, each a constant, dim(4), or an argument of the graph def itself,
--- arg("chans", 2), which newNode("name", id, [8]) then sets per node:
+-- forms. A size is a Dim (dims.x), as in a synthdef: a constant, dim(4); an
+-- argument of the graph def itself, arg("chans", 2), which
+-- newNode("name", id, [8]) then sets per node; or arithmetic on them
+-- (n * 2, n // 2, lcm(n, m)):
 --
 --     defGraph("trem", fn() Void {
 --         let n = arg("chans", 2);
 --         ugenN("gainN", [n], [inlet("in"), lfo]) outlet;
+--         ugenN("pairSum", [n * 2], [inlet("wide")]) outlet;
 --     });
 --
 --   arg(name, init)               an argument of the graph def (default init)
@@ -49,7 +52,8 @@
 -- A node made without sizes has its def's defaults. Sizes change shapes,
 -- not the patch. Shapes are checked at the defaults when the graph is
 -- defined, and again for each node made (newNode fails if they no longer
--- fit).
+-- fit). A size that does not come to a whole number of at least 1 for a
+-- node's arguments (n // 2 at 3) refuses the node.
 --
 -- An input takes ONE source; sum with an explicit node, as in a synthdef.
 -- For a loop, make the node first and feed it afterwards:
@@ -61,6 +65,8 @@
 -- A graph def nests one level: `def` cannot itself be a graph def.
 
 import audio_engine.*;
+import dims.*;
+export dims.*;
 
 -- Something an input can be fed with: a node's output, a constant, or an
 -- inlet of the graph def.
@@ -71,11 +77,9 @@ struct G {
     vals [Float],    -- kind 1
 }
 
--- A size for an inner node: a constant, or an argument of the graph def.
-struct GSize {
-    isArg Bool,
-    v Int,           -- the constant, or the argument's index
-}
+-- A size for an inner node: a Dim (a constant, an argument of the graph
+-- def, or arithmetic on them).
+type GSize = Dim;
 
 -- A node of the graph being built.
 struct GNode {
@@ -94,8 +98,6 @@ var _inletSpecs = [Float]();
 var _outletNames = [String]();
 var _outlets = [Int]();
 var _errors = [String]();
-var _argNames = [String]();
-var _argInits = [Int]();
 var _nodeArgs = [Int]();
 
 fn _reset() Void {
@@ -109,8 +111,6 @@ fn _reset() Void {
     _outletNames clear!;
     _outlets clear!;
     _errors clear!;
-    _argNames clear!;
-    _argInits clear!;
     _nodeArgs clear!;
 }
 
@@ -137,23 +137,41 @@ fn inlet(name String) G = _addInlet(name, false, 0.0, 0.0, 0.0, 0);
 fn control(name String, lo Float, hi Float, init Float) G = _addInlet(name, true, lo, hi, init, 1);
 fn controlExp(name String, lo Float, hi Float, init Float) G = _addInlet(name, true, lo, hi, init, 2);
 
--- An argument of the graph def: a size, `init` when newNode gives none.
--- Declaring a name again returns the same argument.
-fn arg(name String, init Int) GSize {
-    _check();
-    var i = 0;
-    while (i < _argNames length) {
-        if (_argNames[i] == name) { return GSize { true, i }; }
-        i = i + 1;
-    }
-    if (init < 1) { _err("argument '" $ name $ "' needs a default of at least 1"); }
-    _argNames push!(name);
-    _argInits push!(init);
-    GSize { true, _argNames length - 1 }
-}
+-- `arg(name, init)`, an argument of the graph def, is dims.x's: a size,
+-- `init` when newNode gives none; the same name is the same argument.
 
 -- A constant size.
-fn dim(n Int) GSize = GSize { false, n };
+fn dim(n Int) Dim = n asDim;
+
+-- A size as the engine takes it: an expression in postfix order, (op, value)
+-- pairs (GraphDefDesc::ArgOp: 0 constant, 1 argument by index, 2 add,
+-- 3 multiply, 4 divide, 5 lcm).
+fn _sizeProg(d Dim, out [Int]) Void {
+    if (d.terms isEmpty) { out append!([0, 0]); return; }
+    var den = 1;
+    for (t : d.terms) { den = den // _gcdG(den, t.den) * t.den; }
+    var k = 0;
+    for (t : d.terms) {
+        out append!([0, t.num * (den // t.den)]);
+        for (at : t.atoms) {
+            if (at >= DIM_LCM_BASE) {
+                var first = true;
+                for (x : `dimLcms[at - DIM_LCM_BASE]) {
+                    _sizeProg(x, out);
+                    if (!first) { out append!([5, 0]); }
+                    first = false;
+                }
+            } else {
+                out append!([1, at]);
+            }
+            out append!([3, 0]);
+        }
+        if (k > 0) { out append!([2, 0]); }
+        k = k + 1;
+    }
+    if (den != 1) { out append!([0, den, 4, 0]); }
+}
+fn _gcdG(a Int, b Int) Int = b == 0 ? a : _gcdG(b, a % b);
 
 -- Add a node of def `def`, made with `sizes` (its def's instantiation
 -- arguments, in order; ones not given take their defaults).
@@ -164,7 +182,12 @@ fn nodeN(def String, sizes [GSize]) GNode {
     }
     if (!(sizes isEmpty)) {
         _nodeArgs append!([n.idx, sizes length]);
-        for (z : sizes) { _nodeArgs append!([z.isArg ? 1 : 0, z.v]); }
+        for (z : sizes) {
+            var prog [Int] = [];
+            _sizeProg(z, prog);
+            _nodeArgs append!([prog length // 2]);
+            _nodeArgs append!(prog);
+        }
     }
     n
 }
@@ -290,9 +313,20 @@ fn defGraph(name String, tags [String], build fn() Void) Bool {
         return false;
     }
     _reset();
+    -- the graph def's own arguments and sizes (dims.x)
+    var `dimArgs [DimArg] = [];
+    var `dimLcms [[Dim]] = [];
+    var `dimConds [DimCond] = [];
+    var `dimErrors [String] = [];
+    var `dimArgValues [Int] = [];
+    var `dimFixed Bool = false;
     _building = true;
     build();
     _building = false;
+    for (e : `dimErrors) { _err(e); }
+    var argNames [String] = [];
+    var argInits [Int] = [];
+    for (a : `dimArgs) { argNames push!(a.name); argInits push!(a.init); }
     if (!(_errors isEmpty)) {
         for (e : _errors) { println("defGraph '" $ name $ "': " $ e); }
         return false;
@@ -300,7 +334,7 @@ fn defGraph(name String, tags [String], build fn() Void) Bool {
     let err = defineGraphRaw(name, _nodes, _links, _valueAddrs, _valueData,
                              _inletNames, _inletDsts, _inletSpecs,
                              _outletNames, _outlets, tags,
-                             _argNames, _argInits, _nodeArgs);
+                             argNames, argInits, _nodeArgs);
     if (err != 0) {
         println("defGraph '" $ name $ "': " $ graphDefError());
         return false;

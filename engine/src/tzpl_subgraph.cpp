@@ -159,10 +159,52 @@ void freeGraphDef(Engine* e, GraphDef* g) {
 }
 
 // The arguments an inner node is made with, given the graph def's own.
-static std::vector<i64> innerArgs(std::vector<GraphDefDesc::ArgRef> const& refs, std::span<i64 const> outer) {
-    std::vector<i64> out;
-    for (GraphDefDesc::ArgRef const& r : refs) out.push_back(r.isRef ? outer[(usize)r.value] : r.value);
-    return out;
+// False if an expression does not come to an integer of at least 1.
+static bool evalArgExpr(std::vector<GraphDefDesc::ArgOp> const& expr, std::span<i64 const> outer, i64& out) {
+    using Op = GraphDefDesc::ArgOp;
+    const i64 limit = i64(1) << 40;
+    std::vector<i64> st;
+    for (Op const& o : expr) {
+        if (o.op == Op::Const) { st.push_back(o.v); continue; }
+        if (o.op == Op::Arg) { st.push_back(outer[(usize)o.v]); continue; }
+        i64 b = st.back(); st.pop_back();
+        i64 a = st.back();
+        i64 r = 0;
+        switch (o.op) {
+            case Op::Add: r = a + b; break;
+            case Op::Mul: r = a * b; break;
+            case Op::Div: if (b == 0 || a % b != 0) return false; r = a / b; break;
+            case Op::Lcm: if (a < 1 || b < 1) return false; r = a / std::gcd(a, b) * b; break;
+            default: return false;
+        }
+        if (r > limit || r < -limit) return false;
+        st.back() = r;
+    }
+    out = st.back();
+    return out >= 1;
+}
+
+// Is expr well formed over `numArgs` arguments (one value left, no underflow)?
+static bool validArgExpr(std::vector<GraphDefDesc::ArgOp> const& expr, usize numArgs) {
+    using Op = GraphDefDesc::ArgOp;
+    int depth = 0;
+    for (Op const& o : expr) {
+        if (o.op == Op::Const) { ++depth; }
+        else if (o.op == Op::Arg) { if (o.v < 0 || o.v >= (i64)numArgs) return false; ++depth; }
+        else if (o.op >= Op::Add && o.op <= Op::Lcm) { if (depth < 2) return false; --depth; }
+        else return false;
+    }
+    return depth == 1;
+}
+
+static bool innerArgs(std::vector<GraphDefDesc::ArgRef> const& refs, std::span<i64 const> outer, std::vector<i64>& out) {
+    out.clear();
+    for (GraphDefDesc::ArgRef const& r : refs) {
+        i64 v = r.isRef ? outer[(usize)r.value] : r.value;
+        if (!r.expr.empty() && !evalArgExpr(r.expr, outer, v)) return false;
+        out.push_back(v);
+    }
+    return true;
 }
 
 // One inner node's shape. A fixed-size voiced def's `voices` (which limits
@@ -181,7 +223,11 @@ tzpl_SErr graphShapes(GraphDef const& g, std::span<i64 const> args,
     std::vector<NodeShape>& inner = innerOut ? *innerOut : local;
     inner.assign(g.nodes.size(), NodeShape{});
     for (usize k = 0; k < g.nodes.size(); ++k) {
-        tzpl_SErr err = innerShape(g.nodes[k].def, innerArgs(g.nodes[k].args, args), inner[k]);
+        std::vector<i64> ia;
+        if (!innerArgs(g.nodes[k].args, args, ia))
+            return fail(errMsg, tzpl_errChanMismatch, std::format("a size of inner node '{}' is not a whole number of at least 1 for these arguments",
+                        g.nodes[k].def->info_.name));
+        tzpl_SErr err = innerShape(g.nodes[k].def, ia, inner[k]);
         if (err != tzpl_errNone)
             return fail(errMsg, err, std::format("inner node '{}' refuses its arguments", g.nodes[k].def->info_.name));
     }
@@ -248,9 +294,12 @@ tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& d, std::string* errMsg) {
     std::vector<std::vector<GraphDefDesc::ArgRef>> nodeArgs(numNodes);
     for (GraphDefDesc::NodeArgs const& na : d.nodeArgs) {
         if (na.node < 0 || na.node >= numNodes) return bad(tzpl_errNodeNotFound, std::format("arguments for node {}: no such node", na.node));
-        for (GraphDefDesc::ArgRef const& r : na.args)
-            if (r.isRef && (r.value < 0 || r.value >= (i64)d.args.size()))
+        for (GraphDefDesc::ArgRef const& r : na.args) {
+            if (r.expr.empty() && r.isRef && (r.value < 0 || r.value >= (i64)d.args.size()))
                 return bad(tzpl_errInternal, std::format("node {}: no graph def argument {}", na.node, r.value));
+            if (!r.expr.empty() && !validArgExpr(r.expr, d.args.size()))
+                return bad(tzpl_errInternal, std::format("node {}: a size expression is malformed", na.node));
+        }
         nodeArgs[na.node] = na.args;
     }
     // The inner ports at the default arguments: what the checks below, and
@@ -259,7 +308,10 @@ tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& d, std::string* errMsg) {
     for (int i = 0; i < numNodes; ++i) {
         NodeDefInfo const& info = defs[i]->info_;
         NodeShape sh;
-        tzpl_SErr err = innerShape(defs[i], innerArgs(nodeArgs[i], defaults), sh);
+        std::vector<i64> ia;
+        if (!innerArgs(nodeArgs[i], defaults, ia))
+            return bad(tzpl_errChanMismatch, std::format("node {}: a size of '{}' is not a whole number of at least 1 at the default arguments", i, d.nodes[i]));
+        tzpl_SErr err = innerShape(defs[i], ia, sh);
         if (err != tzpl_errNone)
             return bad(err, std::format("node {}: '{}' refuses its arguments{}", i, d.nodes[i],
                        sh.voices > 0 ? " (a fixed-size voiced def cannot be limited inside a graph def)" : ""));
