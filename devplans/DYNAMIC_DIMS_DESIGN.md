@@ -1,0 +1,310 @@
+# Design: dynamic dimensions in synthc (Tier 3)
+
+Tier 3 of `DYNAMIC_SHAPE_STUDY.md`: any dimension of any signal is either a number or a
+symbolic expression of the def's instantiation arguments, as a dimension in Eigen is fixed or
+`Dynamic`. One compiled def then runs at any sizes, with its state sized when the node is
+made. The ABI and engine side exist (`DYNAMIC_SHAPE_ABI.md`, steps 1 to 3). This document is
+the synthc side.
+
+## Status
+
+Design only; nothing here is built. Second version. The first proposed inferring dimensions
+from two stand-in runs and restricted a dynamic dimension to elementwise use. Both are
+dropped: dimensions are symbolic values in the front end, any number of them, with arithmetic,
+and the restrictions that came from not having that arithmetic are gone. What is left of the
+restrictions is an order of implementation, not a rule of the design.
+
+## What it looks like
+
+```
+-- n independent filters; in, freq and out are n wide
+fn lpfN() S {
+    let n = arg("chans", 2);
+    inlet(FLOAT32, n, "in") lpf(control("freq", espec(20.0, 20000.0, 1000.0), n)) outlet
+}
+
+-- the output has half the channels of the input: adjacent pairs summed
+fn pairSum() S {
+    let n = arg("chans", 2);
+    inlet(FLOAT32, n, "in") reshape([n // 2, 2 asDim]) sum(1) outlet
+}
+
+-- one input takes twice as many channels as the other
+fn ringPairs() S {
+    let n = arg("chans", 1);
+    inlet(FLOAT32, n * 2, "in") reshape([n, 2 asDim]) * inlet(FLOAT32, n, "mod") reshape([n, 1 asDim]) outlet
+}
+
+-- two arguments: an ins by outs matrix mixer
+fn matrixMix() S {
+    let i = arg("ins", 2);
+    let o = arg("outs", 2);
+    inlet(FLOAT32, [i, 1], "in") * control("gain", lspec(0.0, 1.0, 0.0), [i, o]) sum(0) outlet
+}
+
+-- voices by channels
+fn poly() S {
+    let c = arg("chans", 2);
+    voicer(arg("voices", 8), fn() S {
+        sinosc(noteParam("freq", espec(20.0, 20000.0, 440.0)) * control("ratio", lspec(0.5, 2.0, 1.0), c)) * gate()
+    }) sum(0) outlet
+}
+
+lpfN defSynth("lpfN") await;
+newNode("lpfN", 100, [5]);
+newNode("matrixMix", 101, ["ins": 6, "outs": 4]);
+```
+
+`arg(name, default)` is the word `graphdef.x` already uses for a graph def's argument. It
+returns a `Dim`. A list of dimensions is a `[Dim]`, so a number in one is coerced: `[n // 2, 2 asDim]`
+(`n // 2` is already a `Dim`).
+
+## `Dim`: a symbolic integer
+
+A `Dim` is a polynomial in atoms with rational coefficients, kept in a canonical form, so that
+two `Dim`s are the same size at every instantiation exactly when they are the same value.
+
+| | |
+|---|---|
+| Atom | An argument (`arg`), or an opaque derived size (an `lcm`, below) |
+| Term | A rational coefficient and a sorted list of atoms |
+| `Dim` | A sorted list of terms. A plain number is a `Dim` with one term and no atoms |
+
+Operators, overloaded for `Dim` with `Dim` and `Dim` with `Int`:
+
+| | Result | Condition recorded |
+|---|---|---|
+| `a + b`, `a * b` | Polynomial sum and product | None |
+| `a - b` | Polynomial difference | `a >= b`, unless it is known |
+| `a // k` | Coefficients divided by k | `k` divides `a`, unless every coefficient already divides |
+| `a // b` | Polynomial quotient when exact | Refused when not exact |
+| `lcm(a, b)` | Simplified if it can be, else an `lcm` atom | None |
+| `a == b` | Structural: are they the same size always | None |
+
+- **Conditions** are the def's constraints on its arguments ("`chans` is even", "`ins` is at
+  least 2"). They are collected while the graph is built, deduplicated, and compiled into the
+  plugin's `shapes` function, which already exists to validate arguments. `newNode` with
+  arguments that break one is refused with the engine's existing error path.
+- **A `Dim` of numbers only is a number.** Every operation folds. A graph with no `arg` goes
+  through exactly today's code and must produce today's C++ byte for byte.
+- **Asking for the number** (`n value`, needed to build a list of n nodes or to loop n times in
+  Tzopilotl) succeeds for a number and fails for a symbolic `Dim` with a message naming the
+  argument. This is the structural limit the study describes (the number of nodes in a graph
+  cannot depend on an argument); Eigen has the same one. A def that hits it can still be
+  built for listed sizes, as `defSynthArgs` does now.
+- **The size as a signal:** `n sig` is a node whose value is the dimension, set when the node
+  is made. `x sum / n sig` is a mean over a dynamic axis.
+- `Shape.dims` holds `Dim`s. `AsShape` gains `[Dim]`; functions that take a count take
+  `Int | Dim`. About 60 library functions take a count (`white(chans)` and the like) and
+  nearly all pass it straight to `chansShape`, so the change to them is the parameter type.
+
+## Shape rules with symbolic dimensions
+
+Every shape rule in `types.x` is arithmetic on dimensions, so every one has a symbolic form.
+
+| Operation | Result dimension | Conditions |
+|---|---|---|
+| Elementwise (unary, binary, compare, select, cast) | Broadcast, per axis (next section) | See below |
+| `reduce`, `scan` along an axis | The axis goes away, or stays | None |
+| `at`, `put` along an axis | The axis goes away; the index wraps at the run-time size | None |
+| `take(k)`, `drop(k)`, `slice(off, len)` | `k`, `n - k`, `len` | `n >= k`, `n >= off + len` |
+| `stride(k)` | `n // k` | `k` divides `n` |
+| `stutter(k)`, `ncyc(k)` | `n * k` | None |
+| `rotate`, `reverse`, `permute` | The same dimensions, reordered for `permute` | None |
+| `reshape(dims)` | `dims`; a `-1` entry is `chans // known` | The products are equal; decided symbolically, else a condition |
+| `join` along an axis | The sum of the inputs' sizes | The other axes agree |
+| `stack` | A new axis of the number of inputs | The inputs agree |
+| `voicer(v, body)` | `v` in front of the body's shape | None |
+| Delays, random sources, inputs, constants | As declared | None |
+
+The arguments `k`, `off`, `len` may themselves be `Dim`s: `x take(n // 2)`.
+
+What a dynamic axis cannot do is hold a list of per-channel constants written out in the graph
+(`[1.0, 1.01] vec` has two elements). It can be broadcast against one.
+
+## Broadcasting
+
+Today's rule is the least common multiple per axis: 2 channels against 3 gives 6. Two choices
+for a symbolic dimension; both are implementable, and both come down to one more integer held
+in the instance.
+
+| | Result of `a` against `b` | At `newNode` |
+|---|---|---|
+| **lcm, as now** | `lcm(a, b)` | Never fails (short of the channel limit) |
+| **Sub-multiple** | The larger; one must divide the other | Refused if neither divides the other |
+
+Either way it simplifies when it can be known: equal sizes, a size of 1, or one side a known
+multiple of the other (`n` against `2 * n`). Otherwise the result is an `lcm` atom, which is
+an ordinary `Dim` and can be used in further arithmetic. For `[1.0, 1.01] vec` against `n`:
+
+| `n` | lcm rule | Sub-multiple rule |
+|---|---|---|
+| 1 | 2 channels | 2 channels |
+| 2, 4, 6 | `n` channels | `n` channels |
+| 3 | 6 channels | Refused |
+
+Decided: the sub-multiple rule for symbolic dimensions. A node whose width is 6 because 3
+was asked for is more likely a mistake than an intention, and with a fixed def the author sees
+that shape when writing it, while here it would appear only at some instantiations. Fixed
+dimensions keep lcm, so no existing def changes.
+
+An author who knows the relation can state it and get a plain dimension with no `lcm` atom:
+take `arg("pairs", 1)` and use `pairs * 2`, or declare `n multipleOf(2)`, which records the
+condition once and lets `lcm(n, 2)` simplify to `n`.
+
+## One channel
+
+A dimension of 1 broadcasts the same whether the signal is a row of one or a scalar, and the
+engine's connection rule (`broadcastsTo` in `shared/tzpl_shape.hpp`) compares dimensions only,
+not rank. So nothing in the design depends on it. A port with a symbolic dimension reports
+that axis at every size, 1 included, from every body.
+
+## What the general body is
+
+One body for all argument values. Every distinct symbolic `Dim` that the code needs becomes an
+integer in the instance, computed once from the arguments.
+
+**Instance and allocation**
+
+- `<name>_shapes(args, ins, outs)`: checks the conditions and the resource limit, writes each
+  port's dimensions. It exists today for the voice count.
+- `<name>_allocArgs`: evaluates each needed `Dim` into a field (`d0`, `d1`, ...), and each
+  needed channel count (a product of dimensions) into a pair: the count `c`, and `cp`, the
+  count rounded up to a multiple of 4.
+- **All state sized by a symbolic dimension is allocated here**, not in the struct: recurrence
+  and delay state, random-generator state, parameter-group version arrays, block buffers,
+  voice state. Arrays that are locals of `process` today become scratch members. Step 3 does
+  all of this for the voice count; the mechanism is general, and the voice count becomes one
+  argument among others.
+- One block, with members as offsets into it, keeps a node's state contiguous. Step 3 uses
+  one allocation per member; which is faster is a measurement.
+
+**Loops**
+
+- A loop over `c` channels runs `for (i = 0; i < cp; i += 4)` over vector operations, with no
+  tail. The padding lanes compute on zeros and are not read.
+- Padding is on the flattened count, not per axis, so a `{voices, chans}` signal pads once and
+  row-major indexing by axis is undisturbed.
+- Anything that faces the host runs to `c`: port channels, the parameter-group scan, gather
+  and scatter.
+- Direct port access: a fixed def reads `r_in0[i][bi]` through the port's channel-pointer
+  table. Proposal: the instance holds its own table of `cp` pointers for such a port, the
+  first `c` copied from the port at each `process`, the rest pointing at a zero block (inputs)
+  or a scratch block (outputs). No samples are copied.
+
+**Indexing by axis**
+
+- Operations that work along an axis (`reduce`, `scan`, `at`, `put`, `take`, `rotate`, a
+  broadcast between different shapes) use strides computed from the `d` fields in place of
+  literal strides.
+- A broadcast from a narrower operand is one of: nothing (same `Dim`), a value hoisted out of
+  the loop (size 1), or an index table filled in `allocArgs` (anything else). Today's fixed
+  code already has the table form (`bmap`), written out as a literal.
+- Reductions take run-time sizes (`reduce_rows_n` exists from step 3).
+
+**Where a count picks the form of the code today**
+
+The study lists these. With `Dim` the rule at each is: a number takes today's choice, a
+symbol takes the general one.
+
+| Decision | For a symbolic dimension |
+|---|---|
+| Loop form | Vector loop over `cp` |
+| Recurrence block forms (scan and state-space, 1 to 3 channels) | The per-channel form. The block forms stay in specialised bodies. |
+| Flat or per-voice-struct voice layout | Flat arrays indexed `voice * chans + c` with run-time `chans` |
+| Loop merging and cuts | Loops over the same `Dim` merge. Different `Dim`s do not. |
+| Constants materialised per channel | A fill at `init` |
+| Unrolled per-channel initialisation | A loop |
+| Template arguments (`reduce_rows<R, C>`, `scan_at<S>`) | Run-time variants |
+
+**Specialised bodies**
+
+A tuple of argument values compiled with the numbers substituted: `arg` returns a number, the
+`Dim`s fold, and the body is an ordinary fixed def with every optimisation. The plugin holds
+them beside the general body and `newNode` picks (`genVariantPlugin`, step 1 and 3).
+
+- For a general def the author lists the tuples, as now.
+- The ugen library lists 1 and 2 for the math operators and common ugens.
+
+## Two findings from today's generated code
+
+**1. For a fixed count that is not a power of two, the count appears only as literals.** The
+same seven graphs compiled at 11 and at 13 channels differ in: state array sizes, version
+array sizes, block-buffer row strides, loop bounds, local copies of state, unrolled
+initialisation, template arguments, and port shapes. So the general body does not need new
+kinds of code for elementwise graphs; it needs those places to take a field.
+
+**2. Vector operations over channels are used only at power-of-two counts.** The width rule
+(`_simdWidthForCount`) accepts any multiple of 4, but `_loopHasSimdDisqualifier` then rejects
+every count that is not a power of two, because the vector forms index with power-of-two
+masks. That is left from block-engine milestone 4, which made shapes exact and kept the vector
+forms as they were. Nothing rounds up. ns a sample per channel, best of 3:
+
+| channels | 3 | 4 | 5 | 8 | 11 | 12 | 13 | 16 | 20 |
+|---|---|---|---|---|---|---|---|---|---|
+| lpf | 0.40 | 0.66 | 0.81 | 0.34 | 0.64 | 0.26 | 0.94 | 0.21 | 0.27 |
+| sinosc | 2.26 | 0.87 | 2.19 | 0.57 | 2.19 | 2.38 | 2.19 | 0.54 | 2.52 |
+| tanh shaper | 1.57 | 0.85 | 1.67 | 0.85 | 1.58 | 1.66 | 1.61 | 0.85 | 1.66 |
+
+Any multiple of 4 should take the vector loop, and any other count above 2 should be rounded
+up to one. That is worth doing for fixed defs by itself and is the loop the general body
+needs, so it comes first.
+
+## Order of work
+
+Each step leaves the tree working and is tested alone. A symbolic dimension reaching code that
+has not been converted yet is refused at definition with a message naming the operation and
+the node; it never produces wrong code. That list of refusals shrinks step by step.
+
+| | What | Test |
+|---|---|---|
+| 0 | Vector loops over channels at any count: multiples of 4 directly, others rounded up, padded lanes, the pointer-table proposal. Fixed defs only. | `forms_equiv` against the serial form; the timing table above at 3, 5, 11, 12, 13, 20 |
+| 1 | `Dim` in the front end: the type, its arithmetic and canonical form, conditions, `arg`, `Shape` of `Dim`s, `Int | Dim` in the libraries. Numbers only reach synthc. | Unit tests of the algebra in `lang/tests`; the corpus C++ byte-identical |
+| 2 | `Dim` through synthc: `ctx.shape` and `ctx.chans` symbolic, every shape rule in the table above, the conditions, the refusal of unconverted code. No general body yet. | The analysis dump shows symbolic shapes and conditions for a new corpus file; corpus C++ byte-identical |
+| 3 | General body, elementwise: storage in `allocArgs`, the loop of step 0 with `cp`, broadcasts, `shapes` with conditions. Any number of arguments, on any axes. | General body against the same sizes compiled in (`forms_equiv`), at 1, 2, 3, 4, 5, 8, 12 and at pairs of sizes; a render test |
+| 4 | State: recurrences, delays, random sources, parameter groups | Filters, oscillators, combs; the timing table, general against fixed |
+| 5 | `defSynth` builds it; specialised bodies; static plugin export; a graph def passing arguments through | `static_plugins_e2e`; the ugen library can start |
+| 6 | Along an axis: `reduce`, `scan`, `at`, `put`, then `take` / `drop` / `slice` / `stride` / `stutter` / `rotate` / `reverse` / `permute` / `reshape` / `join` | The corpus's shape-operation graphs, rewritten with an argument |
+| 7 | The voice count as an ordinary `Dim`; voices by channels; step 3's stand-in runs removed | `run_dyn_voices_test.sh` unchanged in what it checks |
+| 8 | Control flow (`if_`, `for_`, `pause`) and `spectralChain` over symbolic widths | Their corpus graphs with an argument |
+
+By a grep, about 300 lines in synthc read a channel count or a dimension as a number, 217 of
+them in `codegen.x`. Step 2 turns each into either a symbolic use or a guarded request for the number,
+which is where the refusals come from. That step is the bulk of the mechanical work; steps 3,
+4 and 6 are where the code generation is new.
+
+## Engine and ABI
+
+No ABI change is expected: `loadArgDefs`, `shapes` and `alloc` with arguments carry all of it.
+
+One addition on the graph def side: an inner node's argument is today a number or one of the
+graph def's arguments (`GSize` in `graphdef.x`). With `Dim` it should be any expression of
+them (an inner node of `2 * n` channels), evaluated by `graphShapes`. That is a small engine
+change and belongs with step 5.
+
+## Decisions
+
+1. **Broadcasting a symbolic dimension:** sub-multiple. Fixed dimensions keep lcm.
+2. **Where `arg` lives:** `arg(name, default)` inside the graph function with plain
+   `defSynth`, matching `graphdef.x`. The specialised tuples are an optional argument to
+   `defSynth`.
+3. **Mixed lists:** a list of dimensions is a `[Dim]` and a number in it is coerced with
+   `asDim`: `[n // 2, 2 asDim]`.
+4. **Errors at instantiation are acceptable** where a relation between dimensions cannot be
+   decided at definition.
+
+## Not verified
+
+- That padded vector loops reach the power-of-two times at other counts (step 0 measures).
+- The cost of a run-time bound and run-time strides against literals (steps 3, 4, 6 measure).
+- That operator overloading and the `Int | Dim` constraint carry the surface as written, in
+  particular defaulted count parameters (`white(chans = 1)`). Step 1 finds out early.
+- That random sources give channel c the same stream at every size, which comparing the
+  general body with a fixed one needs.
+- That the canonical form decides every equality the shape rules ask for once `lcm` atoms and
+  differences are in play. The error is one-sided. "Same" is always right. "Different" can be
+  wrong, when two forms are equal at every instantiation the conditions allow but not as
+  polynomials (`lcm(n, 2)` and `n` when `n` is even and that was not declared). So a rule that
+  needs two sizes equal and cannot show it records the equality as a condition and does not
+  refuse. Nothing valid is refused and no wrong code is produced; the cost is that a def which
+  can never be instantiated, or only at some sizes, is found at `newNode`, not at definition.
