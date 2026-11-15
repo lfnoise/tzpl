@@ -27,7 +27,7 @@ fn show(name String, f GraphFn) Void {
 	}
 	for (c : g.dimConds) { println("  cond: " $ c toString); }
 	let cpp = compileToCpp(g, name);
-	println(cpp startsWith("error:") ? cpp : "compiled, %^ lines" fmt((cpp split("\n")) length));
+	println(cpp startsWith("error:") ? cpp : "compiled");
 }
 
 show("lpfN", fn() S {

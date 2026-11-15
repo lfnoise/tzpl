@@ -8,11 +8,12 @@ the synthc side.
 
 ## Status
 
-Steps 0 to 3 are built: vector loops at any channel count for fixed defs; `Dim` in the
-front end; symbolic sizes through synthc's analysis; and the general body for elementwise
-graphs, which plain `defSynth` builds and the engine plays at any arguments. State (delays,
-recurrences, random draws), reductions and the operations along an axis are still refused
-for a size that depends on an argument. The rest is design.
+Steps 0 to 4 are built: vector loops at any channel count for fixed defs; `Dim` in the
+front end; symbolic sizes through synthc's analysis; and the general body, which plain
+`defSynth` builds and the engine plays at any arguments, for elementwise graphs and for
+state (delays, recurrences, random draws). Reductions, the operations along an axis, buffers,
+control flow and voicers are still refused for a size that depends on an argument. The rest
+is design.
 Second version. The first proposed inferring dimensions
 from two stand-in runs and restricted a dynamic dimension to elementwise use. Both are
 dropped: dimensions are symbolic values in the front end, any number of them, with arithmetic,
@@ -408,6 +409,88 @@ listed in stack maps as an object and the collector traced an integer
 (`lang/tests/gc/for_index_stale_reg_type.x`). `TZPL_PANIC_STACK=1` prints the VM call stack
 on a `panic`.
 
+## Step 4 as built
+
+State sized by an argument: delays of every kind, and with them the recurrences (filters,
+phases, lags), and random draws. The effects library's `tremolo`, `vibrato`, `flanger`,
+`phaser`, `chorus`, `echo`, `diffuser`, `distortion`, `lofi`, `pitchShift`, `dampcomb` and
+`wah` compile over a symbolic width as they are.
+
+- **Delay state is instance memory of the padded count**, allocated in `_allocArgs`:
+  - one sample: `T* d` of one value a channel;
+  - a ring of fixed length read at fixed times: one block, tap-major,
+    `d[tap * padded + channel]`, so a tap's channels are one vector load;
+  - a ring of fixed length with variable-time reads: `T (*d)[length]`, a ring a channel;
+  - a ring of run-time length (`maxDelay`): `T** d`, a pointer a channel, the rings
+    allocated in `init`. The padding lanes share one more ring, as in step 0.
+- **Reads and writes** in a symbolic loop go through `_symDelayFixRead`, `_symDelayVarRead`
+  and `_symDelayWrite`: a vector load or store where the delay has the loop's count, lanes
+  through the channel table or a constant modulus where it is narrower. A delay of a
+  fixed count read in a loop over an argument keeps its fixed storage.
+- **Initial values** are written by a loop in `init`; a value narrower than the delay
+  broadcasts into it as an operand does.
+- **A delay written a block at a time** (a pure delay with interpolated reads) has its write
+  pass as a loop over the channels.
+- **Recurrences take the per-channel form.** The block forms (scan, state-space) stay with
+  fixed counts of 1 to 3, as designed.
+- **Random draws** needed nothing: a loop with one is serial to the count, one generator for
+  the node, the same draws in the same order as the fixed def.
+- **The refusal is tighter.** Every node computed in a loop over a symbolic count must be of
+  a kind the general body generates, whatever its own count, and an elementwise node with a
+  symbolic input must have a symbolic count itself.
+
+A fault in fixed code turned up and is fixed: a delay's initial value narrower than the
+delay (`d init(1, [0.7, -0.3] vec)` on 6 channels) was read past its end. No graph in the
+corpus had one; the corpus C++ is byte-identical.
+
+ns per sample for the whole def, general body against the same def with the size written in
+(best of 3):
+
+| channels | 1 | 2 | 4 | 5 | 8 | 12 | 13 |
+|---|---|---|---|---|---|---|---|
+| `lpf`, a frequency a channel, general | 2.7 | 2.9 | 3.1 | 3.5 | 3.6 | 4.9 | 6.6 |
+| `lpf`, fixed | 0.4 | 0.8 | 2.6 | 2.9 | 2.6 | 3.1 | 3.3 |
+| `sinosc`, general | 4.8 | 5.1 | 5.2 | 5.7 | 5.8 | 7.0 | 8.9 |
+| `sinosc`, fixed | 1.2 | 4.8 | 3.6 | 4.5 | 4.5 | 6.6 | 8.5 |
+| one-sample recurrence into `tanh`, general | 3.6 | 3.7 | 3.9 | 7.0 | 7.2 | 10.5 | 13.8 |
+| one-sample recurrence into `tanh`, fixed | 0.9 | 1.8 | 3.6 | 6.8 | 6.9 | 10.5 | 13.9 |
+| `combl` (interpolated ring), general | 11.7 | 11.5 | 4.7 | 12.7 | 8.4 | 22.6 | 39.2 |
+| `combl`, fixed | 0.8 | 1.5 | 3.8 | 12.0 | 8.1 | 24.3 | 40.3 |
+| `echo`, general | 2.4 | 2.7 | 2.9 | 5.7 | 7.2 | 22.2 | 41.0 |
+| `echo`, fixed | 0.6 | 1.4 | 2.3 | 5.5 | 8.8 | 28.8 | 54.8 |
+| 3-tap FIR (fixed ring), general | 2.0 | 2.2 | 2.3 | 3.5 | 3.6 | 5.1 | 6.4 |
+| 3-tap FIR, fixed | 0.9 | 1.4 | 0.6 | 1.1 | 1.2 | 3.5 | 4.5 |
+| `white`, general | 1.2 | 2.4 | 4.7 | 5.9 | 9.3 | 13.8 | 15.0 |
+| `white`, fixed | 1.1 | 2.2 | 4.9 | 5.6 | 8.3 | 12.3 | 14.3 |
+
+- **Where a sample costs real work the general body is at the fixed code's speed** from 4
+  channels up (the `tanh` recurrence, `sinosc`, interpolated delays, noise), and faster for `echo`
+  at 8 and more.
+- **A cheap recurrence is up to 2 times slower at 12 and more channels** (`lpf`: 6.6 against
+  3.3 at 13). Two causes, measured by hand on the generated code:
+  - its state goes through memory every sample, where the fixed code keeps up to 16
+    channels of it in registers. With the state of 16 channels at a time in locals (a
+    lambda templated on the number of vectors, run a block at a time for each 16) the same
+    body ran at 4.5 to 5.2;
+  - the rest is the ports moved through block buffers, as for the trivial graphs of step 3.
+  Not built; it is the first item of step 9.
+- **At 1 and 2 channels** the padded vector costs most where the work is an interpolating
+  kernel a lane (`combl`: 11.7 against 0.8). The specialised bodies for 1 and 2 (step 5)
+  are for this.
+- **A fixed ring read at fixed times is 1.5 to 3 times slower:** the fixed code keeps a
+  short ring in locals.
+
+Still refused for a symbolic size, with the step that takes them: reductions and the
+operations along an axis (6), so `compressor`, `limiter`, `reverb` and the other effects
+that sum or take a maximum over channels; control flow (8), so `lfnoise0/1/3`; voicers (7);
+buffers and sample banks, whose reads have a fixed channel count of their own and are in no
+step yet. `pink(n)` builds a generator a channel, so its node count depends on the size and
+it cannot take an argument as written.
+
+Tests: `synthc_dump/dims.x` has eleven more defs with state (30 general bodies in all), which
+`run_dim_bodies_test.sh` compares with the fixed defs at the nine tuples;
+`run_dim_args_test.sh` plays a def whose state is a held pair of values through the engine.
+
 ## Order of work
 
 Each step leaves the tree working and is tested alone. A symbolic dimension reaching code that
@@ -420,16 +503,52 @@ the node; it never produces wrong code. That list of refusals shrinks step by st
 | 1 | **Done.** `Dim` in the front end: the type, its arithmetic and canonical form, conditions, `arg`, `Shape` of `Dim`s, `Int | Dim` in the libraries. Numbers only reach synthc. | Unit tests of the algebra in `lang/tests`; the corpus C++ byte-identical |
 | 2 | **Done.** `Dim` through synthc: `ctx.shape` and `ctx.chans` symbolic, every shape rule in the table above, the conditions, the refusal of unconverted code. No general body yet. | The analysis dump shows symbolic shapes and conditions for a new corpus file; corpus C++ byte-identical |
 | 3 | **Done.** General body, elementwise: storage in `allocArgs`, the loop of step 0 with `cp`, broadcasts, `shapes` with conditions. Any number of arguments, on any axes. | General body against the same sizes compiled in (`forms_equiv`), at 1, 2, 3, 4, 5, 8, 12 and at pairs of sizes; a render test |
-| 4 | State: recurrences, delays, random sources, parameter groups | Filters, oscillators, combs; the timing table, general against fixed |
+| 4 | **Done.** State: recurrences, delays, random sources, parameter groups | Filters, oscillators, combs; the timing table, general against fixed |
 | 5 | `defSynth` builds it; specialised bodies; static plugin export; a graph def passing arguments through | `static_plugins_e2e`; the ugen library can start |
 | 6 | Along an axis: `reduce`, `scan`, `at`, `put`, then `take` / `drop` / `slice` / `stride` / `stutter` / `rotate` / `reverse` / `permute` / `reshape` / `join` | The corpus's shape-operation graphs, rewritten with an argument |
 | 7 | The voice count as an ordinary `Dim`; voices by channels; step 3's stand-in runs removed | `run_dyn_voices_test.sh` unchanged in what it checks |
 | 8 | Control flow (`if_`, `for_`, `pause`) and `spectralChain` over symbolic widths | Their corpus graphs with an argument |
+| 9 | Follow-on performance of the general body (see "Step 9: performance to revisit") | The timing tables of steps 3 and 4, general against fixed |
 
 By a grep, about 300 lines in synthc read a channel count or a dimension as a number, 217 of
 them in `codegen.x`. Step 2 turns each into either a symbolic use or a guarded request for the number,
 which is where the refusals come from. That step is the bulk of the mechanical work; steps 3,
 4 and 6 are where the code generation is new.
+
+## Step 9: performance to revisit
+
+Not scheduled; collected here from the measurements of steps 3 and 4 so they are not lost.
+Each is a change to how a region of the general body is generated, not to what it computes.
+
+- **State of N channels in locals within a loop.** A cheap recurrence (`lpf`) is up to 2
+  times slower than fixed code at 12 and more channels, because one-sample state goes
+  through memory every sample; the fixed code holds up to 16 channels of it in registers.
+  The remedy tried by hand: the region's body as a lambda templated on a number of vectors
+  `NV` (1 to 4), taking a first channel `g`. It loads the state of channels
+  `[g, g + 4 * NV)` into local arrays `l_d<k>[NV]`, runs the whole block with the channel
+  loop as `for (i = g; i < g + 4 * NV; i += 4)` and state read as `l_d<k>[(i - g) >> 2]`,
+  and stores the state back. The caller runs `NV = 4` for each 16 channels and one call of
+  `NV` 1 to 3 for the rest. `NV` is a constant in each instance, so the arrays become
+  registers, and the recurrences of the 4 vectors overlap as they do in fixed code.
+  Measured on `lpf` at 13 channels: 6.6 ns to between 4.5 and 5.2 (fixed: 3.3).
+  - It applies to a region whose loops all run over the same symbolic count, as vectors,
+    and whose delays are one-sample delays of that count. A ring in the region needs a
+    local copy of its write position for each call, added once after the calls.
+  - Not the simpler interchange (one vector of channels at a time over the block): that
+    puts state in registers but runs the vectors' recurrences one after another, which
+    the voice-group form's cost table already shows losing for short recurrences.
+  - Step 7 has the same shape of problem: per-voice state sized by a run-time count.
+- **Ports without block buffers.** The rest of the `lpf` gap, and the 2 to 3 times of a
+  graph with almost no work (step 3), is ports moved through row buffers of the whole
+  block. Fixed code transposes 4 samples at a time into rows on the stack
+  (`portToRows4`), or reads ports in place. The general body could do the same with a
+  pointer table of the padded count in the instance (the real channels from the port, the
+  rest at a zero or scratch block, as step 0 does for fixed padded counts).
+- **A short ring of fixed length in locals.** A 3-tap FIR is 1.5 to 4 times slower: fixed
+  code copies a ring of up to 8 samples and 16 channels into locals for the block.
+- **Lanes of padding that cost a kernel.** At 1 and 2 channels an interpolated delay read
+  pays for 4 lanes. The specialised bodies of step 5 cover 1 and 2; 3, 5, 6 and 7 still
+  pay for one to three lanes they do not use.
 
 ## Engine and ABI
 

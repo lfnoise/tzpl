@@ -6,14 +6,15 @@
 # scripts/dim_args_check.x prints PASS/FAIL for the definition and
 # introspection checks and sets up a render: a 1 channel node (0.05 to both
 # outputs) and a 2 channel node (0.1, 0.3) of "gainD", and a 2 channel node
-# of "pairD" (0.01, 0.04); nodes of 5, 13, 6, 4x5 and 2x7 channels run
-# beside them.
+# of "pairD" (0.01, 0.04), and a 2 channel node of "holdD", whose state
+# holds (0.02, 0.03); nodes of 5, 13, 6, 4x5 and 2x7 channels run beside
+# them.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${TZPL_BUILD_DIR:-$ROOT/build}/app/tzpl_app"
 SCRIPTS="$ROOT/integration-tests/scripts"
 MODS=(-I "$ROOT/lang/modules" -I "$ROOT/bridge/modules")
-EXPECTED=17
+EXPECTED=19
 
 [ -x "$APP" ] || { echo "tzpl_app not built at $APP"; exit 1; }
 
@@ -55,10 +56,10 @@ def check(text, cond):
         failures += 1
 
 check('render is long enough (%d frames)' % (len(frames) // ch), len(frames) // ch > 2048)
-for c, want in ((0, 0.16), (1, 0.39)):
+for c, want in ((0, 0.18), (1, 0.42)):
     sig = frames[c::ch][2048:]
     lo, hi = min(sig), max(sig)
-    check('ch %d: DC %.2f from the 1 and 2 channel gainD nodes and the pairD node (min %.7f max %.7f)' % (c, want, lo, hi),
+    check('ch %d: DC %.2f from the gainD, pairD and holdD nodes (min %.7f max %.7f)' % (c, want, lo, hi),
           abs(lo - want) < 1e-6 and abs(hi - want) < 1e-6)
 sys.exit(1 if failures else 0)
 PY

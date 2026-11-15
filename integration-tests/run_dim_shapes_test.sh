@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Symbolic dimensions in the front end (devplans/DYNAMIC_DIMS_DESIGN.md step 1):
 # graphs built with `arg` carry symbolic shapes, their arguments and the
-# recorded conditions; synthc refuses them for now, and a graph of numbers
-# compiles as before. Output against scripts/dim_shapes_check.expected.
+# recorded conditions; synthc compiles them or says what it does not compile
+# yet, and a graph of numbers compiles as before. Output against scripts/dim_shapes_check.expected.
 #   bash integration-tests/run_dim_shapes_test.sh [--update]
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

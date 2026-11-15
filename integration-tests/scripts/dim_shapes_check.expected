@@ -2,46 +2,42 @@
 args: chans = 2
   inlet in: chans
   inlet freq: chans
-error: lpfN:
-  delay_fix_read(1) over a size that depends on an argument is not compiled yet
-  delay_write over a size that depends on an argument is not compiled yet
+compiled
 == pairs
 args: chans = 2
   inlet in: chans/2 x 2
   inlet gain: chans/2 x 1
   cond: 2 divides chans
-compiled, 199 lines
+compiled
 == matrixMix
 args: ins = 2, outs = 2
   inlet m: outs x ins
   random: ins
-error: matrixMix:
-  birand over a size that depends on an argument is not compiled yet
+compiled
 == noiseN
 args: chans = 2
   random: chans
-error: noiseN:
-  birand over a size that depends on an argument is not compiled yet
+compiled
 == stereoPairs
 args: chans = 2
   inlet gain: lcm(2, chans)
   inlet in: chans
-compiled, 197 lines
+compiled
 == evenPairs
 args: chans = 2
   inlet in: chans
   cond: 2 divides chans
-compiled, 162 lines
+compiled
 == either
 args: a = 2, b = 2
   inlet in: lcm(a, b)
-compiled, 160 lines
+compiled
 == fixed
 args: 
   random: 3
-compiled, 121 lines
+compiled
 == folded
 args: 
   random: 4
   inlet in: 2x2
-compiled, 153 lines
+compiled

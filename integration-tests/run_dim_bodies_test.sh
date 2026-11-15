@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The general body of a def with instantiation arguments against the same
-# def with the sizes written in (devplans/DYNAMIC_DIMS_DESIGN.md, step 3).
+# def with the sizes written in (devplans/DYNAMIC_DIMS_DESIGN.md, steps 3 and 4).
 #
 # For each argument tuple, every def of synthc_dump/dims.x that the general
 # body compiles is built twice: its general body with the tuple as its
@@ -17,7 +17,7 @@ APP="${TZPL_BUILD_DIR:-$ROOT/build}/app/tzpl_app"
 DRV="${TZPL_BUILD_DIR:-$ROOT/build}/integration-tests/forms_equiv"
 MODS=(-I "$ROOT/lang/modules" -I "$ROOT/bridge/modules" -I "$ROOT/examples")
 SRC="$ROOT/integration-tests/synthc_dump/dims.x"
-MIN=10    # general bodies expected at a tuple that breaks no condition
+MIN=30    # general bodies expected at a tuple that breaks no condition
 
 [ -x "$APP" ] || { echo "tzpl_app not built at $APP"; exit 1; }
 [ -x "$DRV" ] || { echo "forms_equiv not built at $DRV"; exit 1; }

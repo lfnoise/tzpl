@@ -2,16 +2,18 @@
 -- known until a node is made. The analysis runs on symbolic sizes: the dump
 -- shows each def's arguments, the conditions its sizes recorded (COND), and
 -- symbolic shapes on ports, nodes, loops and delays.
--- Code: the elementwise ones compile to a general body, which
--- run_dim_bodies_test.sh compares with the same def at sizes written in
--- (modes compilesym and compile with SYNTHC_ARGS). The plain compiling
--- modes of the corpus pass over all of them.
--- (devplans/DYNAMIC_DIMS_DESIGN.md, steps 2 and 3.)
+-- Code: the elementwise ones and those with state (delays, recurrences,
+-- random draws) compile to a general body, which run_dim_bodies_test.sh
+-- compares with the same def at sizes written in (modes compilesym and
+-- compile with SYNTHC_ARGS). The plain compiling modes of the corpus pass
+-- over all of them.
+-- (devplans/DYNAMIC_DIMS_DESIGN.md, steps 2 to 4.)
 
 import synthdef.*;
 import synthc.compile.*;
 import common_ugens.*;
 import filters.*;
+import effects.*;
 
 fn fspec() ControlSpec = espec(20.0, 20000.0, 440.0);
 fn dspec() ControlSpec = lspec(0.0, 8.0, 2.0);
@@ -32,6 +34,21 @@ dumpCorpus([
 	("d1N", fn() S { let x = inlet(FLOAT32, N()); let d = delayVar(); d init(1, 0.0); let r = d read(1); d write(x * 0.5 + r); (x * 0.5 + r) tanh |> outlet }),
 	("combN", fn() S { let n = N(); inlet(FLOAT32, n, "in") combl(control("dt", lspec(0.001, 0.1, 0.01), n), 0.1, 1.0) outlet }),
 	("noiseN", fn() S { white(N()) * control("amp", dspec()) |> outlet }),
+	-- more state (step 4): a ring of fixed length, its initial values, an
+	-- initial value narrower than the delay, a delay narrower than the loop
+	-- that reads it, a delay of a fixed count in a loop over the argument,
+	-- a delay written a block at a time, state at block rate, feedback
+	("fir3", fn() S { let x = inlet(FLOAT32, N(), "in"); let d = delayVar(); d write(x); x + d read(1) * 0.5 + d read(2) * 0.25 + d read(3) * 0.125 |> outlet }),
+	("firInit", fn() S { let x = inlet(FLOAT32, N(), "in"); let d = delayVar(); d init(1, 0.3); d init(2, -0.2); d write(x); x + d read(1) * 0.5 + d read(2) * 0.25 |> outlet }),
+	("initVec", fn() S { let x = inlet(FLOAT32, N() multipleOf(2), "in"); let d = delayVar(); d init(1, [0.7, -0.3] vec); let r = d read(1); d write(x * 0.5 + r * 0.25); r outlet }),
+	("narrowFir", fn() S { let b = inlet(FLOAT32, arg("ins", 2), "b"); let d = delayVar(); d write(b); inlet(FLOAT32, mat(), "m") * (d read(2) + d read(3)) |> outlet }),
+	("num3fir", fn() S { let b = inlet(FLOAT32, 3, "b"); let d = delayVar(); d write(b); inlet(FLOAT32, N() multipleOf(3), "in") * (d read(2) + d read(3)) |> outlet }),
+	("chorN", fn() S { inlet(FLOAT32, N(), "in") chorus outlet }),
+	("echoN", fn() S { inlet(FLOAT32, N(), "in") echo outlet }),
+	("lagN", fn() S { let n = N(); inlet(FLOAT32, n, "in") * (control("g", dspec(), n) lag(0.05)) |> outlet }),
+	("fbN", fn() S { let n = N(); let x = inlet(FLOAT32, n, "in"); let d = delayVar(); d init(1, 0.0); let y = (x + d read(1) * control("fb", lspec(0.0, 0.9, 0.5), n)) tanh; d write(y); y outlet }),
+	("noiseRow", fn() S { inlet(FLOAT32, mat(), "m") * white(arg("ins", 2)) |> outlet }),
+	("dustN", fn() S { dust(control("dens", lspec(1.0, 1000.0, 100.0)), N()) outlet }),
 	("bufN", fn() S { let b = bufferVar(); b vread((control("rate", lspec(0.1, 1.0, 0.3), N()) lfsaw) * 100.0, Interpolation.cubic) outlet }),
 	-- every channel to one
 	("mixN", fn() S { inlet(FLOAT32, N(), "in") * control("gain", dspec(), N()) |> sum |> outlet }),

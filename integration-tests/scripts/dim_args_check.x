@@ -5,7 +5,8 @@
 -- Prints PASS/FAIL lines for the definition and introspection checks, then
 -- sets up an NRT render that run_dim_args_test.sh measures: nodes of 1 and
 -- 2 channels of "gainD", and a 2 channel node of "pairD" (which takes even
--- sizes only), giving DC 0.16 left, 0.39 right.
+-- sizes only), and a 2 channel node of "holdD" (state: a held pair of
+-- values), giving DC 0.18 left, 0.42 right.
 import audio_engine.*;
 import synthdef.*;
 import synthc.compile.*;
@@ -47,6 +48,18 @@ check("matD is 2x3 by default", defOutputs("matD")[0].shape == [2, 3] && defInpu
 check("matD is 4x5 for [4, 5]", defOutputs("matD", [4, 5])[0].shape == [4, 5] && defInputs("matD", [4, 5])[1].shape == [5]);
 check("matD is 2x7 for [2, 7]", defOutputs("matD", [2, 7])[0].shape == [2, 7]);
 
+-- state sized by the argument: one held value a channel, started from a
+-- pair of values and fed back through a gain a channel (step 4)
+check("define holdD", defSynthChecked(fn() S {
+    let n = arg("chans", 2) multipleOf(2);
+    let d = delayVar();
+    d init(1, [0.02, 0.03] vec);
+    let r = d read(1);
+    d write(r * control("k", lspec(0.0, 1.0, 1.0), n));
+    r outlet
+}, "holdD") await isOk);
+check("holdD is 6 wide for [6]", defOutputs("holdD", [6])[0].shape == [6]);
+
 safetyLimiter(false);
 begin();
 newNode("gainD", 100, [1]);
@@ -65,6 +78,9 @@ newNode("gainD", 104, ["chans": 13]);
 newNode("pairD", 105, [6]);
 newNode("matD", 106, [4, 5]);
 newNode("matD", 107, ["ins": 7]);
+newNode("holdD", 108);
+connect(108, 0, 0, 0);
+newNode("holdD", 109, [6]);
 check("the bundle is accepted", sched(0) == 0);
 
 println("-- the next two bundles are refused --");

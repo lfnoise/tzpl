@@ -1403,8 +1403,102 @@ fn _voiceDelayFixReadSimd(ctx Ctx, n NIdx, info DelayInfo, k Int, cel String) St
 	"%^{%^}" fmt(_simdType(t, w), parts join(", "))
 }
 
+-- In a symbolic loop: element (tap, channel ci) of a root-graph ring of
+-- more than one channel. A ring of a symbolic count is one block, tap-major
+-- [tap * padded count + channel], or per channel [channel][tap] (inline rings
+-- of the fixed length, or a pointer per channel for a run-time length).
+fn _symRingAt(ctx Ctx, info DelayInfo, tap String, ci String) String =
+	ctx _tapMajor(info)
+		? (info.chans isSymbolic ? "p->d%^[(%^) * %^ + %^]" fmt(info.serial, tap, _szp(info.chans), ci)
+		                         : "p->d%^[%^][%^]" fmt(info.serial, tap, ci))
+		: "p->d%^[%^][%^]" fmt(info.serial, ci, tap);
+
+-- A fixed-time read of a multichannel root-graph delay in a symbolic loop.
+fn _symDelayFixRead(ctx Ctx, n NIdx, info DelayInfo, k Int, cel String) String {
+	let nm = "p->d%^" fmt(info.serial);
+	if (info.allocSize == 1) { return ctx _symRef(n, nm, cel); }
+	let t = ctx.typ[n];
+	let tap = "(%^_wrpos - u64(%^)) & %^" fmt(nm, k, _delayMask(info));
+	let zg = _delayZeroGuarded(info);
+	let guard = "%^_wrpos >= u64(%^)" fmt(nm, k);
+	if (`cgSimdW == 0) {
+		let rd = ctx _symRingAt(info, tap, ctx _symIdx(n, cel, 0));
+		return zg ? "(%^ ? %^ : %^)" fmt(guard, rd, _zeroLit(t)) : rd;
+	}
+	let w = `cgSimdW;
+	if (ctx _tapMajor(info) && ctx.chans[n] == `cgLoopDim) {
+		let ld = _simdLoad(t, w, "&" $ ctx _symRingAt(info, tap, cel));
+		return zg ? "(%^ ? %^ : %^)" fmt(guard, ld, _simdSplat(t, w, _zeroLit(t))) : ld;
+	}
+	var parts [String] = [];
+	var j = 0;
+	while (j < w) {
+		let rd = ctx _symRingAt(info, tap, ctx _symIdx(n, cel, j));
+		parts push!(zg ? "(%^ ? %^ : %^)" fmt(guard, rd, _zeroLit(t)) : rd);
+		j = j + 1;
+	}
+	"%^{%^}" fmt(_simdType(t, w), parts join(", "))
+}
+
+-- A variable-time read of a multichannel root-graph delay in a symbolic
+-- loop (its rings are per channel).
+fn _symDelayVarRead(ctx Ctx, n NIdx, info DelayInfo, ip Interpolation, cel String) String {
+	let nm = "p->d%^" fmt(info.serial);
+	let wrpos = nm $ "_wrpos";
+	let mask = _delayMask(info);
+	let zg = _delayZeroGuarded(info);
+	let offNode = ctx.ins[n][0];
+	if (`cgSimdW == 0) {
+		return _delayVarGenRead(ip, "%^[%^]" fmt(nm, ctx _symIdx(n, cel, 0)), wrpos, mask, genExpr(ctx, offNode, cel), zg);
+	}
+	let w = `cgSimdW;
+	let t = ctx.typ[n];
+	let scalarOff = ctx.chans[offNode] == 1;
+	let offExpr = scalarOff ? _genDelayOffScalar(ctx, offNode) : genExpr(ctx, offNode, cel);
+	var bufs [String] = []; var wrposs [String] = []; var masks [String] = [];
+	var parts [String] = [];
+	var j = 0;
+	while (j < w) {
+		let buf = "%^[%^]" fmt(nm, ctx _symIdx(n, cel, j));
+		bufs push!(buf); wrposs push!(wrpos); masks push!(mask);
+		parts push!(_delayVarGenRead(Interpolation.none, buf, wrpos, mask, scalarOff ? offExpr : "(%^)[%^]" fmt(offExpr, j), zg));
+		j = j + 1;
+	}
+	match (ip) {
+		none: "%^{%^}" fmt(_simdType(t, w), parts join(", "));
+		_: _genSimdInterp(t, w, ip, bufs, wrposs, masks, offExpr, scalarOff, zg);
+	}
+}
+
+-- A write of a multichannel root-graph delay in a symbolic loop (the loop
+-- runs over the delay's own channels).
+fn _symDelayWrite(ctx Ctx, n NIdx, info DelayInfo, value String, cel String, treeSerial Int) String {
+	let nm = "p->d%^" fmt(info.serial);
+	let tap = "%^_wrpos & %^" fmt(nm, _delayMask(info));
+	if (`cgSimdW == 0) {
+		return info.allocSize == 1 ? "%^[%^] = %^; // %^\n" fmt(nm, cel, value, treeSerial)
+		                           : "%^ = %^; // %^\n" fmt(ctx _symRingAt(info, tap, cel), value, treeSerial);
+	}
+	let w = `cgSimdW;
+	let vt = _simdType(info.typ, w);
+	if (info.allocSize == 1) {
+		return "*(%^*)(&%^[%^]) = %^; // %^ DelayWrite\n" fmt(vt, nm, cel, value, treeSerial);
+	}
+	if (ctx _tapMajor(info)) {
+		return "*(%^*)(&%^) = %^; // %^ DelayWrite\n" fmt(vt, ctx _symRingAt(info, tap, cel), value, treeSerial);
+	}
+	var s = "%^ _dw%^ = %^; // %^ DelayWrite\n" fmt(vt, info.serial, value, treeSerial);
+	var j = 0;
+	while (j < w) {
+		s = s $ _tabs(`cgIndent) $ "%^ = _dw%^[%^];\n" fmt(ctx _symRingAt(info, tap, "%^ + %^" fmt(cel, j)), info.serial, j);
+		j = j + 1;
+	}
+	s
+}
+
 fn _delayFixReadExpr(ctx Ctx, n NIdx, d Int, k Int, cel String) String {
 	let info = ctx.delays[d];
+	if (`cgSymLoop && _multiD(info.chans)) { return ctx _symDelayFixRead(n, info, k, cel); }
 	if (ctx _isVoiceDelay(d)) {
 		if (`cgSimdW > 0) { return _voiceDelayFixReadSimd(ctx, n, info, k, cel); }
 		-- Per-voice 1-sample delay: a single value per voice/chan slot.
@@ -1723,6 +1817,7 @@ fn _voiceDelayVarReadSimd(ctx Ctx, n NIdx, info DelayInfo, ip Interpolation, cel
 -- (declared in tzpl_delay_interp.hpp). off is the delay-time signal expression.
 fn _delayVarReadExpr(ctx Ctx, n NIdx, d Int, ip Interpolation, cel String) String {
 	let info = ctx.delays[d];
+	if (`cgSymLoop && _multiD(info.chans)) { return ctx _symDelayVarRead(n, info, ip, cel); }
 	let zg = _delayZeroGuarded(info);
 	if (ctx _isVoiceDelay(d)) {
 		if (`cgSimdW > 0) { return _voiceDelayVarReadSimd(ctx, n, info, ip, cel); }
@@ -1791,6 +1886,7 @@ fn _delayWriteStmt(ctx Ctx, n NIdx, d Int, cel String, treeSerial Int) String {
 			    genExpr(ctx, ctx.ins[vin][2], cel), treeSerial);
 	}
 	let value = genExpr(ctx, ctx.ins[n][0], cel);
+	if (`cgSymLoop && _multiD(info.chans)) { return ctx _symDelayWrite(n, info, value, cel, treeSerial); }
 	if (`cgSampleVec && `cgSimdW > 0) {
 		-- lanes are samples: each to its own slot from the write head
 		let di = _delayDIndex(ctx, d, n, cel);
@@ -2182,21 +2278,41 @@ fn _symUnsupported(ctx Ctx) [String] {
 	var out [String] = [];
 	for (n : ctx.sorted) {
 		var sym = ctx.chans[n] isSymbolic;
-		for (x : ctx.ins[n]) { if (ctx.chans[x] isSymbolic) { sym = true; } }
-		if (!sym) { continue; }
-		let ok = match (ctx.kind[n]) {
-			constant(_, _): true; sampleRate: true; sampleDur: true; sharedInK(_, _): true;
-			inletK(_, _, _): true; outletK(_, _): true;
-			unopK(_): true; binopK(_): true; compareopK(_): true; castopK(_): true; selectK: true;
-			_: false;
-		};
-		if (!ok) {
+		var symIn = false;
+		for (x : ctx.ins[n]) { if (ctx.chans[x] isSymbolic) { symIn = true; } }
+		if (!sym && !symIn) { continue; }
+		-- an elementwise node of symbolic inputs has a symbolic count itself
+		-- (a sink has none); one that does not takes its inputs some other way
+		let sink = match (ctx.kind[n]) { delayWriteK(_): true; delayInitK(_, _): true; bufWriteK(_, _, _): true; _: false; };
+		if (!(_symKindOK(ctx.kind[n])) || (!sym && !sink)) {
 			let m = "%^ over a size that depends on an argument is not compiled yet" fmt(nodeStr(ctx, n));
 			if (!(out contains(m))) { out push!(m); }
 		}
 	}
+	-- every node computed in a loop over such a size is generated by the
+	-- general forms, whatever its own count
+	for (l : ctx.loops) {
+		if (!(l.chans isSymbolic)) { continue; }
+		for (t : l.trees) {
+			for (e : ctx.trees[t].exprs) {
+				if (_symKindOK(ctx.kind[e])) { continue; }
+				let m = "%^ in a loop over a size that depends on an argument is not compiled yet" fmt(nodeStr(ctx, e));
+				if (!(out contains(m))) { out push!(m); }
+			}
+		}
+	}
 	out
 }
+
+-- The node kinds the general body generates in a loop over a symbolic count.
+fn _symKindOK(k NodeKind) Bool = match (k) {
+	constant(_, _): true; sampleRate: true; sampleDur: true; sharedInK(_, _): true;
+	inletK(_, _, _): true; outletK(_, _): true;
+	unopK(_): true; binopK(_): true; compareopK(_): true; castopK(_): true; selectK: true;
+	delayInitK(_, _): true; delayFixReadK(_, _): true; delayVarReadK(_, _): true; delayWriteK(_): true; maxDelayK(_): true;
+	urandK(_): true; birandK(_): true; rand64K(_): true;
+	_: false;
+};
 
 -- The def's arguments: their definitions, the port shapes and the check of
 -- the conditions (<name>_shapes), and the plugin symbol loadArgDefs.
@@ -3584,7 +3700,17 @@ fn genDelayDecls(ctx Ctx) String {
 	var s = "\t// delays\n";
 	for (d : root) {
 		let base = "\t%^" fmt(cppType(d.typ));
-		if (d.allocSize == 1) {
+		if (d.chans isSymbolic) {
+			-- memory of the instance, of the padded count (_symRingAt)
+			let nm = "d%^" fmt(d.serial);
+			if (d.allocSize > 1 && ctx _tapMajor(d)) {
+				s = s $ base $ "* %^; // [%^][%^]\n" fmt(nm, d.allocSize, d.chans toString);
+				_symAlloc(nm, "(size_t)%^ * %^" fmt(d.allocSize, _szp(d.chans)));
+			} else {
+				s = s $ base $ (d.allocSize == 1 ? "* %^;\n" fmt(nm) : (d.allocSize > 1 ? " (*%^)[%^];\n" fmt(nm, d.allocSize) : "** %^;\n" fmt(nm)));
+				_symAlloc(nm, _szp(d.chans));
+			}
+		} else if (d.allocSize == 1) {
 			s = s $ base $ " d%^%^;\n" fmt(d.serial, _shape(d nchans));
 		} else if (d.allocSize > 1) {
 			s = s $ base $ (ctx _tapMajor(d) ? " d%^[%^]%^;\n" fmt(d.serial, d.allocSize, _shape(d nchans))
@@ -4164,6 +4290,17 @@ fn _genVoicerDelayInitAoS(ctx Ctx) String {
 	s
 }
 
+-- The initial value v of symbolic delay d at channel `c`: v broadcasts into
+-- the delay's channels as an operand does in a loop over them.
+fn _symInitValue(ctx Ctx, v NIdx, d DelayInfo) String {
+	var `cgSymLoop Bool = true;
+	var `cgLoopDim Dim = d.chans;
+	var `cgLoopChans Int = NONE;
+	var `cgSimdW Int = 0;
+	var `cgDstShape Shape = d.shape;
+	genExpr(ctx, v, "c")
+}
+
 fn genDelayInit(ctx Ctx) String {
 	var s = "";
 	for (d : ctx.delays) {
@@ -4204,12 +4341,23 @@ fn genDelayInit(ctx Ctx) String {
 						} else {
 							s = s $ "\tp->d%^[(0ull - %^ull) & p->d%^_mask] = %^;\n" fmt(d.serial, offset, d.serial, value);
 						}
+					} else if (d.chans isSymbolic) {
+						-- a loop over the channels (the value is one for all, or one each)
+						let valueC = ctx _symInitValue(ctx.ins[n][0], d);
+						let slot = "(0ull - %^ull) & %^" fmt(offset, d.allocSize > 1 ? "%^" fmt(d.allocSize - 1) : "p->d%^_mask" fmt(d.serial));
+						let el = d.allocSize == 1 ? "p->d%^[c]" fmt(d.serial)
+							: (ctx _tapMajor(d) ? "p->d%^[(%^) * %^ + c]" fmt(d.serial, slot, _szp(d.chans)) : "p->d%^[c][%^]" fmt(d.serial, slot));
+						s = s $ "\tfor (int c = 0; c < %^; ++c) %^ = %^;\n" fmt(_sz(d.chans), el, valueC);
 					} else {
 						var j = 0;
 						while (j < d nchans) {
 							-- Re-generate per channel: a multichannel init
-							-- value must index its own channel, not channel 0.
-							let valueJ = genExpr(ctx, ctx.ins[n][0], "%^" fmt(j));
+							-- value must index its own channel, not channel 0
+							-- (a narrower value: the channel it broadcasts from).
+							let iv = ctx.ins[n][0];
+							let vc = ctx nchans(iv);
+							let srcJ = vc > 1 && vc < d nchans ? broadcastChannel(ctx.shape[iv], d.shape, j) : j;
+							let valueJ = genExpr(ctx, iv, "%^" fmt(srcJ));
 							if (d.allocSize == 1) {
 								s = s $ "\tp->d%^[%^] = %^;\n" fmt(d.serial, j, valueJ);
 							} else if (d.allocSize > 1 && ctx _tapMajor(d)) {
@@ -4262,6 +4410,10 @@ fn genDelayAlloc(ctx Ctx) String {
 			s = s $ "\tp->d%^_mask = d%^_size - 1;\n" fmt(d.serial, d.serial);
 			if (d.chans == 1) {
 				s = s $ "\tp->d%^ = (%^*)calloc(d%^_size, sizeof(%^));\n" fmt(d.serial, ty, d.serial, ty);
+			} else if (d.chans isSymbolic) {
+				-- the padding lanes share one more ring
+				s = s $ "\tfor (int c = 0; c < %^; ++c) p->d%^[c] = c <= %^ ? (%^*)calloc(d%^_size, sizeof(%^)) : p->d%^[%^];\n"
+					fmt(_szp(d.chans), d.serial, _sz(d.chans), ty, d.serial, ty, d.serial, _sz(d.chans));
 			} else {
 				var j = 0;
 				-- the padding lanes of a padded count share one more ring
@@ -4803,6 +4955,9 @@ fn genUninitFun(ctx Ctx, name String) String {
 				s = s $ "\t}\n";
 			} else if (d.chans == 1) {
 				s = s $ "\tfree(p->d%^); p->d%^ = nullptr;\n" fmt(d.serial, d.serial);
+			} else if (d.chans isSymbolic) {
+				s = s $ "\tfor (int c = 0; c < %^; ++c) { if (c <= %^) free(p->d%^[c]); p->d%^[c] = nullptr; }\n"
+					fmt(_szp(d.chans), _sz(d.chans), d.serial, d.serial);
 			} else {
 				var j = 0;
 				while (j < _padChans(d nchans)) {
@@ -6292,6 +6447,7 @@ fn _blockDelayWritePass(ctx Ctx, d Int) String {
 	var `cgIndent Int = 2;
 	var `cgRoot Int = NONE;
 	var `cgSimdW Int = 0;
+	if (di.chans isSymbolic) { return ctx _blockDelayWritePassSym(di); }
 	var `cgLoopChans Int = di nchans;
 	var `cgDstShape Shape = ctx.shape[di.writer];
 	var code = "";
@@ -6303,6 +6459,21 @@ fn _blockDelayWritePass(ctx Ctx, d Int) String {
 		code = code $ "\t\t%^[w & p->d%^_mask] = %^;\n" fmt(slot, di.serial, e);
 		c = c + 1;
 	}
+	let rl = ctx _rowLocalsFor("bi", code);
+	"\t{ // delay %^ written for the block before its reads\n" fmt(di.serial)
+		$ rl.bases $ "\tu64 w = p->d%^_wrpos;\n" fmt(di.serial)
+		$ "\tfor (i32 bi = off; bi < off + n; ++bi, ++w) {\n" $ rl.rows $ code $ "\t}\n\t}\n"
+}
+
+-- The same over a count that depends on an argument: a loop over the channels.
+fn _blockDelayWritePassSym(ctx Ctx, di DelayInfo) String {
+	let v = ctx.ins[di.writer][0];
+	var `cgSymLoop Bool = true;
+	var `cgLoopDim Dim = di.chans;
+	var `cgLoopChans Int = NONE;
+	var `cgDstShape Shape = ctx.shape[di.writer];
+	let e = ctx _isRootNode(v) ? _varRef(ctx, v, "c") : genExpr(ctx, v, "c");
+	let code = "\t\tfor (usize c = 0; c < (usize)%^; ++c) p->d%^[c][w & p->d%^_mask] = %^;\n" fmt(_sz(di.chans), di.serial, di.serial, e);
 	let rl = ctx _rowLocalsFor("bi", code);
 	"\t{ // delay %^ written for the block before its reads\n" fmt(di.serial)
 		$ rl.bases $ "\tu64 w = p->d%^_wrpos;\n" fmt(di.serial)
@@ -6330,6 +6501,7 @@ fn _localizeDelays(ctx Ctx, texts [String], plain [Bool], rest String) Void {
 	for (t : texts) { pre push!(""); post push!(""); subFrom push!([String]()); subTo push!([String]()); }
 	for (d : ctx.delays) {
 		if (ctx _isVoiceGraphDeep(ctx _delayGraph(d))) { continue; }
+		if (d.chans isSymbolic) { continue; }   -- instance memory; stays in p
 		let ring = d.allocSize >= 2 && d.allocSize <= 8 && d nchans <= 16;
 		let multi = _multiD(d.chans) && d.allocSize == 1 && d nchans <= 64;
 		if (d.allocSize != 1 && !ring) { continue; }
