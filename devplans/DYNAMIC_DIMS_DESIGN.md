@@ -8,7 +8,8 @@ the synthc side.
 
 ## Status
 
-Design only; nothing here is built. Second version. The first proposed inferring dimensions
+Step 0 is built (vector loops at any channel count, for fixed defs); the rest is design.
+Second version. The first proposed inferring dimensions
 from two stand-in runs and restricted a dynamic dimension to elementwise use. Both are
 dropped: dimensions are symbolic values in the front end, any number of them, with arithmetic,
 and the restrictions that came from not having that arithmetic are gone. What is left of the
@@ -234,21 +235,50 @@ array sizes, block-buffer row strides, loop bounds, local copies of state, unrol
 initialisation, template arguments, and port shapes. So the general body does not need new
 kinds of code for elementwise graphs; it needs those places to take a field.
 
-**2. Vector operations over channels are used only at power-of-two counts.** The width rule
-(`_simdWidthForCount`) accepts any multiple of 4, but `_loopHasSimdDisqualifier` then rejects
-every count that is not a power of two, because the vector forms index with power-of-two
-masks. That is left from block-engine milestone 4, which made shapes exact and kept the vector
-forms as they were. Nothing rounds up. ns a sample per channel, best of 3:
+**2. Vector operations over channels were used only at power-of-two counts.** The width
+rule (`_simdWidthForCount`) accepted any multiple of 4, but `_loopHasSimdDisqualifier` then
+rejected every count that is not a power of two, because the vector forms indexed a narrower
+operand with a power-of-two mask. That was left from block-engine milestone 4, which made
+shapes exact and kept the vector forms as they were. Nothing rounded up.
+
+Step 0 changed this. ns a sample per channel, best of 3, before and after:
 
 | channels | 3 | 4 | 5 | 8 | 11 | 12 | 13 | 16 | 20 |
 |---|---|---|---|---|---|---|---|---|---|
-| lpf | 0.40 | 0.66 | 0.81 | 0.34 | 0.64 | 0.26 | 0.94 | 0.21 | 0.27 |
-| sinosc | 2.26 | 0.87 | 2.19 | 0.57 | 2.19 | 2.38 | 2.19 | 0.54 | 2.52 |
-| tanh shaper | 1.57 | 0.85 | 1.67 | 0.85 | 1.58 | 1.66 | 1.61 | 0.85 | 1.66 |
+| lpf, before | 0.40 | 0.66 | 0.81 | 0.34 | 0.64 | 0.26 | 0.94 | 0.21 | 0.27 |
+| lpf, after | 0.39 | 0.66 | 0.59 | 0.37 | 0.28 | 0.26 | 0.25 | 0.21 | 0.22 |
+| sinosc, before | 2.26 | 0.87 | 2.19 | 0.57 | 2.19 | 2.38 | 2.19 | 0.54 | 2.52 |
+| sinosc, after | 0.99 | 0.90 | 0.89 | 0.58 | 0.59 | 0.55 | 0.66 | 0.53 | 0.55 |
+| tanh shaper, before | 1.57 | 0.85 | 1.67 | 0.85 | 1.58 | 1.66 | 1.61 | 0.85 | 1.66 |
+| tanh shaper, after | 0.72 | 0.86 | 1.32 | 0.85 | 0.95 | 0.86 | 1.05 | 0.85 | 0.92 |
 
-Any multiple of 4 should take the vector loop, and any other count above 2 should be rounded
-up to one. That is worth doing for fixed defs by itself and is the loop the general body
-needs, so it comes first.
+A padded count is rounded up to the next multiple of 4, not the next power of two, and
+costs the full-vector rate times padded over real channels: 9 channels pay for 12 (the
+shaper at 9 measured 1.16, and 0.86 x 12 / 9 is 1.15).
+
+## Step 0 as built
+
+- **Any multiple of 4 takes the vector loop.** A narrower operand is read through its
+  broadcast: a mask (a power of two), a remainder, whole vectors where its count is a
+  multiple of 4, or a channel table lane by lane where the broadcast is along another axis.
+- **Any other count of 3 or more is rounded up** (`_padChans`), the last vector padded:
+  - Per-channel arrays (state, temporaries, constants, inline delay lines) hold the padded
+    count. Block buffers already did.
+  - A port read or written directly gets a pointer table of the padded count, built at the
+    top of `process`: the host's pointers, then a block of zeros (inputs) or a scratch block
+    (outputs). This is the channel-pointer table proposed above, in its fixed form.
+  - Run-time delay lines: the padding lanes share one extra ring.
+  - Random draws are skipped in padding lanes, so each channel's stream is the serial loop's.
+- **Not padded:** a loop with an operation along the channels (`take`, `drop`, `reshape`,
+  and the ones with their own loops); a 3-channel loop where vectors along the samples
+  already apply, or whose temporaries are stored a channel at a time; flat voice loops, which
+  still split their index with a shift and a mask and so need powers of two.
+- **Three faults in the existing vector forms** turned up and are fixed: a column against a
+  matrix was read as a wrap of the index (wrong at 8 channels too); a narrower input in a
+  serial loop on port rows was indexed with the wrong precedence; a multichannel buffer
+  write in a vector loop did not compile.
+- **Test:** `integration-tests/synthc_dump/widths.x`, 117 graphs at 3, 5, 6, 8, 11 and 12
+  channels, compared with their serial forms by the forms equivalence test.
 
 ## Order of work
 
@@ -258,7 +288,7 @@ the node; it never produces wrong code. That list of refusals shrinks step by st
 
 | | What | Test |
 |---|---|---|
-| 0 | Vector loops over channels at any count: multiples of 4 directly, others rounded up, padded lanes, the pointer-table proposal. Fixed defs only. | `forms_equiv` against the serial form; the timing table above at 3, 5, 11, 12, 13, 20 |
+| 0 | **Done.** Vector loops over channels at any count: multiples of 4 directly, others rounded up, padded lanes, padded port pointer tables. Fixed defs only. | `forms_equiv` against the serial form; the timing table above at 3, 5, 11, 12, 13, 20 |
 | 1 | `Dim` in the front end: the type, its arithmetic and canonical form, conditions, `arg`, `Shape` of `Dim`s, `Int | Dim` in the libraries. Numbers only reach synthc. | Unit tests of the algebra in `lang/tests`; the corpus C++ byte-identical |
 | 2 | `Dim` through synthc: `ctx.shape` and `ctx.chans` symbolic, every shape rule in the table above, the conditions, the refusal of unconverted code. No general body yet. | The analysis dump shows symbolic shapes and conditions for a new corpus file; corpus C++ byte-identical |
 | 3 | General body, elementwise: storage in `allocArgs`, the loop of step 0 with `cp`, broadcasts, `shapes` with conditions. Any number of arguments, on any axes. | General body against the same sizes compiled in (`forms_equiv`), at 1, 2, 3, 4, 5, 8, 12 and at pairs of sizes; a render test |
@@ -295,7 +325,6 @@ change and belongs with step 5.
 
 ## Not verified
 
-- That padded vector loops reach the power-of-two times at other counts (step 0 measures).
 - The cost of a run-time bound and run-time strides against literals (steps 3, 4, 6 measure).
 - That operator overloading and the `Int | Dim` constraint carry the surface as written, in
   particular defaulted count parameters (`white(chans = 1)`). Step 1 finds out early.
