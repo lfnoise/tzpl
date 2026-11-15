@@ -383,7 +383,7 @@ struct DelayInfo {
 	serial Int,
 	typ NumType,
 	shape Shape,
-	chans Int,             -- shape chans
+	chans Dim,             -- shape chans
 	fixReaders [NIdx],
 	varReaders [NIdx],
 	initters [NIdx],
@@ -395,12 +395,20 @@ struct DelayInfo {
 	maxOverread Int,
 }
 
+-- Channel counts are Dims: a number, or a size that depends on the def's
+-- instantiation arguments (dims.x). `nchans` asks for the number, and fails
+-- for a symbolic count: code that has not been written for symbolic sizes
+-- reads its counts through it, and so refuses them.
+fn nchans(ctx Ctx, n NIdx) Int = ctx.chans[n] value;
+fn nchans(l Loop) Int = l.chans value;
+fn nchans(d DelayInfo) Int = d.chans value;
+
 fn newDelayInfo(serial Int) DelayInfo {
 	DelayInfo {
 		serial: serial,
 		typ: ANY_NUM,
 		shape: scalarShape(),
-		chans: 1,
+		chans: 1 asDim,
 		fixReaders: [NIdx](),
 		varReaders: [NIdx](),
 		initters: [NIdx](),
@@ -457,7 +465,7 @@ struct Tree {
 struct Loop {
 	trees [Int],              -- tree indices, sorted order
 	rate Rate,
-	chans Int,
+	chans Dim,
 	isControlFlow Bool,
 	antecedents [Int],        -- loop serials
 	graphOf Int,              -- graph index this loop runs in (0 = root)
@@ -492,7 +500,7 @@ struct Ctx {
 	nrate [Rate],
 	typ [NumType],
 	shape [Shape],
-	chans [Int],              -- shape chans, kept in step with `shape`
+	chans [Dim],              -- shape chans, kept in step with `shape`
 	graphOf [Int],            -- graph index each node belongs to (0 = root)
 	cut [GraphCut],
 	treeOf [Int],             -- tree index, NONE if none
@@ -540,6 +548,12 @@ struct Ctx {
 	nextSerial [Int],         -- single element: the expr serial counter at the
 	                          -- end of import (C++ exprSerialNos), for nodes
 	                          -- created during analysis
+	-- The def's instantiation arguments, and what its sizes recorded about
+	-- them (dims.x): the graph's lists, which the passes add to. Every pass
+	-- entry binds the dims.x dynamic variables to them.
+	dimArgs [DimArg],
+	dimLcms [[Dim]],
+	dimConds [DimCond],
 	errors [String],          -- import/pass errors (no exceptions in the
 	                          -- language; callers must check)
 }
@@ -555,7 +569,7 @@ fn newCtx(name String) Ctx {
 		nrate: [Rate](),
 		typ: [NumType](),
 		shape: [Shape](),
-		chans: [Int](),
+		chans: [Dim](),
 		graphOf: [Int](),
 		cut: [GraphCut](),
 		treeOf: [Int](),
@@ -591,6 +605,9 @@ fn newCtx(name String) Ctx {
 		cmpTyp: [NumType](),
 		widening: [false],
 		nextSerial: [0],
+		dimArgs: [DimArg](),
+		dimLcms: [[Dim]](),
+		dimConds: [DimCond](),
 		errors: [String](),
 	}
 }
@@ -626,7 +643,7 @@ fn spectralChainOfFrame(ctx Ctx, frame NIdx) Int {
 
 -- The shape of a spectral chain's frame for an input of `chans` channels:
 -- per channel, a row of real parts and a row of imaginary parts.
-fn spectralFrameShape(chans Int, fftSize Int) Shape =
+fn spectralFrameShape(chans Dim, fftSize Int) Shape =
 	chans == 1 ? matrix(2, fftSize // 2) : cuboid(chans, 2, fftSize // 2);
 
 -- True if the control-flow node `n` (if/switch/for/voicer/spectralChain)
@@ -967,8 +984,17 @@ fn _printPorts(ctx Ctx, out [String]) Void {
 }
 
 fn dumpToString(ctx Ctx) String {
+	var `dimArgs [DimArg] = ctx.dimArgs;
+	var `dimLcms [[Dim]] = ctx.dimLcms;
+	var `dimConds [DimCond] = ctx.dimConds;
 	var out [String] = [];
 	out push!("SYNTH " $ ctx.name $ "\n");
+	-- instantiation arguments and the conditions on them (defs with any)
+	if (!(ctx.dimArgs isEmpty)) {
+		out push!("-- ARGS\n");
+		for (a : ctx.dimArgs) { out push!("ARG %^ default %^\n" fmt(a.name, a.init)); }
+		for (c : ctx.dimConds) { out push!("COND %^\n" fmt(c toString)); }
+	}
 	out push!("-- PORTS\n");
 	_printPorts(ctx, out);
 	out push!("-- SORTED EXPRS\n");

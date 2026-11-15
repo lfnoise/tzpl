@@ -97,17 +97,17 @@ fn vecShape(vop VecOp, shs [Shape]) (Shape, String) {
 -- at along an axis: a scalar index removes the axis, a row of k sets it to
 -- k. On a row (or scalar) a, the index's channel count, as before.
 fn _atShape(a Shape, ix Shape, ax Int) (Shape, String) {
-	if (a chans == 0 || ix chans == 0) { return (a, ""); }
-	if (a.rank <= 1) { return (chansShape(ix chans), ""); }
+	if (a noChans || ix noChans) { return (a, ""); }
+	if (a.rank <= 1) { return (chansShape(ix chansDim), ""); }
 	let d = a axisDim(ax);
 	if (d < 0) { return (a, _axisErr(ax, a)); }
 	if (ix.rank >= 2) { return (a, "at: the index must be a scalar or a row, not %^" fmt(ix toString)); }
 	if (ix.rank == 0) { return (a removeDim(d), ""); }
-	(a withDim(d, ix chans), "")
+	(a withDim(d, ix chansDim), "")
 }
 
 fn _putShape(a Shape, ix Shape, ax Int) (Shape, String) {
-	if (a chans == 0 || a.rank <= 1) { return (a, ""); }
+	if (a noChans || a.rank <= 1) { return (a, ""); }
 	if (a axisDim(ax) < 0) { return (a, _axisErr(ax, a)); }
 	if (ix.rank >= 2) { return (a, "put: the index must be a scalar or a row, not %^" fmt(ix toString)); }
 	(a, "")
@@ -116,25 +116,30 @@ fn _putShape(a Shape, ix Shape, ax Int) (Shape, String) {
 fn _axisErr(ax Int, s Shape) String = "axis %^ is outside a rank-%^ signal" fmt(ax, max(s.rank, 1));
 
 fn _axisOpShape(vop VecOp, s Shape) (Shape, String) {
-	if (s chans == 0) { return (s, ""); }        -- not known yet
+	if (s noChans) { return (s, ""); }        -- not known yet
 	let ax = vop vecAxis;
 	let d = s axisDim(ax);
 	if (d < 0) { return (s, _axisErr(ax, s)); }
-	let a = s dimAt(d);
+	let a = s.dims[d];
 	if (vop isReduceAxis) {
 		return (s removeDim(d), "");
 	}
+	-- The length along the axis. With a symbolic length, `drop` records that
+	-- an element is left (a >= n + 1), and `stride` is not known (the
+	-- rounded-up quotient is not a polynomial).
+	let sym = a isSymbolic;
+	match (vop) { stride(_, _): { if (sym) { return (s, "stride along an axis whose length depends on an argument is not supported yet"); } } _: {} }
 	let len = match (vop) {
-		take(n, _):     n;
-		drop(n, _):     a - n;
-		stride(n, _):   (a + n - 1) // n;
+		take(n, _):     n asDim;
+		drop(n, _):     sym ? (a - (n + 1)) + 1 : (a value - n) asDim;
+		stride(n, _):   ((a value + n - 1) // n) asDim;
 		stutter(n, _):  a * n;
 		ncyc(n, _):     a * n;
-		slice(_, l, _): l;
-		slicev(l, _):   l;
+		slice(_, l, _): l asDim;
+		slicev(l, _):   l asDim;
 		_:              a;
 	};
-	if (len < 1) { return (s, "%^ leaves no elements along axis %^" fmt(vop _vecName, ax)); }
+	if (len isNumber && len value < 1) { return (s, "%^ leaves no elements along axis %^" fmt(vop _vecName, ax)); }
 	-- A scalar stays one when the op leaves it one element.
 	if (s.rank == 0 && len == 1) { return (s, ""); }
 	let out = s withDim(d, len);
@@ -155,13 +160,13 @@ fn _vecName(vop VecOp) String = match (vop) {
 -- counts as a row). Inputs not known yet (0 channels) are skipped.
 fn _joinShape(shs [Shape], ax Int) (Shape, String) {
 	var r = 1;
-	for (x : shs) { if (x chans > 0) { r = max(r, x.rank); } }
+	for (x : shs) { if (!(x noChans)) { r = max(r, x.rank); } }
 	var out = noShapeOfRank(r);
 	var d = -1;
-	var total = 0;
+	var total = 0 asDim;
 	var first = true;
 	for (x0 : shs) {
-		if (x0 chans == 0) { continue; }
+		if (x0 noChans) { continue; }
 		let x = Shape { dims: x0.dims, rank: r };
 		if (first) {
 			d = x axisDim(ax);
@@ -171,16 +176,16 @@ fn _joinShape(shs [Shape], ax Int) (Shape, String) {
 		} else {
 			var k = 0;
 			while (k < MAX_RANK) {
-				if (k != d && x dimAt(k) != out dimAt(k)) {
+				if (k != d && !requireEqual(x.dims[k], out.dims[k])) {
 					return (out, "join: shapes %^ and %^ differ off axis %^" fmt(out toString, x toString, ax));
 				}
 				k = k + 1;
 			}
 		}
-		total = total + x dimAt(d);
+		total = total + x.dims[d];
 	}
 	if (first) { return (noShapeOfRank(1), ""); }
-	if (r == 1) { return (chansShape(total pow2Compat), ""); }
+	if (r == 1) { return (total isNumber ? chansShape(total value pow2Compat) : chansShape(total), ""); }
 	(out withDim(d, total), "")
 }
 
@@ -190,27 +195,26 @@ fn _stackShape(shs [Shape], ax Int) (Shape, String) {
 	var s = noShapeOfRank(1);
 	var n = 0;
 	for (x : shs) {
-		if (x chans <= 1) { continue; }
+		if (x noChans || x oneChan) { continue; }
 		if (n == 0) { s = x; }
-		else if (x != s) {
+		else if (!requireSameShape(x, s)) {
 			return (s, "stack: shapes %^ and %^ differ" fmt(s toString, x toString));
 		}
 		n = n + 1;
 	}
 	if (n == 0) {
-		for (x : shs) { if (x chans == 1) { s = x; n = 1; break; } }
+		for (x : shs) { if (x oneChan) { s = x; n = 1; break; } }
 		if (n == 0) { return (s, ""); }
 	}
 	if (s.rank >= MAX_RANK) { return (s, "stack: a rank-%^ signal has no room for a new axis" fmt(MAX_RANK)); }
 	let r = s.rank + 1;
 	let k = ax < 0 ? ax + r : ax;
 	if (k < 0 || k >= r) { return (s, "axis %^ is outside a rank-%^ result" fmt(ax, r)); }
-	var dims [Int] = [];
-	let inDims = s dimsInUse;
+	var dims [Dim] = [];
 	var j = 0;
 	while (j < r) {
-		if (j == k) { dims push!(shs length); }
-		else { dims push!(inDims[j < k ? j : j - 1]); }
+		if (j == k) { dims push!(shs length asDim); }
+		else { dims push!(s.dims[MAX_RANK - s.rank + (j < k ? j : j - 1)]); }
 		j = j + 1;
 	}
 	(shape(dims), "")
@@ -252,8 +256,9 @@ fn resolvePerm(s Shape, perm [Int]) [Int] {
 
 -- The same channels in new dims; one dim may be -1 (inferred).
 fn _reshapeShape(s Shape, dims [Int]) (Shape, String) {
-	if (s chans == 0) { return (s, ""); }
+	if (s noChans) { return (s, ""); }
 	if (dims length > MAX_RANK) { return (s, "reshape: more than %^ dims" fmt(MAX_RANK)); }
+	let total = s chansDim;
 	var known = 1;
 	var free = -1;
 	var k = 0;
@@ -263,12 +268,16 @@ fn _reshapeShape(s Shape, dims [Int]) (Shape, String) {
 		else { known = known * x; }
 		k = k + 1;
 	}
-	var d = dims copy;
+	-- With a symbolic channel count the inferred dim is an exact division
+	-- (it records that `known` divides the count), and a full list of dims
+	-- records that their product is the count.
+	var d [Dim] = [];
+	for (x : dims) { d push!(x asDim); }
 	if (free >= 0) {
-		if (s chans % known != 0) { return (s, "reshape: %^ channels do not divide by %^" fmt(s chans, known)); }
-		d[free] = s chans // known;
-	} else if (known != s chans) {
-		return (s, "reshape: %^ is not %^ channels" fmt(dims, s chans));
+		if (total isNumber && total value % known != 0) { return (s, "reshape: %^ channels do not divide by %^" fmt(total toString, known)); }
+		d[free] = total // known;
+	} else if (!requireEqual(total, known asDim)) {
+		return (s, "reshape: %^ is not %^ channels" fmt(dims, total toString));
 	}
 	if (d length == 0) { return (scalarShape(), ""); }
 	(shape(d), "")
@@ -351,7 +360,7 @@ fn _voicerShape(ctx Ctx, n NIdx, maxVoices Int) Shape {
 fn _spectralFrameShapeOf(ctx Ctx, n NIdx, fft Int) Shape {
 	let chain = ctx spectralChainOfFrame(n);
 	if (chain == NONE) { return ctx.shape[n]; }
-	spectralFrameShape(ctx.shape[ctx.ins[chain][0]] chans, fft)
+	spectralFrameShape(ctx.shape[ctx.ins[chain][0]] chansDim, fft)
 }
 
 -- PhiNode shape: broadcast(current, target, input). A voicer target has a
@@ -364,7 +373,7 @@ fn _phiShape(ctx Ctx, n NIdx, target Int) Shape {
 	if (target != NONE) {
 		match (ctx.kind[target]) {
 			spectralChainK(fft, _): {
-				return spectralFrameShape(ctx.shape[ctx.ins[target][0]] chans, fft);
+				return spectralFrameShape(ctx.shape[ctx.ins[target][0]] chansDim, fft);
 			}
 			_: {}
 		}

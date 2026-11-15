@@ -374,7 +374,7 @@ fn shapeInference(ctx Ctx) Void {
 		let sh0 = ctx.shape[n];
 		let sh = calcShapeOf(ctx, n);
 		ctx.shape[n] = sh;
-		ctx.chans[n] = sh chans;
+		ctx.chans[n] = sh chansDim;
 		if (sh != sh0) {
 			for (c : ctx.consumers[n]) { wl wlPush(c); }
 			-- Control-flow shape edges aren't `consumers` edges: a phi feeds its
@@ -429,11 +429,11 @@ fn _checkShapeOps(ctx Ctx) Void {
 -- stay unset.)
 fn _settleUnsetShapes(ctx Ctx) Void {
 	for (n : ctx.sorted) {
-		if (ctx.shape[n] chans != 0) { continue; }
+		if (!(ctx.shape[n] noChans)) { continue; }
 		match (ctx.kind[n]) {
 			varK(_): {}
 			delayInitK(_, _): {}
-			_: { ctx.shape[n] = scalarShape(); ctx.chans[n] = 1; }
+			_: { ctx.shape[n] = scalarShape(); ctx.chans[n] = 1 asDim; }
 		}
 	}
 }
@@ -442,7 +442,7 @@ fn _widenDelay(ctx Ctx, d Int, sh Shape, wl WorkList) Void {
 	let old = ctx.delays[d].shape;
 	let w = broadcast(old, sh);
 	if (w == old) { return; }
-	ctx.delays[d] = DelayInfo { ...ctx.delays[d], shape: w, chans: w chans };
+	ctx.delays[d] = DelayInfo { ...ctx.delays[d], shape: w, chans: w chansDim };
 	for (u : ctx.delays[d].initters) { wl wlPush(u); }
 	for (u : ctx.delays[d].fixReaders) { wl wlPush(u); }
 	for (u : ctx.delays[d].varReaders) { wl wlPush(u); }
@@ -778,7 +778,7 @@ fn findGraphCuts(ctx Ctx) Void {
 					_setCut(ctx, inp, GraphCut.rate);
 				} else if (outputMustBeSeparateLoop(ctx.kind[inp])) {
 					_setCut(ctx, inp, GraphCut.separateLoop);
-				} else if (ctx.chans[inp] < ctx.chans[n]) {
+				} else if (_narrower(ctx.chans[inp], ctx.chans[n])) {
 					_setCut(ctx, inp, GraphCut.broadcast);
 				}
 			}
@@ -957,7 +957,7 @@ fn _inplaceForWrite(ctx Ctx, n NIdx, d Int) Void {
 	if (ctx.chans[ctx.ins[p][1]] != 1 || ctx.chans[ctx.ins[p][2]] != 1) { return; }
 
 	ctx.suppressed[p] = true;
-	ctx.chans[n] = 1;
+	ctx.chans[n] = 1 asDim;
 
 	-- iterate r's consumers distinct in first-occurrence order (the C++
 	-- consumer bag is distinct; synthc's array carries one entry per edge)
@@ -1135,7 +1135,16 @@ fn _intListHas(lst [Int], x Int) Bool {
 	false
 }
 
-fn _newLoop(ctx Ctx, rate Rate, chans Int, isCF Bool, graphOf Int, group Int = NONE) Int {
+-- Whether a count of `a` channels is fewer than `b`, for an operand of a
+-- node: with numbers, less; with a symbolic count, a different count that
+-- divides b (an operand's count always divides its consumer's when it
+-- broadcasts into it).
+fn _narrower(a Dim, b Dim) Bool {
+	if (a isNumber && b isNumber) { return a value < b value; }
+	a != b && lcm(a, b) == b
+}
+
+fn _newLoop(ctx Ctx, rate Rate, chans Dim, isCF Bool, graphOf Int, group Int = NONE) Int {
 	let li = ctx.loops length;
 	ctx.loops push!(Loop {
 		trees: [Int](), rate: rate, chans: chans,
@@ -1273,6 +1282,9 @@ fn splitRates(ctx Ctx) Void {
 -- M0 pipeline: import-time state is already in ctx; run the structural
 -- passes only.
 fn analyzeM0(ctx Ctx) Ctx {
+	var `dimArgs [DimArg] = ctx.dimArgs;
+	var `dimLcms [[Dim]] = ctx.dimLcms;
+	var `dimConds [DimCond] = ctx.dimConds;
 	ctx mergeDelays;
 	ctx topologicalSortExprs;
 	ctx collectConsumers;
@@ -1289,9 +1301,9 @@ fn checkSpectralBodies(ctx Ctx) Void {
 				let phi = ctx.subs[n][0];
 				let got = ctx.shape[ctx.ins[phi][0]];
 				let want = ctx.shape[phi];
-				if (got chans != 1 && got chans != want chans) {
+				if (!(got oneChan) && got chansDim != want chansDim) {
 					ctx.errors push!("spectralChain: the body returned a %^ signal; it must return the frame's shape %^ (or a scalar)"
-						fmt(got dimsInUse, want dimsInUse));
+						fmt(got isSymbolic ? got toString : got dimsInUse toString, want isSymbolic ? want toString : want dimsInUse toString));
 				}
 			}
 			_: {}
@@ -1301,6 +1313,9 @@ fn checkSpectralBodies(ctx Ctx) Void {
 
 -- Analysis up to (and including) type inference and rates.
 fn analyzeTypes(ctx Ctx) Ctx {
+	var `dimArgs [DimArg] = ctx.dimArgs;
+	var `dimLcms [[Dim]] = ctx.dimLcms;
+	var `dimConds [DimCond] = ctx.dimConds;
 	ctx mergeDelays;
 	ctx topologicalSortExprs;
 	ctx collectConsumers;
@@ -1315,6 +1330,9 @@ fn analyzeTypes(ctx Ctx) Ctx {
 
 -- Analysis through tree construction (no loops yet).
 fn analyzeTrees(ctx Ctx) Ctx {
+	var `dimArgs [DimArg] = ctx.dimArgs;
+	var `dimLcms [[Dim]] = ctx.dimLcms;
+	var `dimConds [DimCond] = ctx.dimConds;
 	ctx analyzeTypes;
 	ctx cutGraphToTrees;
 	ctx removeDeadCode;
@@ -1358,6 +1376,9 @@ fn addDelayOrdering(ctx Ctx) Void {
 -- where parameter groups run (restrictBlockRate, paramgroups.x); the
 -- groups are found before loops form, since a block loop holds one group.
 fn analyzeForCodegen(ctx Ctx) Ctx {
+	var `dimArgs [DimArg] = ctx.dimArgs;
+	var `dimLcms [[Dim]] = ctx.dimLcms;
+	var `dimConds [DimCond] = ctx.dimConds;
 	ctx mergeDelays;
 	ctx topologicalSortExprs;
 	ctx collectConsumers;
@@ -1458,6 +1479,9 @@ fn hoistBlockLoops(ctx Ctx) Void {
 
 -- The full analysis pipeline.
 fn analyze(ctx Ctx) Ctx {
+	var `dimArgs [DimArg] = ctx.dimArgs;
+	var `dimLcms [[Dim]] = ctx.dimLcms;
+	var `dimConds [DimCond] = ctx.dimConds;
 	ctx analyzeTrees;
 	ctx findCycles;
 	ctx annotateRecurrences;

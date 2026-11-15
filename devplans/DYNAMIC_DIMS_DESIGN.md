@@ -8,8 +8,9 @@ the synthc side.
 
 ## Status
 
-Steps 0 and 1 are built (vector loops at any channel count for fixed defs; `Dim` in the
-front end); the rest is design.
+Steps 0 to 2 are built (vector loops at any channel count for fixed defs; `Dim` in the
+front end; symbolic sizes through synthc's analysis); the rest is design. No code is
+generated for a def with arguments yet.
 Second version. The first proposed inferring dimensions
 from two stand-in runs and restricted a dynamic dimension to elementwise use. Both are
 dropped: dimensions are symbolic values in the front end, any number of them, with arithmetic,
@@ -295,13 +296,48 @@ shaper at 9 measured 1.16, and 0.86 x 12 / 9 is 1.15).
   relies on.
 - **The graph carries** the def's arguments, in the order `arg` first named them, and its
   conditions (`SignalGraph.dimArgs`, `dimLcms`, `dimConds`).
-- **synthc refuses a def with arguments** at import, with one message, until step 2.
+- **synthc refused a def with arguments** at import; step 2 moved that to code generation.
 - **Left for later steps:** the counts in channel operations (`take(n)`, `reshape`) are
   still numbers, with step 6; `n sig` needs a node and comes with step 3; `graphdef.x` has
   its own `arg`, and a file importing both modules with `*` gets one of the two (a type
   error where it is the wrong one), until graph defs take `Dim`s in step 5.
 - **Tests:** `lang/tests/dims/dim_algebra.x`; `integration-tests/run_dim_shapes_test.sh`.
   The generated C++ of the whole corpus is byte-identical to step 0's.
+
+## Step 2 as built
+
+- **Channel counts in the IR are `Dim`s** (`ctx.chans`, a loop's and a delay's count), next
+  to the shapes. Code that needs a number reads it through `nchans`, which fails for a
+  symbolic count. The code generator reads every count that way (about 220 places), so
+  step 3 converts them one use at a time and anything not converted refuses.
+- **The shape rules compute on `Dim`s** (`types.x`): elementwise broadcast (lcm), `at`,
+  `put`, the axis operations, `join`, `stack`, `permute`, `reshape`, reductions, the
+  spectral frame. Where a rule needs two sizes equal and cannot show it, it records the
+  equality (`requireEqual`) and goes on; for two numbers that differ it is the error it was.
+
+  | Operation on a length `a` | Result | Condition recorded |
+  |---|---|---|
+  | `drop(n)` | `a - n` | `a >= n + 1` |
+  | `stutter(n)`, `ncyc(n)` | `n * a` | None |
+  | `reshape([-1, k])` of `c` channels | `c / k` by `k` | `k` divides `c`, unless known |
+  | `reshape` to a full list of dims | Those dims | Their product `== c`, unless known |
+  | `join` of `a` and `b` along an axis | `a + b` | The other dims equal, unless known |
+  | `stack` of shapes | A new axis | The shapes equal, unless known |
+  | `stride(n)` | Not supported for a symbolic length | (the rounded-up quotient is not a polynomial; it needs its own atom, with step 6) |
+
+- **Form choices that looked at a count** now have an answer for a symbolic one, the one
+  that holds at every size: a recurrence runs channel-vector, never as a state space per
+  channel; a voicer whose per-voice count is symbolic is not laid out flat.
+- **The rest of the analysis needed no change**: cuts, trees, loops, parameter groups,
+  cycles and rates do not depend on sizes beyond comparing them, and a narrower operand is
+  one whose count is different and divides its consumer's.
+- **The analysis dump** shows a def's arguments and conditions (`ARG`, `COND`) and symbolic
+  sizes wherever a size is printed. Fixed defs' dumps are unchanged.
+- **Code generation refuses a def with arguments**, after the whole analysis has run on it.
+- **Tests:** `integration-tests/synthc_dump/dims.x`, 34 defs with arguments covering the
+  rules above, control flow, a voicer and a spectral chain, with their dump as a golden.
+  The compiling modes of the corpus pass over them. The generated C++ of the fixed corpus
+  is byte-identical to step 1's.
 
 ## Order of work
 
@@ -313,7 +349,7 @@ the node; it never produces wrong code. That list of refusals shrinks step by st
 |---|---|---|
 | 0 | **Done.** Vector loops over channels at any count: multiples of 4 directly, others rounded up, padded lanes, padded port pointer tables. Fixed defs only. | `forms_equiv` against the serial form; the timing table above at 3, 5, 11, 12, 13, 20 |
 | 1 | **Done.** `Dim` in the front end: the type, its arithmetic and canonical form, conditions, `arg`, `Shape` of `Dim`s, `Int | Dim` in the libraries. Numbers only reach synthc. | Unit tests of the algebra in `lang/tests`; the corpus C++ byte-identical |
-| 2 | `Dim` through synthc: `ctx.shape` and `ctx.chans` symbolic, every shape rule in the table above, the conditions, the refusal of unconverted code. No general body yet. | The analysis dump shows symbolic shapes and conditions for a new corpus file; corpus C++ byte-identical |
+| 2 | **Done.** `Dim` through synthc: `ctx.shape` and `ctx.chans` symbolic, every shape rule in the table above, the conditions, the refusal of unconverted code. No general body yet. | The analysis dump shows symbolic shapes and conditions for a new corpus file; corpus C++ byte-identical |
 | 3 | General body, elementwise: storage in `allocArgs`, the loop of step 0 with `cp`, broadcasts, `shapes` with conditions. Any number of arguments, on any axes. | General body against the same sizes compiled in (`forms_equiv`), at 1, 2, 3, 4, 5, 8, 12 and at pairs of sizes; a render test |
 | 4 | State: recurrences, delays, random sources, parameter groups | Filters, oscillators, combs; the timing table, general against fixed |
 | 5 | `defSynth` builds it; specialised bodies; static plugin export; a graph def passing arguments through | `static_plugins_e2e`; the ugen library can start |

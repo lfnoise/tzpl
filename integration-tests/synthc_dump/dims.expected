@@ -1,0 +1,1968 @@
+SYNTH shpN
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+IN 1 drive f32 chans continuous [0.0 8.0] init 2.0 lin
+OUT 0 out f32 chans
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+      1    1 [                ]  0  1 Block    Input     f32 chans control(drive)
+      2    2 [0 1             ]  2  1 Audio    None      f32 chans *
+      3    3 [2               ]  1  1 Audio    None      f32 chans tanh
+      4    4 [3               ]  1  0 Audio    Sink      f32 chans outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 2    [] Block  Input     f32 chans
+      0    1 [                ]  0  1 Block    Input     f32 chans control(drive)
+    TREE 3    [1 2] Audio  Sink      f32 chans
+      0    2 [0 1             ]  2  1 Audio    None      f32 chans *
+      1    3 [2               ]  1  1 Audio    None      f32 chans tanh
+      2    4 [3               ]  1  0 Audio    Sink      f32 chans outlet
+-- INIT
+-- RESET
+-- BLOCK
+  LOOP  1 [] Block  chans
+    TREE 2    [] Block  Input     f32 chans
+      0    1 [                ]  0  1 Block    Input     f32 chans control(drive)
+-- AUDIO
+GRAPH 0
+  LOOP  0 [1] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 3    [1 2] Audio  Sink      f32 chans
+      0    2 [0 1             ]  2  1 Audio    None      f32 chans *
+      1    3 [2               ]  1  1 Audio    None      f32 chans tanh
+      2    4 [3               ]  1  0 Audio    Sink      f32 chans outlet
+-- PARAMETER GROUPS
+GROUP 0 sources [drive] nodes [1]
+-- CYCLES
+
+SYNTH lpfN
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+IN 1 freq f32 chans continuous [20.0 20000.0] init 440.0 exp
+OUT 0 out f32 chans
+-- SORTED EXPRS
+      0   14 [                ]  0  1 Const    None      f32     1 1.0f
+      1    2 [                ]  0  1 Const    None      f32     1 6.2831855f
+      2    4 [                ]  0  1 Init     None      f32     1 sd
+      3    6 [2 4             ]  2  1 Init     Rate      f32     1 *
+      4    1 [                ]  0  1 Block    Input     f32 chans control(freq)
+      5    7 [6 1             ]  2  2 Block    FanOut    f32 chans *
+      6    9 [7               ]  1  2 Block    FanOut    f32 chans cos
+      7   15 [14 9            ]  2  3 Block    FanOut    f32 chans -
+      8   26 [                ]  0  1 Const    None      f32     1 1.0f
+      9   20 [                ]  0  1 Const    None      f32     1 1.0f
+     10    8 [7               ]  1  1 Block    None      f32 chans sin
+     11   10 [                ]  0  1 Const    None      f32     1 1.4142135f
+     12   11 [8 10            ]  2  1 Block    None      f32 chans *
+     13   12 [                ]  0  1 Const    None      f32     1 0.5f
+     14   13 [11 12           ]  2  2 Block    FanOut    f32 chans *
+     15   21 [20 13           ]  2  1 Block    None      f32 chans +
+     16   27 [26 21           ]  2  5 Block    FanOut    f32 chans /
+     17   29 [15 27           ]  2  1 Block    Rate      f32 chans *
+     18    0 [                ]  0  3 Audio    Input     f32 chans inlet(in)
+     19   36 [29 0            ]  2  1 Audio    None      f32 chans *
+     20   22 [                ]  0  1 Const    None      f32     1 -2.0f
+     21   23 [22 9            ]  2  1 Block    None      f32 chans *
+     22   31 [23 27           ]  2  1 Block    Rate      f32 chans *
+     23   16 [                ]  0  1 Const    None      f32     1 0.5f
+     24   17 [15 16           ]  2  1 Block    None      f32 chans *
+     25   28 [17 27           ]  2  1 Block    Rate      f32 chans *
+     26   33 [28 0            ]  2  1 Audio    None      f32 chans *
+     27   34 [                ]  0  1 Audio    None      f32 chans delay_fix_read(1)
+     28   35 [33 34           ]  2  3 Audio    FanOut    f32 chans +
+     29   37 [31 35           ]  2  1 Audio    None      f32 chans *
+     30   38 [36 37           ]  2  1 Audio    None      f32 chans -
+     31   39 [                ]  0  1 Audio    None      f32 chans delay_fix_read(1)
+     32   40 [38 39           ]  2  1 Audio    None      f32 chans +
+     33   41 [40              ]  1  0 Audio    Sink      f32 chans delay_write
+     34   18 [                ]  0  1 Const    None      f32     1 0.5f
+     35   19 [15 18           ]  2  1 Block    None      f32 chans *
+     36   30 [19 27           ]  2  1 Block    Rate      f32 chans *
+     37   42 [30 0            ]  2  1 Audio    None      f32 chans *
+     38   24 [                ]  0  1 Const    None      f32     1 1.0f
+     39   25 [24 13           ]  2  1 Block    None      f32 chans -
+     40   32 [25 27           ]  2  1 Block    Rate      f32 chans *
+     41   43 [32 35           ]  2  1 Audio    None      f32 chans *
+     42   44 [42 43           ]  2  1 Audio    None      f32 chans -
+     43   45 [44              ]  1  0 Audio    Sink      f32 chans delay_write
+     44   46 [35              ]  1  0 Audio    Sink      f32 chans outlet
+-- TREES
+    TREE 1    [] Init   Rate      f32     1
+      0    2 [                ]  0  1 Const    None      f32     1 6.2831855f
+      1    4 [                ]  0  1 Init     None      f32     1 sd
+      2    6 [2 4             ]  2  1 Init     Rate      f32     1 *
+    TREE 2    [] Block  Input     f32 chans
+      0    1 [                ]  0  1 Block    Input     f32 chans control(freq)
+    TREE 3    [1 2] Block  FanOut    f32 chans
+      0    7 [6 1             ]  2  2 Block    FanOut    f32 chans *
+    TREE 4    [3] Block  FanOut    f32 chans
+      0    9 [7               ]  1  2 Block    FanOut    f32 chans cos
+    TREE 5    [4] Block  FanOut    f32 chans
+      0   14 [                ]  0  1 Const    None      f32     1 1.0f
+      1   15 [14 9            ]  2  3 Block    FanOut    f32 chans -
+    TREE 6    [3] Block  FanOut    f32 chans
+      0    8 [7               ]  1  1 Block    None      f32 chans sin
+      1   10 [                ]  0  1 Const    None      f32     1 1.4142135f
+      2   11 [8 10            ]  2  1 Block    None      f32 chans *
+      3   12 [                ]  0  1 Const    None      f32     1 0.5f
+      4   13 [11 12           ]  2  2 Block    FanOut    f32 chans *
+    TREE 7    [6] Block  FanOut    f32 chans
+      0   26 [                ]  0  1 Const    None      f32     1 1.0f
+      1   20 [                ]  0  1 Const    None      f32     1 1.0f
+      2   21 [20 13           ]  2  1 Block    None      f32 chans +
+      3   27 [26 21           ]  2  5 Block    FanOut    f32 chans /
+    TREE 8    [5 7] Block  Rate      f32 chans
+      0   29 [15 27           ]  2  1 Block    Rate      f32 chans *
+    TREE 9    [] Audio  Input     f32 chans
+      0    0 [                ]  0  3 Audio    Input     f32 chans inlet(in)
+    TREE 10   [4 7] Block  Rate      f32 chans
+      0   22 [                ]  0  1 Const    None      f32     1 -2.0f
+      1   23 [22 9            ]  2  1 Block    None      f32 chans *
+      2   31 [23 27           ]  2  1 Block    Rate      f32 chans *
+    TREE 11   [5 7] Block  Rate      f32 chans
+      0   16 [                ]  0  1 Const    None      f32     1 0.5f
+      1   17 [15 16           ]  2  1 Block    None      f32 chans *
+      2   28 [17 27           ]  2  1 Block    Rate      f32 chans *
+    TREE 12   [11 9] Audio  FanOut    f32 chans
+      0   33 [28 0            ]  2  1 Audio    None      f32 chans *
+      1   34 [                ]  0  1 Audio    None      f32 chans delay_fix_read(1)
+      2   35 [33 34           ]  2  3 Audio    FanOut    f32 chans +
+    TREE 13   [8 9 10 12] Audio  Sink      f32 chans
+      0   36 [29 0            ]  2  1 Audio    None      f32 chans *
+      1   37 [31 35           ]  2  1 Audio    None      f32 chans *
+      2   38 [36 37           ]  2  1 Audio    None      f32 chans -
+      3   39 [                ]  0  1 Audio    None      f32 chans delay_fix_read(1)
+      4   40 [38 39           ]  2  1 Audio    None      f32 chans +
+      5   41 [40              ]  1  0 Audio    Sink      f32 chans delay_write
+    TREE 14   [5 7] Block  Rate      f32 chans
+      0   18 [                ]  0  1 Const    None      f32     1 0.5f
+      1   19 [15 18           ]  2  1 Block    None      f32 chans *
+      2   30 [19 27           ]  2  1 Block    Rate      f32 chans *
+    TREE 15   [6 7] Block  Rate      f32 chans
+      0   24 [                ]  0  1 Const    None      f32     1 1.0f
+      1   25 [24 13           ]  2  1 Block    None      f32 chans -
+      2   32 [25 27           ]  2  1 Block    Rate      f32 chans *
+    TREE 16   [14 9 15 12] Audio  Sink      f32 chans
+      0   42 [30 0            ]  2  1 Audio    None      f32 chans *
+      1   43 [32 35           ]  2  1 Audio    None      f32 chans *
+      2   44 [42 43           ]  2  1 Audio    None      f32 chans -
+      3   45 [44              ]  1  0 Audio    Sink      f32 chans delay_write
+    TREE 17   [12] Audio  Sink      f32 chans
+      0   46 [35              ]  1  0 Audio    Sink      f32 chans outlet
+-- INIT
+  LOOP  0 [] Init   1
+    TREE 1    [] Init   Rate      f32     1
+      0    2 [                ]  0  1 Const    None      f32     1 6.2831855f
+      1    4 [                ]  0  1 Init     None      f32     1 sd
+      2    6 [2 4             ]  2  1 Init     Rate      f32     1 *
+-- RESET
+-- BLOCK
+  LOOP  1 [0] Block  chans
+    TREE 2    [] Block  Input     f32 chans
+      0    1 [                ]  0  1 Block    Input     f32 chans control(freq)
+    TREE 3    [1 2] Block  FanOut    f32 chans
+      0    7 [6 1             ]  2  2 Block    FanOut    f32 chans *
+    TREE 4    [3] Block  FanOut    f32 chans
+      0    9 [7               ]  1  2 Block    FanOut    f32 chans cos
+    TREE 5    [4] Block  FanOut    f32 chans
+      0   14 [                ]  0  1 Const    None      f32     1 1.0f
+      1   15 [14 9            ]  2  3 Block    FanOut    f32 chans -
+    TREE 6    [3] Block  FanOut    f32 chans
+      0    8 [7               ]  1  1 Block    None      f32 chans sin
+      1   10 [                ]  0  1 Const    None      f32     1 1.4142135f
+      2   11 [8 10            ]  2  1 Block    None      f32 chans *
+      3   12 [                ]  0  1 Const    None      f32     1 0.5f
+      4   13 [11 12           ]  2  2 Block    FanOut    f32 chans *
+    TREE 7    [6] Block  FanOut    f32 chans
+      0   26 [                ]  0  1 Const    None      f32     1 1.0f
+      1   20 [                ]  0  1 Const    None      f32     1 1.0f
+      2   21 [20 13           ]  2  1 Block    None      f32 chans +
+      3   27 [26 21           ]  2  5 Block    FanOut    f32 chans /
+    TREE 8    [5 7] Block  Rate      f32 chans
+      0   29 [15 27           ]  2  1 Block    Rate      f32 chans *
+    TREE 10   [4 7] Block  Rate      f32 chans
+      0   22 [                ]  0  1 Const    None      f32     1 -2.0f
+      1   23 [22 9            ]  2  1 Block    None      f32 chans *
+      2   31 [23 27           ]  2  1 Block    Rate      f32 chans *
+    TREE 11   [5 7] Block  Rate      f32 chans
+      0   16 [                ]  0  1 Const    None      f32     1 0.5f
+      1   17 [15 16           ]  2  1 Block    None      f32 chans *
+      2   28 [17 27           ]  2  1 Block    Rate      f32 chans *
+    TREE 14   [5 7] Block  Rate      f32 chans
+      0   18 [                ]  0  1 Const    None      f32     1 0.5f
+      1   19 [15 18           ]  2  1 Block    None      f32 chans *
+      2   30 [19 27           ]  2  1 Block    Rate      f32 chans *
+    TREE 15   [6 7] Block  Rate      f32 chans
+      0   24 [                ]  0  1 Const    None      f32     1 1.0f
+      1   25 [24 13           ]  2  1 Block    None      f32 chans -
+      2   32 [25 27           ]  2  1 Block    Rate      f32 chans *
+-- AUDIO
+GRAPH 0
+  LOOP  2 [1] Audio  chans
+    TREE 9    [] Audio  Input     f32 chans
+      0    0 [                ]  0  3 Audio    Input     f32 chans inlet(in)
+    TREE 12   [11 9] Audio  FanOut    f32 chans
+      0   33 [28 0            ]  2  1 Audio    None      f32 chans *
+      1   34 [                ]  0  1 Audio    None      f32 chans delay_fix_read(1)
+      2   35 [33 34           ]  2  3 Audio    FanOut    f32 chans +
+    TREE 13   [8 9 10 12] Audio  Sink      f32 chans
+      0   36 [29 0            ]  2  1 Audio    None      f32 chans *
+      1   37 [31 35           ]  2  1 Audio    None      f32 chans *
+      2   38 [36 37           ]  2  1 Audio    None      f32 chans -
+      3   39 [                ]  0  1 Audio    None      f32 chans delay_fix_read(1)
+      4   40 [38 39           ]  2  1 Audio    None      f32 chans +
+      5   41 [40              ]  1  0 Audio    Sink      f32 chans delay_write
+    TREE 16   [14 9 15 12] Audio  Sink      f32 chans
+      0   42 [30 0            ]  2  1 Audio    None      f32 chans *
+      1   43 [32 35           ]  2  1 Audio    None      f32 chans *
+      2   44 [42 43           ]  2  1 Audio    None      f32 chans -
+      3   45 [44              ]  1  0 Audio    Sink      f32 chans delay_write
+    TREE 17   [12] Audio  Sink      f32 chans
+      0   46 [35              ]  1  0 Audio    Sink      f32 chans outlet
+-- PARAMETER GROUPS
+GROUP 0 sources [freq] nodes [1 7 9 15 8 11 13 21 27 29 23 31 17 28 19 30 25 32]
+-- CYCLES
+CYCLE 0 weight 1 recurrence nodes [34 35 37 38 39 40 43 44] delays [34<-40:1 39<-44:1]
+  CLASS affine-block order 2 STRATEGY channel-vector
+DELAY 0 f32 chans
+    34 f32 chans delay_fix_read(1)
+    41 f32 chans delay_write
+DELAY 1 f32 chans
+    39 f32 chans delay_fix_read(1)
+    45 f32 chans delay_write
+
+SYNTH lpfShared
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+IN 1 freq f32 1 continuous [20.0 20000.0] init 440.0 exp
+OUT 0 out f32 chans
+-- SORTED EXPRS
+      0   14 [                ]  0  1 Const    None      f32     1 1.0f
+      1    2 [                ]  0  1 Const    None      f32     1 6.2831855f
+      2    4 [                ]  0  1 Init     None      f32     1 sd
+      3    6 [2 4             ]  2  1 Init     Rate      f32     1 *
+      4    1 [                ]  0  1 Block    Input     f32     1 control(freq)
+      5    7 [6 1             ]  2  2 Block    FanOut    f32     1 *
+      6    9 [7               ]  1  2 Block    FanOut    f32     1 cos
+      7   15 [14 9            ]  2  3 Block    FanOut    f32     1 -
+      8   26 [                ]  0  1 Const    None      f32     1 1.0f
+      9   20 [                ]  0  1 Const    None      f32     1 1.0f
+     10    8 [7               ]  1  1 Block    None      f32     1 sin
+     11   10 [                ]  0  1 Const    None      f32     1 1.4142135f
+     12   11 [8 10            ]  2  1 Block    None      f32     1 *
+     13   12 [                ]  0  1 Const    None      f32     1 0.5f
+     14   13 [11 12           ]  2  2 Block    FanOut    f32     1 *
+     15   21 [20 13           ]  2  1 Block    None      f32     1 +
+     16   27 [26 21           ]  2  5 Block    FanOut    f32     1 /
+     17   29 [15 27           ]  2  1 Block    Rate      f32     1 *
+     18    0 [                ]  0  3 Audio    Input     f32 chans inlet(in)
+     19   36 [29 0            ]  2  1 Audio    None      f32 chans *
+     20   22 [                ]  0  1 Const    None      f32     1 -2.0f
+     21   23 [22 9            ]  2  1 Block    None      f32     1 *
+     22   31 [23 27           ]  2  1 Block    Rate      f32     1 *
+     23   16 [                ]  0  1 Const    None      f32     1 0.5f
+     24   17 [15 16           ]  2  1 Block    None      f32     1 *
+     25   28 [17 27           ]  2  1 Block    Rate      f32     1 *
+     26   33 [28 0            ]  2  1 Audio    None      f32 chans *
+     27   34 [                ]  0  1 Audio    None      f32 chans delay_fix_read(1)
+     28   35 [33 34           ]  2  3 Audio    FanOut    f32 chans +
+     29   37 [31 35           ]  2  1 Audio    None      f32 chans *
+     30   38 [36 37           ]  2  1 Audio    None      f32 chans -
+     31   39 [                ]  0  1 Audio    None      f32 chans delay_fix_read(1)
+     32   40 [38 39           ]  2  1 Audio    None      f32 chans +
+     33   41 [40              ]  1  0 Audio    Sink      f32 chans delay_write
+     34   18 [                ]  0  1 Const    None      f32     1 0.5f
+     35   19 [15 18           ]  2  1 Block    None      f32     1 *
+     36   30 [19 27           ]  2  1 Block    Rate      f32     1 *
+     37   42 [30 0            ]  2  1 Audio    None      f32 chans *
+     38   24 [                ]  0  1 Const    None      f32     1 1.0f
+     39   25 [24 13           ]  2  1 Block    None      f32     1 -
+     40   32 [25 27           ]  2  1 Block    Rate      f32     1 *
+     41   43 [32 35           ]  2  1 Audio    None      f32 chans *
+     42   44 [42 43           ]  2  1 Audio    None      f32 chans -
+     43   45 [44              ]  1  0 Audio    Sink      f32 chans delay_write
+     44   46 [35              ]  1  0 Audio    Sink      f32 chans outlet
+-- TREES
+    TREE 1    [] Init   Rate      f32     1
+      0    2 [                ]  0  1 Const    None      f32     1 6.2831855f
+      1    4 [                ]  0  1 Init     None      f32     1 sd
+      2    6 [2 4             ]  2  1 Init     Rate      f32     1 *
+    TREE 2    [] Block  Input     f32     1
+      0    1 [                ]  0  1 Block    Input     f32     1 control(freq)
+    TREE 3    [1 2] Block  FanOut    f32     1
+      0    7 [6 1             ]  2  2 Block    FanOut    f32     1 *
+    TREE 4    [3] Block  FanOut    f32     1
+      0    9 [7               ]  1  2 Block    FanOut    f32     1 cos
+    TREE 5    [4] Block  FanOut    f32     1
+      0   14 [                ]  0  1 Const    None      f32     1 1.0f
+      1   15 [14 9            ]  2  3 Block    FanOut    f32     1 -
+    TREE 6    [3] Block  FanOut    f32     1
+      0    8 [7               ]  1  1 Block    None      f32     1 sin
+      1   10 [                ]  0  1 Const    None      f32     1 1.4142135f
+      2   11 [8 10            ]  2  1 Block    None      f32     1 *
+      3   12 [                ]  0  1 Const    None      f32     1 0.5f
+      4   13 [11 12           ]  2  2 Block    FanOut    f32     1 *
+    TREE 7    [6] Block  FanOut    f32     1
+      0   26 [                ]  0  1 Const    None      f32     1 1.0f
+      1   20 [                ]  0  1 Const    None      f32     1 1.0f
+      2   21 [20 13           ]  2  1 Block    None      f32     1 +
+      3   27 [26 21           ]  2  5 Block    FanOut    f32     1 /
+    TREE 8    [5 7] Block  Rate      f32     1
+      0   29 [15 27           ]  2  1 Block    Rate      f32     1 *
+    TREE 9    [] Audio  Input     f32 chans
+      0    0 [                ]  0  3 Audio    Input     f32 chans inlet(in)
+    TREE 10   [4 7] Block  Rate      f32     1
+      0   22 [                ]  0  1 Const    None      f32     1 -2.0f
+      1   23 [22 9            ]  2  1 Block    None      f32     1 *
+      2   31 [23 27           ]  2  1 Block    Rate      f32     1 *
+    TREE 11   [5 7] Block  Rate      f32     1
+      0   16 [                ]  0  1 Const    None      f32     1 0.5f
+      1   17 [15 16           ]  2  1 Block    None      f32     1 *
+      2   28 [17 27           ]  2  1 Block    Rate      f32     1 *
+    TREE 12   [11 9] Audio  FanOut    f32 chans
+      0   33 [28 0            ]  2  1 Audio    None      f32 chans *
+      1   34 [                ]  0  1 Audio    None      f32 chans delay_fix_read(1)
+      2   35 [33 34           ]  2  3 Audio    FanOut    f32 chans +
+    TREE 13   [8 9 10 12] Audio  Sink      f32 chans
+      0   36 [29 0            ]  2  1 Audio    None      f32 chans *
+      1   37 [31 35           ]  2  1 Audio    None      f32 chans *
+      2   38 [36 37           ]  2  1 Audio    None      f32 chans -
+      3   39 [                ]  0  1 Audio    None      f32 chans delay_fix_read(1)
+      4   40 [38 39           ]  2  1 Audio    None      f32 chans +
+      5   41 [40              ]  1  0 Audio    Sink      f32 chans delay_write
+    TREE 14   [5 7] Block  Rate      f32     1
+      0   18 [                ]  0  1 Const    None      f32     1 0.5f
+      1   19 [15 18           ]  2  1 Block    None      f32     1 *
+      2   30 [19 27           ]  2  1 Block    Rate      f32     1 *
+    TREE 15   [6 7] Block  Rate      f32     1
+      0   24 [                ]  0  1 Const    None      f32     1 1.0f
+      1   25 [24 13           ]  2  1 Block    None      f32     1 -
+      2   32 [25 27           ]  2  1 Block    Rate      f32     1 *
+    TREE 16   [14 9 15 12] Audio  Sink      f32 chans
+      0   42 [30 0            ]  2  1 Audio    None      f32 chans *
+      1   43 [32 35           ]  2  1 Audio    None      f32 chans *
+      2   44 [42 43           ]  2  1 Audio    None      f32 chans -
+      3   45 [44              ]  1  0 Audio    Sink      f32 chans delay_write
+    TREE 17   [12] Audio  Sink      f32 chans
+      0   46 [35              ]  1  0 Audio    Sink      f32 chans outlet
+-- INIT
+  LOOP  0 [] Init   1
+    TREE 1    [] Init   Rate      f32     1
+      0    2 [                ]  0  1 Const    None      f32     1 6.2831855f
+      1    4 [                ]  0  1 Init     None      f32     1 sd
+      2    6 [2 4             ]  2  1 Init     Rate      f32     1 *
+-- RESET
+-- BLOCK
+  LOOP  1 [0] Block  1
+    TREE 2    [] Block  Input     f32     1
+      0    1 [                ]  0  1 Block    Input     f32     1 control(freq)
+    TREE 3    [1 2] Block  FanOut    f32     1
+      0    7 [6 1             ]  2  2 Block    FanOut    f32     1 *
+    TREE 4    [3] Block  FanOut    f32     1
+      0    9 [7               ]  1  2 Block    FanOut    f32     1 cos
+    TREE 5    [4] Block  FanOut    f32     1
+      0   14 [                ]  0  1 Const    None      f32     1 1.0f
+      1   15 [14 9            ]  2  3 Block    FanOut    f32     1 -
+    TREE 6    [3] Block  FanOut    f32     1
+      0    8 [7               ]  1  1 Block    None      f32     1 sin
+      1   10 [                ]  0  1 Const    None      f32     1 1.4142135f
+      2   11 [8 10            ]  2  1 Block    None      f32     1 *
+      3   12 [                ]  0  1 Const    None      f32     1 0.5f
+      4   13 [11 12           ]  2  2 Block    FanOut    f32     1 *
+    TREE 7    [6] Block  FanOut    f32     1
+      0   26 [                ]  0  1 Const    None      f32     1 1.0f
+      1   20 [                ]  0  1 Const    None      f32     1 1.0f
+      2   21 [20 13           ]  2  1 Block    None      f32     1 +
+      3   27 [26 21           ]  2  5 Block    FanOut    f32     1 /
+    TREE 8    [5 7] Block  Rate      f32     1
+      0   29 [15 27           ]  2  1 Block    Rate      f32     1 *
+    TREE 10   [4 7] Block  Rate      f32     1
+      0   22 [                ]  0  1 Const    None      f32     1 -2.0f
+      1   23 [22 9            ]  2  1 Block    None      f32     1 *
+      2   31 [23 27           ]  2  1 Block    Rate      f32     1 *
+    TREE 11   [5 7] Block  Rate      f32     1
+      0   16 [                ]  0  1 Const    None      f32     1 0.5f
+      1   17 [15 16           ]  2  1 Block    None      f32     1 *
+      2   28 [17 27           ]  2  1 Block    Rate      f32     1 *
+    TREE 14   [5 7] Block  Rate      f32     1
+      0   18 [                ]  0  1 Const    None      f32     1 0.5f
+      1   19 [15 18           ]  2  1 Block    None      f32     1 *
+      2   30 [19 27           ]  2  1 Block    Rate      f32     1 *
+    TREE 15   [6 7] Block  Rate      f32     1
+      0   24 [                ]  0  1 Const    None      f32     1 1.0f
+      1   25 [24 13           ]  2  1 Block    None      f32     1 -
+      2   32 [25 27           ]  2  1 Block    Rate      f32     1 *
+-- AUDIO
+GRAPH 0
+  LOOP  2 [1] Audio  chans
+    TREE 9    [] Audio  Input     f32 chans
+      0    0 [                ]  0  3 Audio    Input     f32 chans inlet(in)
+    TREE 12   [11 9] Audio  FanOut    f32 chans
+      0   33 [28 0            ]  2  1 Audio    None      f32 chans *
+      1   34 [                ]  0  1 Audio    None      f32 chans delay_fix_read(1)
+      2   35 [33 34           ]  2  3 Audio    FanOut    f32 chans +
+    TREE 13   [8 9 10 12] Audio  Sink      f32 chans
+      0   36 [29 0            ]  2  1 Audio    None      f32 chans *
+      1   37 [31 35           ]  2  1 Audio    None      f32 chans *
+      2   38 [36 37           ]  2  1 Audio    None      f32 chans -
+      3   39 [                ]  0  1 Audio    None      f32 chans delay_fix_read(1)
+      4   40 [38 39           ]  2  1 Audio    None      f32 chans +
+      5   41 [40              ]  1  0 Audio    Sink      f32 chans delay_write
+    TREE 16   [14 9 15 12] Audio  Sink      f32 chans
+      0   42 [30 0            ]  2  1 Audio    None      f32 chans *
+      1   43 [32 35           ]  2  1 Audio    None      f32 chans *
+      2   44 [42 43           ]  2  1 Audio    None      f32 chans -
+      3   45 [44              ]  1  0 Audio    Sink      f32 chans delay_write
+    TREE 17   [12] Audio  Sink      f32 chans
+      0   46 [35              ]  1  0 Audio    Sink      f32 chans outlet
+-- PARAMETER GROUPS
+GROUP 0 sources [freq] nodes [1 7 9 15 8 11 13 21 27 29 23 31 17 28 19 30 25 32]
+-- CYCLES
+CYCLE 0 weight 1 recurrence nodes [34 35 37 38 39 40 43 44] delays [34<-40:1 39<-44:1]
+  CLASS affine-block order 2 STRATEGY channel-vector
+DELAY 0 f32 chans
+    34 f32 chans delay_fix_read(1)
+    41 f32 chans delay_write
+DELAY 1 f32 chans
+    39 f32 chans delay_fix_read(1)
+    45 f32 chans delay_write
+
+SYNTH sinN
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 freq f32 chans continuous [20.0 20000.0] init 440.0 exp
+OUT 0 out f32 chans
+-- SORTED EXPRS
+      0    1 [                ]  0  1 Const    None      f32     1 0.0f
+      1    3 [                ]  0  2 Audio    FanOut    f64 chans delay_fix_read(1)
+      2    2 [1               ]  1  0 Init     Sink      f32     0 delay_init
+      3    0 [                ]  0  1 Block    Input     f32 chans control(freq)
+      4    4 [0               ]  1  1 Block    None      f64 chans cast_f64
+      5    5 [                ]  0  1 Init     None      f32     1 sd
+      6    6 [5               ]  1  1 Init     Rate      f64     1 cast_f64
+      7    7 [4 6             ]  2  1 Block    Rate      f64 chans *
+      8    8 [3 7             ]  2  2 Audio    FanOut    f64 chans +
+      9    9 [8               ]  1  1 Audio    None      f64 chans floor
+     10   10 [8 9             ]  2  1 Audio    None      f64 chans -
+     11   11 [10              ]  1  0 Audio    Sink      f64 chans delay_write
+     12   14 [                ]  0  1 Const    None      f32     1 2.0f
+     13   13 [3               ]  1  1 Audio    None      f32 chans cast_f32
+     14   15 [14 13           ]  2  1 Audio    None      f32 chans *
+     15   16 [15              ]  1  1 Audio    None      f32 chans sinpi
+     16   17 [16              ]  1  0 Audio    Sink      f32 chans outlet
+-- TREES
+    TREE 1    [] Audio  FanOut    f64 chans
+      0    3 [                ]  0  2 Audio    FanOut    f64 chans delay_fix_read(1)
+    TREE 2    [] Init   Sink      f32     0
+      0    1 [                ]  0  1 Const    None      f32     1 0.0f
+      1    2 [1               ]  1  0 Init     Sink      f32     0 delay_init
+    TREE 3    [] Block  Input     f32 chans
+      0    0 [                ]  0  1 Block    Input     f32 chans control(freq)
+    TREE 4    [] Init   Rate      f64     1
+      0    5 [                ]  0  1 Init     None      f32     1 sd
+      1    6 [5               ]  1  1 Init     Rate      f64     1 cast_f64
+    TREE 5    [3 4] Block  Rate      f64 chans
+      0    4 [0               ]  1  1 Block    None      f64 chans cast_f64
+      1    7 [4 6             ]  2  1 Block    Rate      f64 chans *
+    TREE 6    [1 5] Audio  FanOut    f64 chans
+      0    8 [3 7             ]  2  2 Audio    FanOut    f64 chans +
+    TREE 7    [6] Audio  Sink      f64 chans
+      0    9 [8               ]  1  1 Audio    None      f64 chans floor
+      1   10 [8 9             ]  2  1 Audio    None      f64 chans -
+      2   11 [10              ]  1  0 Audio    Sink      f64 chans delay_write
+    TREE 8    [1] Audio  Sink      f32 chans
+      0   14 [                ]  0  1 Const    None      f32     1 2.0f
+      1   13 [3               ]  1  1 Audio    None      f32 chans cast_f32
+      2   15 [14 13           ]  2  1 Audio    None      f32 chans *
+      3   16 [15              ]  1  1 Audio    None      f32 chans sinpi
+      4   17 [16              ]  1  0 Audio    Sink      f32 chans outlet
+-- INIT
+  LOOP  1 [] Init   0
+    TREE 2    [] Init   Sink      f32     0
+      0    1 [                ]  0  1 Const    None      f32     1 0.0f
+      1    2 [1               ]  1  0 Init     Sink      f32     0 delay_init
+  LOOP  3 [] Init   1
+    TREE 4    [] Init   Rate      f64     1
+      0    5 [                ]  0  1 Init     None      f32     1 sd
+      1    6 [5               ]  1  1 Init     Rate      f64     1 cast_f64
+-- RESET
+-- BLOCK
+  LOOP  2 [3] Block  chans
+    TREE 3    [] Block  Input     f32 chans
+      0    0 [                ]  0  1 Block    Input     f32 chans control(freq)
+    TREE 5    [3 4] Block  Rate      f64 chans
+      0    4 [0               ]  1  1 Block    None      f64 chans cast_f64
+      1    7 [4 6             ]  2  1 Block    Rate      f64 chans *
+-- AUDIO
+GRAPH 0
+  LOOP  0 [2] Audio  chans
+    TREE 1    [] Audio  FanOut    f64 chans
+      0    3 [                ]  0  2 Audio    FanOut    f64 chans delay_fix_read(1)
+    TREE 6    [1 5] Audio  FanOut    f64 chans
+      0    8 [3 7             ]  2  2 Audio    FanOut    f64 chans +
+    TREE 7    [6] Audio  Sink      f64 chans
+      0    9 [8               ]  1  1 Audio    None      f64 chans floor
+      1   10 [8 9             ]  2  1 Audio    None      f64 chans -
+      2   11 [10              ]  1  0 Audio    Sink      f64 chans delay_write
+    TREE 8    [1] Audio  Sink      f32 chans
+      0   14 [                ]  0  1 Const    None      f32     1 2.0f
+      1   13 [3               ]  1  1 Audio    None      f32 chans cast_f32
+      2   15 [14 13           ]  2  1 Audio    None      f32 chans *
+      3   16 [15              ]  1  1 Audio    None      f32 chans sinpi
+      4   17 [16              ]  1  0 Audio    Sink      f32 chans outlet
+-- PARAMETER GROUPS
+GROUP 0 sources [freq] nodes [0 4 7]
+-- CYCLES
+CYCLE 0 weight 1 recurrence nodes [3 8 9 10] delays [3<-10:1]
+  CLASS scan(+wrap) STRATEGY channel-vector
+DELAY 0 f64 chans
+     2 f32 0 delay_init
+     3 f64 chans delay_fix_read(1)
+    11 f64 chans delay_write
+
+SYNTH d1N
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+OUT 0 out f32 chans
+-- SORTED EXPRS
+      0    1 [                ]  0  1 Const    None      f32     1 0.0f
+      1    3 [                ]  0  2 Audio    FanOut    f32 chans delay_fix_read(1)
+      2    2 [1               ]  1  0 Init     Sink      f32     0 delay_init
+      3    0 [                ]  0  2 Audio    Input     f32 chans inlet(in)
+      4    4 [                ]  0  1 Const    None      f32     1 0.5f
+      5    5 [0 4             ]  2  1 Audio    None      f32 chans *
+      6    6 [5 3             ]  2  1 Audio    None      f32 chans +
+      7    7 [6               ]  1  0 Audio    Sink      f32 chans delay_write
+      8    8 [                ]  0  1 Const    None      f32     1 0.5f
+      9    9 [0 8             ]  2  1 Audio    None      f32 chans *
+     10   10 [9 3             ]  2  1 Audio    None      f32 chans +
+     11   11 [10              ]  1  1 Audio    None      f32 chans tanh
+     12   12 [11              ]  1  0 Audio    Sink      f32 chans outlet
+-- TREES
+    TREE 1    [] Audio  FanOut    f32 chans
+      0    3 [                ]  0  2 Audio    FanOut    f32 chans delay_fix_read(1)
+    TREE 2    [] Init   Sink      f32     0
+      0    1 [                ]  0  1 Const    None      f32     1 0.0f
+      1    2 [1               ]  1  0 Init     Sink      f32     0 delay_init
+    TREE 3    [] Audio  Input     f32 chans
+      0    0 [                ]  0  2 Audio    Input     f32 chans inlet(in)
+    TREE 4    [3 1] Audio  Sink      f32 chans
+      0    4 [                ]  0  1 Const    None      f32     1 0.5f
+      1    5 [0 4             ]  2  1 Audio    None      f32 chans *
+      2    6 [5 3             ]  2  1 Audio    None      f32 chans +
+      3    7 [6               ]  1  0 Audio    Sink      f32 chans delay_write
+    TREE 5    [3 1] Audio  Sink      f32 chans
+      0    8 [                ]  0  1 Const    None      f32     1 0.5f
+      1    9 [0 8             ]  2  1 Audio    None      f32 chans *
+      2   10 [9 3             ]  2  1 Audio    None      f32 chans +
+      3   11 [10              ]  1  1 Audio    None      f32 chans tanh
+      4   12 [11              ]  1  0 Audio    Sink      f32 chans outlet
+-- INIT
+  LOOP  1 [] Init   0
+    TREE 2    [] Init   Sink      f32     0
+      0    1 [                ]  0  1 Const    None      f32     1 0.0f
+      1    2 [1               ]  1  0 Init     Sink      f32     0 delay_init
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  chans
+    TREE 1    [] Audio  FanOut    f32 chans
+      0    3 [                ]  0  2 Audio    FanOut    f32 chans delay_fix_read(1)
+    TREE 3    [] Audio  Input     f32 chans
+      0    0 [                ]  0  2 Audio    Input     f32 chans inlet(in)
+    TREE 4    [3 1] Audio  Sink      f32 chans
+      0    4 [                ]  0  1 Const    None      f32     1 0.5f
+      1    5 [0 4             ]  2  1 Audio    None      f32 chans *
+      2    6 [5 3             ]  2  1 Audio    None      f32 chans +
+      3    7 [6               ]  1  0 Audio    Sink      f32 chans delay_write
+    TREE 5    [3 1] Audio  Sink      f32 chans
+      0    8 [                ]  0  1 Const    None      f32     1 0.5f
+      1    9 [0 8             ]  2  1 Audio    None      f32 chans *
+      2   10 [9 3             ]  2  1 Audio    None      f32 chans +
+      3   11 [10              ]  1  1 Audio    None      f32 chans tanh
+      4   12 [11              ]  1  0 Audio    Sink      f32 chans outlet
+-- PARAMETER GROUPS
+-- CYCLES
+CYCLE 0 weight 1 recurrence nodes [3 6] delays [3<-6:1]
+  CLASS scan(+) STRATEGY channel-vector
+DELAY 0 f32 chans
+     2 f32 0 delay_init
+     3 f32 chans delay_fix_read(1)
+     7 f32 chans delay_write
+
+SYNTH combN
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+IN 1 dt f32 chans continuous [0.001 0.1] init 0.01 lin
+OUT 0 out f32 chans
+-- SORTED EXPRS
+      0   12 [                ]  0  1 Const    None      f32     1 0.1f
+      1    9 [                ]  0  2 Init     Rate      f32     1 fs
+      2   13 [12 9            ]  2  1 Init     None      f32     1 *
+      3    1 [                ]  0  2 Block    Input     f32 chans control(dt)
+      4   10 [1 9             ]  2  1 Block    Rate      f32 chans *
+      5   15 [10              ]  1  1 Audio    None      f32 chans delay_var_read
+      6   14 [13              ]  1  0 Init     Sink      f32     1 max_delay
+      7    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+      8    7 [                ]  0  1 Const    None      f32     1 0.001f
+      9    8 [7 1             ]  2  1 Block    Rate      f32 chans pow
+     10   16 [8 15            ]  2  1 Audio    None      f32 chans *
+     11   17 [0 16            ]  2  2 Audio    FanOut    f32 chans +
+     12   18 [17              ]  1  0 Audio    Sink      f32 chans delay_write
+     13   19 [17              ]  1  0 Audio    Sink      f32 chans outlet
+-- TREES
+    TREE 1    [] Init   Rate      f32     1
+      0    9 [                ]  0  2 Init     Rate      f32     1 fs
+    TREE 2    [] Block  Input     f32 chans
+      0    1 [                ]  0  2 Block    Input     f32 chans control(dt)
+    TREE 3    [2 1] Block  Rate      f32 chans
+      0   10 [1 9             ]  2  1 Block    Rate      f32 chans *
+    TREE 4    [1] Init   Sink      f32     1
+      0   12 [                ]  0  1 Const    None      f32     1 0.1f
+      1   13 [12 9            ]  2  1 Init     None      f32     1 *
+      2   14 [13              ]  1  0 Init     Sink      f32     1 max_delay
+    TREE 5    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 6    [2] Block  Rate      f32 chans
+      0    7 [                ]  0  1 Const    None      f32     1 0.001f
+      1    8 [7 1             ]  2  1 Block    Rate      f32 chans pow
+    TREE 7    [5 6 3] Audio  FanOut    f32 chans
+      0   15 [10              ]  1  1 Audio    None      f32 chans delay_var_read
+      1   16 [8 15            ]  2  1 Audio    None      f32 chans *
+      2   17 [0 16            ]  2  2 Audio    FanOut    f32 chans +
+    TREE 8    [7] Audio  Sink      f32 chans
+      0   18 [17              ]  1  0 Audio    Sink      f32 chans delay_write
+    TREE 9    [7] Audio  Sink      f32 chans
+      0   19 [17              ]  1  0 Audio    Sink      f32 chans outlet
+-- INIT
+  LOOP  0 [] Init   1
+    TREE 1    [] Init   Rate      f32     1
+      0    9 [                ]  0  2 Init     Rate      f32     1 fs
+    TREE 4    [1] Init   Sink      f32     1
+      0   12 [                ]  0  1 Const    None      f32     1 0.1f
+      1   13 [12 9            ]  2  1 Init     None      f32     1 *
+      2   14 [13              ]  1  0 Init     Sink      f32     1 max_delay
+-- RESET
+-- BLOCK
+  LOOP  1 [0] Block  chans
+    TREE 2    [] Block  Input     f32 chans
+      0    1 [                ]  0  2 Block    Input     f32 chans control(dt)
+    TREE 3    [2 1] Block  Rate      f32 chans
+      0   10 [1 9             ]  2  1 Block    Rate      f32 chans *
+    TREE 6    [2] Block  Rate      f32 chans
+      0    7 [                ]  0  1 Const    None      f32     1 0.001f
+      1    8 [7 1             ]  2  1 Block    Rate      f32 chans pow
+-- AUDIO
+GRAPH 0
+  LOOP  2 [1] Audio  chans
+    TREE 5    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 7    [5 6 3] Audio  FanOut    f32 chans
+      0   15 [10              ]  1  1 Audio    None      f32 chans delay_var_read
+      1   16 [8 15            ]  2  1 Audio    None      f32 chans *
+      2   17 [0 16            ]  2  2 Audio    FanOut    f32 chans +
+    TREE 8    [7] Audio  Sink      f32 chans
+      0   18 [17              ]  1  0 Audio    Sink      f32 chans delay_write
+    TREE 9    [7] Audio  Sink      f32 chans
+      0   19 [17              ]  1  0 Audio    Sink      f32 chans outlet
+-- PARAMETER GROUPS
+GROUP 0 sources [dt] nodes [1 10 8]
+-- CYCLES
+CYCLE 0 weight 1 recurrence nodes [15 16 17] delays [15<-17:1]
+  CLASS affine-block order 1 STRATEGY channel-vector
+DELAY 0 f32 chans
+    15 f32 chans delay_var_read
+    18 f32 chans delay_write
+
+SYNTH noiseN
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 amp f32 1 continuous [0.0 8.0] init 2.0 lin
+OUT 0 out f32 chans
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    None      f32 chans birand
+      1    1 [                ]  0  1 Block    Input     f32     1 control(amp)
+      2    2 [0 1             ]  2  1 Audio    None      f32 chans *
+      3    3 [2               ]  1  0 Audio    Sink      f32 chans outlet
+-- TREES
+    TREE 1    [] Block  Input     f32     1
+      0    1 [                ]  0  1 Block    Input     f32     1 control(amp)
+    TREE 2    [1] Audio  Sink      f32 chans
+      0    0 [                ]  0  1 Audio    None      f32 chans birand
+      1    2 [0 1             ]  2  1 Audio    None      f32 chans *
+      2    3 [2               ]  1  0 Audio    Sink      f32 chans outlet
+-- INIT
+-- RESET
+-- BLOCK
+  LOOP  0 [] Block  1
+    TREE 1    [] Block  Input     f32     1
+      0    1 [                ]  0  1 Block    Input     f32     1 control(amp)
+-- AUDIO
+GRAPH 0
+  LOOP  1 [0] Audio  chans
+    TREE 2    [1] Audio  Sink      f32 chans
+      0    0 [                ]  0  1 Audio    None      f32 chans birand
+      1    2 [0 1             ]  2  1 Audio    None      f32 chans *
+      2    3 [2               ]  1  0 Audio    Sink      f32 chans outlet
+-- PARAMETER GROUPS
+GROUP 0 sources [amp] nodes [1]
+-- CYCLES
+
+SYNTH bufN
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 rate f32 chans continuous [0.1 1.0] init 0.3 lin
+OUT 0 out f64 1
+-- SORTED EXPRS
+      0    1 [                ]  0  1 Const    None      f32     1 0.0f
+      1    3 [                ]  0  2 Audio    FanOut    f64 chans delay_fix_read(1)
+      2    2 [1               ]  1  0 Init     Sink      f32     0 delay_init
+      3    0 [                ]  0  1 Block    Input     f32 chans control(rate)
+      4    4 [0               ]  1  1 Block    None      f64 chans cast_f64
+      5    5 [                ]  0  1 Init     None      f32     1 sd
+      6    6 [5               ]  1  1 Init     Rate      f64     1 cast_f64
+      7    7 [4 6             ]  2  1 Block    Rate      f64 chans *
+      8    8 [3 7             ]  2  2 Audio    FanOut    f64 chans +
+      9    9 [8               ]  1  1 Audio    None      f64 chans floor
+     10   10 [8 9             ]  2  1 Audio    None      f64 chans -
+     11   11 [10              ]  1  0 Audio    Sink      f64 chans delay_write
+     12   22 [                ]  0  1 Const    None      f32     1 200.0f
+     13   13 [3               ]  1  1 Audio    None      f32 chans cast_f32
+     14   23 [22 13           ]  2  1 Audio    None      f32 chans *
+     15   24 [                ]  0  1 Const    None      f32     1 -100.0f
+     16   25 [23 24           ]  2  1 Audio    None      f32 chans +
+     17   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
+     18   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+-- TREES
+    TREE 1    [] Audio  FanOut    f64 chans
+      0    3 [                ]  0  2 Audio    FanOut    f64 chans delay_fix_read(1)
+    TREE 2    [] Init   Sink      f32     0
+      0    1 [                ]  0  1 Const    None      f32     1 0.0f
+      1    2 [1               ]  1  0 Init     Sink      f32     0 delay_init
+    TREE 3    [] Block  Input     f32 chans
+      0    0 [                ]  0  1 Block    Input     f32 chans control(rate)
+    TREE 4    [] Init   Rate      f64     1
+      0    5 [                ]  0  1 Init     None      f32     1 sd
+      1    6 [5               ]  1  1 Init     Rate      f64     1 cast_f64
+    TREE 5    [3 4] Block  Rate      f64 chans
+      0    4 [0               ]  1  1 Block    None      f64 chans cast_f64
+      1    7 [4 6             ]  2  1 Block    Rate      f64 chans *
+    TREE 6    [1 5] Audio  FanOut    f64 chans
+      0    8 [3 7             ]  2  2 Audio    FanOut    f64 chans +
+    TREE 7    [6] Audio  Sink      f64 chans
+      0    9 [8               ]  1  1 Audio    None      f64 chans floor
+      1   10 [8 9             ]  2  1 Audio    None      f64 chans -
+      2   11 [10              ]  1  0 Audio    Sink      f64 chans delay_write
+    TREE 8    [1] Audio  Sink      f64     1
+      0   22 [                ]  0  1 Const    None      f32     1 200.0f
+      1   13 [3               ]  1  1 Audio    None      f32 chans cast_f32
+      2   23 [22 13           ]  2  1 Audio    None      f32 chans *
+      3   24 [                ]  0  1 Const    None      f32     1 -100.0f
+      4   25 [23 24           ]  2  1 Audio    None      f32 chans +
+      5   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
+      6   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+-- INIT
+  LOOP  1 [] Init   0
+    TREE 2    [] Init   Sink      f32     0
+      0    1 [                ]  0  1 Const    None      f32     1 0.0f
+      1    2 [1               ]  1  0 Init     Sink      f32     0 delay_init
+  LOOP  3 [] Init   1
+    TREE 4    [] Init   Rate      f64     1
+      0    5 [                ]  0  1 Init     None      f32     1 sd
+      1    6 [5               ]  1  1 Init     Rate      f64     1 cast_f64
+-- RESET
+-- BLOCK
+  LOOP  2 [3] Block  chans
+    TREE 3    [] Block  Input     f32 chans
+      0    0 [                ]  0  1 Block    Input     f32 chans control(rate)
+    TREE 5    [3 4] Block  Rate      f64 chans
+      0    4 [0               ]  1  1 Block    None      f64 chans cast_f64
+      1    7 [4 6             ]  2  1 Block    Rate      f64 chans *
+-- AUDIO
+GRAPH 0
+  LOOP  0 [2] Audio  chans
+    TREE 1    [] Audio  FanOut    f64 chans
+      0    3 [                ]  0  2 Audio    FanOut    f64 chans delay_fix_read(1)
+    TREE 6    [1 5] Audio  FanOut    f64 chans
+      0    8 [3 7             ]  2  2 Audio    FanOut    f64 chans +
+    TREE 7    [6] Audio  Sink      f64 chans
+      0    9 [8               ]  1  1 Audio    None      f64 chans floor
+      1   10 [8 9             ]  2  1 Audio    None      f64 chans -
+      2   11 [10              ]  1  0 Audio    Sink      f64 chans delay_write
+  LOOP  4 [0] Audio  1
+    TREE 8    [1] Audio  Sink      f64     1
+      0   22 [                ]  0  1 Const    None      f32     1 200.0f
+      1   13 [3               ]  1  1 Audio    None      f32 chans cast_f32
+      2   23 [22 13           ]  2  1 Audio    None      f32 chans *
+      3   24 [                ]  0  1 Const    None      f32     1 -100.0f
+      4   25 [23 24           ]  2  1 Audio    None      f32 chans +
+      5   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
+      6   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+-- PARAMETER GROUPS
+GROUP 0 sources [rate] nodes [0 4 7]
+-- CYCLES
+CYCLE 0 weight 1 recurrence nodes [3 8 9 10] delays [3<-10:1]
+  CLASS scan(+wrap) STRATEGY channel-vector
+DELAY 0 f64 chans
+     2 f32 0 delay_init
+     3 f64 chans delay_fix_read(1)
+    11 f64 chans delay_write
+
+SYNTH mixN
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+IN 1 gain f32 chans continuous [0.0 8.0] init 2.0 lin
+OUT 0 out f32 1
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+      1    1 [                ]  0  1 Block    Input     f32 chans control(gain)
+      2    2 [0 1             ]  2  1 Audio    Temp      f32 chans *
+      3    3 [2               ]  1  1 Audio    SeparateLoop f32     1 reduce(+, 1)
+      4    4 [3               ]  1  0 Audio    Sink      f32     1 outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 2    [] Block  Input     f32 chans
+      0    1 [                ]  0  1 Block    Input     f32 chans control(gain)
+    TREE 3    [1 2] Audio  Temp      f32 chans
+      0    2 [0 1             ]  2  1 Audio    Temp      f32 chans *
+    TREE 4    [3*] Audio  SeparateLoop f32     1
+      0    3 [2               ]  1  1 Audio    SeparateLoop f32     1 reduce(+, 1)
+    TREE 5    [4] Audio  Sink      f32     1
+      0    4 [3               ]  1  0 Audio    Sink      f32     1 outlet
+-- INIT
+-- RESET
+-- BLOCK
+  LOOP  1 [] Block  chans
+    TREE 2    [] Block  Input     f32 chans
+      0    1 [                ]  0  1 Block    Input     f32 chans control(gain)
+-- AUDIO
+GRAPH 0
+  LOOP  0 [1] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 3    [1 2] Audio  Temp      f32 chans
+      0    2 [0 1             ]  2  1 Audio    Temp      f32 chans *
+  LOOP  2 [0] Audio  1
+    TREE 4    [3*] Audio  SeparateLoop f32     1
+      0    3 [2               ]  1  1 Audio    SeparateLoop f32     1 reduce(+, 1)
+    TREE 5    [4] Audio  Sink      f32     1
+      0    4 [3               ]  1  0 Audio    Sink      f32     1 outlet
+-- PARAMETER GROUPS
+GROUP 0 sources [gain] nodes [1]
+-- CYCLES
+
+SYNTH vec2
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+OUT 0 out f32 lcm(2, chans)
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+      1    1 [                ]  0  1 Const    None      f32     2 {1.0f, 1.01f}
+      2    2 [0 1             ]  2  1 Audio    None      f32 lcm(2, chans) *
+      3    3 [2               ]  1  0 Audio    Sink      f32 lcm(2, chans) outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 2    [1] Audio  Sink      f32 lcm(2, chans)
+      0    1 [                ]  0  1 Const    None      f32     2 {1.0f, 1.01f}
+      1    2 [0 1             ]  2  1 Audio    None      f32 lcm(2, chans) *
+      2    3 [2               ]  1  0 Audio    Sink      f32 lcm(2, chans) outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+  LOOP  1 [0] Audio  lcm(2, chans)
+    TREE 2    [1] Audio  Sink      f32 lcm(2, chans)
+      0    1 [                ]  0  1 Const    None      f32     2 {1.0f, 1.01f}
+      1    2 [0 1             ]  2  1 Audio    None      f32 lcm(2, chans) *
+      2    3 [2               ]  1  0 Audio    Sink      f32 lcm(2, chans) outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH vec2even
+-- ARGS
+ARG chans default 2
+COND 2 divides chans
+-- PORTS
+IN 0 in f32 chans
+OUT 0 out f32 chans
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+      1    1 [                ]  0  1 Const    None      f32     2 {1.0f, 1.01f}
+      2    2 [0 1             ]  2  1 Audio    None      f32 chans *
+      3    3 [2               ]  1  0 Audio    Sink      f32 chans outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 2    [1] Audio  Sink      f32 chans
+      0    1 [                ]  0  1 Const    None      f32     2 {1.0f, 1.01f}
+      1    2 [0 1             ]  2  1 Audio    None      f32 chans *
+      2    3 [2               ]  1  0 Audio    Sink      f32 chans outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 2    [1] Audio  Sink      f32 chans
+      0    1 [                ]  0  1 Const    None      f32     2 {1.0f, 1.01f}
+      1    2 [0 1             ]  2  1 Audio    None      f32 chans *
+      2    3 [2               ]  1  0 Audio    Sink      f32 chans outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH twoArgs
+-- ARGS
+ARG a default 2
+ARG b default 2
+-- PORTS
+IN 0 x f32 a
+IN 1 y f32 b
+OUT 0 out f32 lcm(a, b)
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32     a inlet(x)
+      1    1 [                ]  0  1 Audio    Input     f32     b inlet(y)
+      2    2 [0 1             ]  2  1 Audio    None      f32 lcm(a, b) *
+      3    3 [2               ]  1  0 Audio    Sink      f32 lcm(a, b) outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32     a
+      0    0 [                ]  0  1 Audio    Input     f32     a inlet(x)
+    TREE 2    [] Audio  Input     f32     b
+      0    1 [                ]  0  1 Audio    Input     f32     b inlet(y)
+    TREE 3    [1 2] Audio  Sink      f32 lcm(a, b)
+      0    2 [0 1             ]  2  1 Audio    None      f32 lcm(a, b) *
+      1    3 [2               ]  1  0 Audio    Sink      f32 lcm(a, b) outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  a
+    TREE 1    [] Audio  Input     f32     a
+      0    0 [                ]  0  1 Audio    Input     f32     a inlet(x)
+  LOOP  1 [] Audio  b
+    TREE 2    [] Audio  Input     f32     b
+      0    1 [                ]  0  1 Audio    Input     f32     b inlet(y)
+  LOOP  2 [0 1] Audio  lcm(a, b)
+    TREE 3    [1 2] Audio  Sink      f32 lcm(a, b)
+      0    2 [0 1             ]  2  1 Audio    None      f32 lcm(a, b) *
+      1    3 [2               ]  1  0 Audio    Sink      f32 lcm(a, b) outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH outer
+-- ARGS
+ARG outs default 2
+ARG ins default 2
+-- PORTS
+IN 0 a f32 outs x 1
+IN 1 b f32 ins
+OUT 0 out f32 outs x ins
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 outs x 1 inlet(a)
+      1    1 [                ]  0  1 Audio    Input     f32   ins inlet(b)
+      2    2 [0 1             ]  2  1 Audio    None      f32 outs x ins *
+      3    3 [2               ]  1  0 Audio    Sink      f32 outs x ins outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 outs x 1
+      0    0 [                ]  0  1 Audio    Input     f32 outs x 1 inlet(a)
+    TREE 2    [] Audio  Input     f32   ins
+      0    1 [                ]  0  1 Audio    Input     f32   ins inlet(b)
+    TREE 3    [1 2] Audio  Sink      f32 outs x ins
+      0    2 [0 1             ]  2  1 Audio    None      f32 outs x ins *
+      1    3 [2               ]  1  0 Audio    Sink      f32 outs x ins outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  outs
+    TREE 1    [] Audio  Input     f32 outs x 1
+      0    0 [                ]  0  1 Audio    Input     f32 outs x 1 inlet(a)
+  LOOP  1 [] Audio  ins
+    TREE 2    [] Audio  Input     f32   ins
+      0    1 [                ]  0  1 Audio    Input     f32   ins inlet(b)
+  LOOP  2 [0 1] Audio  outs*ins
+    TREE 3    [1 2] Audio  Sink      f32 outs x ins
+      0    2 [0 1             ]  2  1 Audio    None      f32 outs x ins *
+      1    3 [2               ]  1  0 Audio    Sink      f32 outs x ins outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH pairSum
+-- ARGS
+ARG chans default 2
+COND 2 divides chans
+-- PORTS
+IN 0 in f32 chans
+OUT 0 out f32 chans/2
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+      1    1 [0               ]  1  1 Audio    None      f32 chans/2 x 2 vec_reshape([-1, 2])
+      2    2 [1               ]  1  1 Audio    SeparateLoop f32 chans/2 reduce(+, axis 1)
+      3    3 [2               ]  1  0 Audio    Sink      f32 chans/2 outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 2    [1*] Audio  SeparateLoop f32 chans/2
+      0    1 [0               ]  1  1 Audio    None      f32 chans/2 x 2 vec_reshape([-1, 2])
+      1    2 [1               ]  1  1 Audio    SeparateLoop f32 chans/2 reduce(+, axis 1)
+    TREE 3    [2] Audio  Sink      f32 chans/2
+      0    3 [2               ]  1  0 Audio    Sink      f32 chans/2 outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+  LOOP  1 [0] Audio  chans/2
+    TREE 2    [1*] Audio  SeparateLoop f32 chans/2
+      0    1 [0               ]  1  1 Audio    None      f32 chans/2 x 2 vec_reshape([-1, 2])
+      1    2 [1               ]  1  1 Audio    SeparateLoop f32 chans/2 reduce(+, axis 1)
+    TREE 3    [2] Audio  Sink      f32 chans/2
+      0    3 [2               ]  1  0 Audio    Sink      f32 chans/2 outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH ringPairs
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 2*chans
+IN 1 mod f32 chans
+OUT 0 out f32 chans x 2
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 2*chans inlet(in)
+      1    1 [0               ]  1  1 Audio    None      f32 chans x 2 vec_reshape([-1, 2])
+      2    2 [                ]  0  1 Audio    Input     f32 chans inlet(mod)
+      3    3 [2               ]  1  1 Audio    Broadcast f32 chans x 1 vec_reshape([-1, 1])
+      4    4 [1 3             ]  2  1 Audio    None      f32 chans x 2 *
+      5    5 [4               ]  1  0 Audio    Sink      f32 chans x 2 outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 2*chans
+      0    0 [                ]  0  1 Audio    Input     f32 2*chans inlet(in)
+    TREE 2    [] Audio  Input     f32 chans
+      0    2 [                ]  0  1 Audio    Input     f32 chans inlet(mod)
+    TREE 3    [2*] Audio  Broadcast f32 chans x 1
+      0    3 [2               ]  1  1 Audio    Broadcast f32 chans x 1 vec_reshape([-1, 1])
+    TREE 4    [1* 3] Audio  Sink      f32 chans x 2
+      0    1 [0               ]  1  1 Audio    None      f32 chans x 2 vec_reshape([-1, 2])
+      1    4 [1 3             ]  2  1 Audio    None      f32 chans x 2 *
+      2    5 [4               ]  1  0 Audio    Sink      f32 chans x 2 outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  2*chans
+    TREE 1    [] Audio  Input     f32 2*chans
+      0    0 [                ]  0  1 Audio    Input     f32 2*chans inlet(in)
+  LOOP  1 [] Audio  chans
+    TREE 2    [] Audio  Input     f32 chans
+      0    2 [                ]  0  1 Audio    Input     f32 chans inlet(mod)
+  LOOP  2 [1] Audio  chans
+    TREE 3    [2*] Audio  Broadcast f32 chans x 1
+      0    3 [2               ]  1  1 Audio    Broadcast f32 chans x 1 vec_reshape([-1, 1])
+  LOOP  3 [0 2] Audio  2*chans
+    TREE 4    [1* 3] Audio  Sink      f32 chans x 2
+      0    1 [0               ]  1  1 Audio    None      f32 chans x 2 vec_reshape([-1, 2])
+      1    4 [1 3             ]  2  1 Audio    None      f32 chans x 2 *
+      2    5 [4               ]  1  0 Audio    Sink      f32 chans x 2 outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH matrixMix
+-- ARGS
+ARG outs default 2
+ARG ins default 2
+-- PORTS
+IN 0 m f32 outs x ins
+IN 1 in f32 ins
+OUT 0 out f32 outs
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 outs x ins inlet(m)
+      1    1 [                ]  0  1 Audio    Input     f32   ins inlet(in)
+      2    2 [0 1             ]  2  1 Audio    Temp      f32 outs x ins *
+      3    3 [2               ]  1  1 Audio    SeparateLoop f32  outs reduce(+, axis 1)
+      4    4 [3               ]  1  0 Audio    Sink      f32  outs outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 outs x ins
+      0    0 [                ]  0  1 Audio    Input     f32 outs x ins inlet(m)
+    TREE 2    [] Audio  Input     f32   ins
+      0    1 [                ]  0  1 Audio    Input     f32   ins inlet(in)
+    TREE 3    [1 2] Audio  Temp      f32 outs x ins
+      0    2 [0 1             ]  2  1 Audio    Temp      f32 outs x ins *
+    TREE 4    [3*] Audio  SeparateLoop f32  outs
+      0    3 [2               ]  1  1 Audio    SeparateLoop f32  outs reduce(+, axis 1)
+    TREE 5    [4] Audio  Sink      f32  outs
+      0    4 [3               ]  1  0 Audio    Sink      f32  outs outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  outs*ins
+    TREE 1    [] Audio  Input     f32 outs x ins
+      0    0 [                ]  0  1 Audio    Input     f32 outs x ins inlet(m)
+  LOOP  1 [] Audio  ins
+    TREE 2    [] Audio  Input     f32   ins
+      0    1 [                ]  0  1 Audio    Input     f32   ins inlet(in)
+  LOOP  2 [0 1] Audio  outs*ins
+    TREE 3    [1 2] Audio  Temp      f32 outs x ins
+      0    2 [0 1             ]  2  1 Audio    Temp      f32 outs x ins *
+  LOOP  3 [2] Audio  outs
+    TREE 4    [3*] Audio  SeparateLoop f32  outs
+      0    3 [2               ]  1  1 Audio    SeparateLoop f32  outs reduce(+, axis 1)
+    TREE 5    [4] Audio  Sink      f32  outs
+      0    4 [3               ]  1  0 Audio    Sink      f32  outs outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH take2
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+OUT 0 out f32 2
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+      1    1 [0               ]  1  1 Audio    None      f32     2 vec_take(2)
+      2    2 [1               ]  1  0 Audio    Sink      f32     2 outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 2    [1*] Audio  Sink      f32     2
+      0    1 [0               ]  1  1 Audio    None      f32     2 vec_take(2)
+      1    2 [1               ]  1  0 Audio    Sink      f32     2 outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+  LOOP  1 [0] Audio  2
+    TREE 2    [1*] Audio  Sink      f32     2
+      0    1 [0               ]  1  1 Audio    None      f32     2 vec_take(2)
+      1    2 [1               ]  1  0 Audio    Sink      f32     2 outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH drop1
+-- ARGS
+ARG chans default 2
+COND chans >= 2
+-- PORTS
+IN 0 in f32 chans
+OUT 0 out f32 chans - 1
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+      1    1 [0               ]  1  1 Audio    None      f32 chans - 1 vec_drop(1)
+      2    2 [1               ]  1  0 Audio    Sink      f32 chans - 1 outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 2    [1*] Audio  Sink      f32 chans - 1
+      0    1 [0               ]  1  1 Audio    None      f32 chans - 1 vec_drop(1)
+      1    2 [1               ]  1  0 Audio    Sink      f32 chans - 1 outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+  LOOP  1 [0] Audio  chans - 1
+    TREE 2    [1*] Audio  Sink      f32 chans - 1
+      0    1 [0               ]  1  1 Audio    None      f32 chans - 1 vec_drop(1)
+      1    2 [1               ]  1  0 Audio    Sink      f32 chans - 1 outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH rev
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+OUT 0 out f32 chans
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+      1    1 [0               ]  1  1 Audio    None      f32 chans vec_reverse
+      2    2 [1               ]  1  0 Audio    Sink      f32 chans outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 2    [1*] Audio  Sink      f32 chans
+      0    1 [0               ]  1  1 Audio    None      f32 chans vec_reverse
+      1    2 [1               ]  1  0 Audio    Sink      f32 chans outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+  LOOP  1 [0] Audio  chans
+    TREE 2    [1*] Audio  Sink      f32 chans
+      0    1 [0               ]  1  1 Audio    None      f32 chans vec_reverse
+      1    2 [1               ]  1  0 Audio    Sink      f32 chans outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH stut
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+OUT 0 out f32 2*chans
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+      1    1 [0               ]  1  1 Audio    None      f32 2*chans vec_stutter(2)
+      2    2 [1               ]  1  0 Audio    Sink      f32 2*chans outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 2    [1*] Audio  Sink      f32 2*chans
+      0    1 [0               ]  1  1 Audio    None      f32 2*chans vec_stutter(2)
+      1    2 [1               ]  1  0 Audio    Sink      f32 2*chans outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+  LOOP  1 [0] Audio  2*chans
+    TREE 2    [1*] Audio  Sink      f32 2*chans
+      0    1 [0               ]  1  1 Audio    None      f32 2*chans vec_stutter(2)
+      1    2 [1               ]  1  0 Audio    Sink      f32 2*chans outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH scanN
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+OUT 0 out f32 chans
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+      1    1 [0               ]  1  1 Audio    SeparateLoop f32 chans scan(+, axis -1)
+      2    2 [1               ]  1  0 Audio    Sink      f32 chans outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 2    [1*] Audio  SeparateLoop f32 chans
+      0    1 [0               ]  1  1 Audio    SeparateLoop f32 chans scan(+, axis -1)
+    TREE 3    [2] Audio  Sink      f32 chans
+      0    2 [1               ]  1  0 Audio    Sink      f32 chans outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+  LOOP  1 [0] Audio  chans
+    TREE 2    [1*] Audio  SeparateLoop f32 chans
+      0    1 [0               ]  1  1 Audio    SeparateLoop f32 chans scan(+, axis -1)
+    TREE 3    [2] Audio  Sink      f32 chans
+      0    2 [1               ]  1  0 Audio    Sink      f32 chans outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH at0
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+OUT 0 out f32 1
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+      1    1 [                ]  0  1 Const    None      i32     1 0
+      2    2 [0 1             ]  2  1 Audio    SeparateLoop f32     1 vec_at
+      3    3 [2               ]  1  0 Audio    Sink      f32     1 outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 2    [1*] Audio  SeparateLoop f32     1
+      0    1 [                ]  0  1 Const    None      i32     1 0
+      1    2 [0 1             ]  2  1 Audio    SeparateLoop f32     1 vec_at
+    TREE 3    [2] Audio  Sink      f32     1
+      0    3 [2               ]  1  0 Audio    Sink      f32     1 outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+  LOOP  1 [0] Audio  1
+    TREE 2    [1*] Audio  SeparateLoop f32     1
+      0    1 [                ]  0  1 Const    None      i32     1 0
+      1    2 [0 1             ]  2  1 Audio    SeparateLoop f32     1 vec_at
+    TREE 3    [2] Audio  Sink      f32     1
+      0    3 [2               ]  1  0 Audio    Sink      f32     1 outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH atSig
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+IN 1 ix f32 1 continuous [0.0 8.0] init 0.0 lin
+OUT 0 out f32 1
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+      1    1 [                ]  0  1 Block    Input     f32     1 control(ix)
+      2    2 [1               ]  1  1 Block    Rate      i32     1 cast_i32
+      3    3 [0 2             ]  2  1 Audio    SeparateLoop f32     1 vec_at
+      4    4 [3               ]  1  0 Audio    Sink      f32     1 outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 2    [] Block  Input     f32     1
+      0    1 [                ]  0  1 Block    Input     f32     1 control(ix)
+    TREE 3    [2] Block  Rate      i32     1
+      0    2 [1               ]  1  1 Block    Rate      i32     1 cast_i32
+    TREE 4    [1* 3*] Audio  SeparateLoop f32     1
+      0    3 [0 2             ]  2  1 Audio    SeparateLoop f32     1 vec_at
+    TREE 5    [4] Audio  Sink      f32     1
+      0    4 [3               ]  1  0 Audio    Sink      f32     1 outlet
+-- INIT
+-- RESET
+-- BLOCK
+  LOOP  1 [] Block  1
+    TREE 2    [] Block  Input     f32     1
+      0    1 [                ]  0  1 Block    Input     f32     1 control(ix)
+    TREE 3    [2] Block  Rate      i32     1
+      0    2 [1               ]  1  1 Block    Rate      i32     1 cast_i32
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+  LOOP  2 [0 1] Audio  1
+    TREE 4    [1* 3*] Audio  SeparateLoop f32     1
+      0    3 [0 2             ]  2  1 Audio    SeparateLoop f32     1 vec_at
+    TREE 5    [4] Audio  Sink      f32     1
+      0    4 [3               ]  1  0 Audio    Sink      f32     1 outlet
+-- PARAMETER GROUPS
+GROUP 0 sources [ix] nodes [1 2]
+-- CYCLES
+
+SYNTH rot
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+IN 1 k f32 1 continuous [0.0 8.0] init 0.0 lin
+OUT 0 out f32 chans
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+      1    1 [                ]  0  1 Block    Input     f32     1 control(k)
+      2    2 [1               ]  1  1 Block    Rate      i32     1 cast_i32
+      3    3 [0 2             ]  2  1 Audio    None      f32 chans vec_rotate
+      4    4 [3               ]  1  0 Audio    Sink      f32 chans outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 2    [] Block  Input     f32     1
+      0    1 [                ]  0  1 Block    Input     f32     1 control(k)
+    TREE 3    [2] Block  Rate      i32     1
+      0    2 [1               ]  1  1 Block    Rate      i32     1 cast_i32
+    TREE 4    [1* 3] Audio  Sink      f32 chans
+      0    3 [0 2             ]  2  1 Audio    None      f32 chans vec_rotate
+      1    4 [3               ]  1  0 Audio    Sink      f32 chans outlet
+-- INIT
+-- RESET
+-- BLOCK
+  LOOP  1 [] Block  1
+    TREE 2    [] Block  Input     f32     1
+      0    1 [                ]  0  1 Block    Input     f32     1 control(k)
+    TREE 3    [2] Block  Rate      i32     1
+      0    2 [1               ]  1  1 Block    Rate      i32     1 cast_i32
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+  LOOP  2 [0 1] Audio  chans
+    TREE 4    [1* 3] Audio  Sink      f32 chans
+      0    3 [0 2             ]  2  1 Audio    None      f32 chans vec_rotate
+      1    4 [3               ]  1  0 Audio    Sink      f32 chans outlet
+-- PARAMETER GROUPS
+GROUP 0 sources [k] nodes [1 2]
+-- CYCLES
+
+SYNTH joinNN
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 a f32 chans
+IN 1 b f32 chans
+OUT 0 out f32 2*chans
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(a)
+      1    1 [                ]  0  1 Audio    Input     f32 chans inlet(b)
+      2    2 [0 1             ]  2  1 Audio    SeparateLoop f32 2*chans vec_join
+      3    3 [2               ]  1  0 Audio    Sink      f32 2*chans outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(a)
+    TREE 2    [] Audio  Input     f32 chans
+      0    1 [                ]  0  1 Audio    Input     f32 chans inlet(b)
+    TREE 3    [1* 2*] Audio  SeparateLoop f32 2*chans
+      0    2 [0 1             ]  2  1 Audio    SeparateLoop f32 2*chans vec_join
+    TREE 4    [3*] Audio  Sink      f32 2*chans
+      0    3 [2               ]  1  0 Audio    Sink      f32 2*chans outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(a)
+    TREE 2    [] Audio  Input     f32 chans
+      0    1 [                ]  0  1 Audio    Input     f32 chans inlet(b)
+  LOOP  1 [0] Audio  2*chans
+    TREE 3    [1* 2*] Audio  SeparateLoop f32 2*chans
+      0    2 [0 1             ]  2  1 Audio    SeparateLoop f32 2*chans vec_join
+  LOOP  2 [1] Audio  2*chans
+    TREE 4    [3*] Audio  Sink      f32 2*chans
+      0    3 [2               ]  1  0 Audio    Sink      f32 2*chans outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH stackNN
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 a f32 chans
+IN 1 b f32 chans
+OUT 0 out f32 2 x chans
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(a)
+      1    1 [                ]  0  1 Audio    Input     f32 chans inlet(b)
+      2    2 [0 1             ]  2  1 Audio    SeparateLoop f32 2 x chans vec_stack(axis 0)
+      3    3 [2               ]  1  0 Audio    Sink      f32 2 x chans outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(a)
+    TREE 2    [] Audio  Input     f32 chans
+      0    1 [                ]  0  1 Audio    Input     f32 chans inlet(b)
+    TREE 3    [1* 2*] Audio  SeparateLoop f32 2 x chans
+      0    2 [0 1             ]  2  1 Audio    SeparateLoop f32 2 x chans vec_stack(axis 0)
+    TREE 4    [3*] Audio  Sink      f32 2 x chans
+      0    3 [2               ]  1  0 Audio    Sink      f32 2 x chans outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(a)
+    TREE 2    [] Audio  Input     f32 chans
+      0    1 [                ]  0  1 Audio    Input     f32 chans inlet(b)
+  LOOP  1 [0] Audio  2*chans
+    TREE 3    [1* 2*] Audio  SeparateLoop f32 2 x chans
+      0    2 [0 1             ]  2  1 Audio    SeparateLoop f32 2 x chans vec_stack(axis 0)
+  LOOP  2 [1] Audio  2*chans
+    TREE 4    [3*] Audio  Sink      f32 2 x chans
+      0    3 [2               ]  1  0 Audio    Sink      f32 2 x chans outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH joinAB
+-- ARGS
+ARG a default 2
+ARG b default 2
+-- PORTS
+IN 0 x f32 a
+IN 1 y f32 b
+OUT 0 out f32 a + b
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32     a inlet(x)
+      1    1 [                ]  0  1 Audio    Input     f32     b inlet(y)
+      2    2 [0 1             ]  2  1 Audio    SeparateLoop f32 a + b vec_join
+      3    3 [2               ]  1  0 Audio    Sink      f32 a + b outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32     a
+      0    0 [                ]  0  1 Audio    Input     f32     a inlet(x)
+    TREE 2    [] Audio  Input     f32     b
+      0    1 [                ]  0  1 Audio    Input     f32     b inlet(y)
+    TREE 3    [1* 2*] Audio  SeparateLoop f32 a + b
+      0    2 [0 1             ]  2  1 Audio    SeparateLoop f32 a + b vec_join
+    TREE 4    [3*] Audio  Sink      f32 a + b
+      0    3 [2               ]  1  0 Audio    Sink      f32 a + b outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  a
+    TREE 1    [] Audio  Input     f32     a
+      0    0 [                ]  0  1 Audio    Input     f32     a inlet(x)
+  LOOP  1 [] Audio  b
+    TREE 2    [] Audio  Input     f32     b
+      0    1 [                ]  0  1 Audio    Input     f32     b inlet(y)
+  LOOP  2 [0 1] Audio  a + b
+    TREE 3    [1* 2*] Audio  SeparateLoop f32 a + b
+      0    2 [0 1             ]  2  1 Audio    SeparateLoop f32 a + b vec_join
+  LOOP  3 [2] Audio  a + b
+    TREE 4    [3*] Audio  Sink      f32 a + b
+      0    3 [2               ]  1  0 Audio    Sink      f32 a + b outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH stackAB
+-- ARGS
+ARG a default 2
+ARG b default 2
+COND b == a
+-- PORTS
+IN 0 x f32 a
+IN 1 y f32 b
+OUT 0 out f32 2 x a
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32     a inlet(x)
+      1    1 [                ]  0  1 Audio    Input     f32     b inlet(y)
+      2    2 [0 1             ]  2  1 Audio    SeparateLoop f32 2 x a vec_stack(axis 0)
+      3    3 [2               ]  1  0 Audio    Sink      f32 2 x a outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32     a
+      0    0 [                ]  0  1 Audio    Input     f32     a inlet(x)
+    TREE 2    [] Audio  Input     f32     b
+      0    1 [                ]  0  1 Audio    Input     f32     b inlet(y)
+    TREE 3    [1* 2*] Audio  SeparateLoop f32 2 x a
+      0    2 [0 1             ]  2  1 Audio    SeparateLoop f32 2 x a vec_stack(axis 0)
+    TREE 4    [3*] Audio  Sink      f32 2 x a
+      0    3 [2               ]  1  0 Audio    Sink      f32 2 x a outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  a
+    TREE 1    [] Audio  Input     f32     a
+      0    0 [                ]  0  1 Audio    Input     f32     a inlet(x)
+  LOOP  1 [] Audio  b
+    TREE 2    [] Audio  Input     f32     b
+      0    1 [                ]  0  1 Audio    Input     f32     b inlet(y)
+  LOOP  2 [0 1] Audio  2*a
+    TREE 3    [1* 2*] Audio  SeparateLoop f32 2 x a
+      0    2 [0 1             ]  2  1 Audio    SeparateLoop f32 2 x a vec_stack(axis 0)
+  LOOP  3 [2] Audio  2*a
+    TREE 4    [3*] Audio  Sink      f32 2 x a
+      0    3 [2               ]  1  0 Audio    Sink      f32 2 x a outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH transp
+-- ARGS
+ARG outs default 2
+ARG ins default 2
+-- PORTS
+IN 0 m f32 outs x ins
+OUT 0 out f32 ins x outs
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 outs x ins inlet(m)
+      1    1 [0               ]  1  1 Audio    None      f32 ins x outs vec_permute([])
+      2    2 [1               ]  1  0 Audio    Sink      f32 ins x outs outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 outs x ins
+      0    0 [                ]  0  1 Audio    Input     f32 outs x ins inlet(m)
+    TREE 2    [1*] Audio  Sink      f32 ins x outs
+      0    1 [0               ]  1  1 Audio    None      f32 ins x outs vec_permute([])
+      1    2 [1               ]  1  0 Audio    Sink      f32 ins x outs outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  outs*ins
+    TREE 1    [] Audio  Input     f32 outs x ins
+      0    0 [                ]  0  1 Audio    Input     f32 outs x ins inlet(m)
+  LOOP  1 [0] Audio  outs*ins
+    TREE 2    [1*] Audio  Sink      f32 ins x outs
+      0    1 [0               ]  1  1 Audio    None      f32 ins x outs vec_permute([])
+      1    2 [1               ]  1  0 Audio    Sink      f32 ins x outs outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH rowSums
+-- ARGS
+ARG outs default 2
+ARG ins default 2
+-- PORTS
+IN 0 m f32 outs x ins
+OUT 0 out f32 ins
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 outs x ins inlet(m)
+      1    1 [0               ]  1  1 Audio    SeparateLoop f32   ins reduce(+, axis 0)
+      2    2 [1               ]  1  0 Audio    Sink      f32   ins outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 outs x ins
+      0    0 [                ]  0  1 Audio    Input     f32 outs x ins inlet(m)
+    TREE 2    [1*] Audio  SeparateLoop f32   ins
+      0    1 [0               ]  1  1 Audio    SeparateLoop f32   ins reduce(+, axis 0)
+    TREE 3    [2] Audio  Sink      f32   ins
+      0    2 [1               ]  1  0 Audio    Sink      f32   ins outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  outs*ins
+    TREE 1    [] Audio  Input     f32 outs x ins
+      0    0 [                ]  0  1 Audio    Input     f32 outs x ins inlet(m)
+  LOOP  1 [0] Audio  ins
+    TREE 2    [1*] Audio  SeparateLoop f32   ins
+      0    1 [0               ]  1  1 Audio    SeparateLoop f32   ins reduce(+, axis 0)
+    TREE 3    [2] Audio  Sink      f32   ins
+      0    2 [1               ]  1  0 Audio    Sink      f32   ins outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH ifN
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+IN 1 on f32 1 continuous [0.0 8.0] init 2.0 lin
+OUT 0 out f32 chans
+-- SORTED EXPRS
+      0    1 [                ]  0  1 Block    Input     f32     1 control(on)
+      1    2 [                ]  0  1 Const    None      f32     1 0.5f
+      2    3 [1 2             ]  2  1 Block    Rate      i32     1 >
+      3    0 [                ]  0  2 Audio    Input     f32 chans inlet(in)
+      4    4 [0               ]  1  1 Audio    Temp      f32 chans tanh
+      5    5 [4               ]  1  0 Audio    Phi       f32 chans PhiNode
+      6    6 [                ]  0  1 Const    None      f32     1 0.5f
+      7    7 [0 6             ]  2  1 Audio    Temp      f32 chans *
+      8    8 [7               ]  1  0 Audio    Phi       f32 chans PhiNode
+      9    9 [3               ]  1  1 Audio    ControlFlow f32 chans if_else
+     10   10 [9               ]  1  0 Audio    Sink      f32 chans outlet
+-- TREES
+    TREE 1    [] Block  Input     f32     1
+      0    1 [                ]  0  1 Block    Input     f32     1 control(on)
+    TREE 2    [1] Block  Rate      i32     1
+      0    2 [                ]  0  1 Const    None      f32     1 0.5f
+      1    3 [1 2             ]  2  1 Block    Rate      i32     1 >
+    TREE 3    [] Audio  Input     f32 chans
+      0    0 [                ]  0  2 Audio    Input     f32 chans inlet(in)
+    TREE 4    [3] Audio  Temp      f32 chans
+      0    4 [0               ]  1  1 Audio    Temp      f32 chans tanh
+    TREE 5    [4] Audio  Phi       f32 chans
+      0    5 [4               ]  1  0 Audio    Phi       f32 chans PhiNode
+    TREE 6    [3] Audio  Temp      f32 chans
+      0    6 [                ]  0  1 Const    None      f32     1 0.5f
+      1    7 [0 6             ]  2  1 Audio    Temp      f32 chans *
+    TREE 7    [6] Audio  Phi       f32 chans
+      0    8 [7               ]  1  0 Audio    Phi       f32 chans PhiNode
+    TREE 8    [2 5* 7*] Audio  ControlFlow f32 chans
+      0    9 [3               ]  1  1 Audio    ControlFlow f32 chans if_else
+    TREE 9    [8] Audio  Sink      f32 chans
+      0   10 [9               ]  1  0 Audio    Sink      f32 chans outlet
+-- INIT
+-- RESET
+-- BLOCK
+  LOOP  0 [] Block  1
+    TREE 1    [] Block  Input     f32     1
+      0    1 [                ]  0  1 Block    Input     f32     1 control(on)
+    TREE 2    [1] Block  Rate      i32     1
+      0    2 [                ]  0  1 Const    None      f32     1 0.5f
+      1    3 [1 2             ]  2  1 Block    Rate      i32     1 >
+-- AUDIO
+GRAPH 0
+  LOOP  1 [] Audio  chans
+    TREE 3    [] Audio  Input     f32 chans
+      0    0 [                ]  0  2 Audio    Input     f32 chans inlet(in)
+  LOOP  4 [0 2 3] Audio  chans
+    TREE 8    [2 5* 7*] Audio  ControlFlow f32 chans
+      0    9 [3               ]  1  1 Audio    ControlFlow f32 chans if_else
+  LOOP  5 [4] Audio  chans
+    TREE 9    [8] Audio  Sink      f32 chans
+      0   10 [9               ]  1  0 Audio    Sink      f32 chans outlet
+GRAPH 1
+  LOOP  2 [1] Audio  chans
+    TREE 4    [3] Audio  Temp      f32 chans
+      0    4 [0               ]  1  1 Audio    Temp      f32 chans tanh
+    TREE 5    [4] Audio  Phi       f32 chans
+      0    5 [4               ]  1  0 Audio    Phi       f32 chans PhiNode
+GRAPH 2
+  LOOP  3 [1] Audio  chans
+    TREE 6    [3] Audio  Temp      f32 chans
+      0    6 [                ]  0  1 Const    None      f32     1 0.5f
+      1    7 [0 6             ]  2  1 Audio    Temp      f32 chans *
+    TREE 7    [6] Audio  Phi       f32 chans
+      0    8 [7               ]  1  0 Audio    Phi       f32 chans PhiNode
+-- PARAMETER GROUPS
+GROUP 0 sources [on] nodes [1 3]
+-- CYCLES
+
+SYNTH selN
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+OUT 0 out f32 chans
+-- SORTED EXPRS
+      0    0 [                ]  0  3 Audio    Input     f32 chans inlet(in)
+      1    1 [                ]  0  1 Const    None      f32     1 0.1f
+      2    2 [0 1             ]  2  1 Audio    None      i32 chans >
+      3    4 [                ]  0  1 Const    None      f32     1 0.5f
+      4    5 [0 4             ]  2  1 Audio    None      f32 chans *
+      5    3 [0               ]  1  1 Audio    None      f32 chans sin
+      6    6 [2 5 3           ]  3  1 Audio    None      f32 chans select
+      7    7 [6               ]  1  0 Audio    Sink      f32 chans outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  3 Audio    Input     f32 chans inlet(in)
+    TREE 2    [1] Audio  Sink      f32 chans
+      0    1 [                ]  0  1 Const    None      f32     1 0.1f
+      1    2 [0 1             ]  2  1 Audio    None      i32 chans >
+      2    4 [                ]  0  1 Const    None      f32     1 0.5f
+      3    5 [0 4             ]  2  1 Audio    None      f32 chans *
+      4    3 [0               ]  1  1 Audio    None      f32 chans sin
+      5    6 [2 5 3           ]  3  1 Audio    None      f32 chans select
+      6    7 [6               ]  1  0 Audio    Sink      f32 chans outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  3 Audio    Input     f32 chans inlet(in)
+    TREE 2    [1] Audio  Sink      f32 chans
+      0    1 [                ]  0  1 Const    None      f32     1 0.1f
+      1    2 [0 1             ]  2  1 Audio    None      i32 chans >
+      2    4 [                ]  0  1 Const    None      f32     1 0.5f
+      3    5 [0 4             ]  2  1 Audio    None      f32 chans *
+      4    3 [0               ]  1  1 Audio    None      f32 chans sin
+      5    6 [2 5 3           ]  3  1 Audio    None      f32 chans select
+      6    7 [6               ]  1  0 Audio    Sink      f32 chans outlet
+-- PARAMETER GROUPS
+-- CYCLES
+
+SYNTH voiceN
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 ratio f32 chans continuous [0.5 2.0] init 1.0 lin
+IN 1 notes f32 4x2
+OUT 0 out f32 chans
+-- SORTED EXPRS
+      0    3 [                ]  0  1 Const    None      f32     1 0.0f
+      1    5 [                ]  0  2 Audio    FanOut    f64 chans delay_fix_read(1)
+      2    4 [3               ]  1  0 Init     Sink      f32     0 delay_init
+      3    0 [                ]  0  1 Block    Input     f32     1 noteParam(freq@1)
+      4    1 [                ]  0  1 Block    Input     f32 chans control(ratio)
+      5    2 [0 1             ]  2  1 Block    None      f32 chans *
+      6    6 [2               ]  1  1 Block    None      f64 chans cast_f64
+      7    7 [                ]  0  1 Init     None      f32     1 sd
+      8    8 [7               ]  1  1 Init     Rate      f64     1 cast_f64
+      9    9 [6 8             ]  2  1 Block    Rate      f64 chans *
+     10   10 [5 9             ]  2  2 Audio    FanOut    f64 chans +
+     11   11 [10              ]  1  1 Audio    None      f64 chans floor
+     12   12 [10 11           ]  2  1 Audio    None      f64 chans -
+     13   13 [12              ]  1  0 Audio    Sink      f64 chans delay_write
+     14   16 [                ]  0  1 Const    None      f32     1 2.0f
+     15   15 [5               ]  1  1 Audio    None      f32 chans cast_f32
+     16   17 [16 15           ]  2  1 Audio    None      f32 chans *
+     17   18 [17              ]  1  1 Audio    None      f32 chans sinpi
+     18   19 [                ]  0  1 Block    Input     f32     1 noteParam(gate@0)
+     19   20 [18 19           ]  2  1 Audio    Temp      f32 chans *
+     20   21 [20              ]  1  0 Audio    Phi       f32 chans PhiNode
+     21   22 [                ]  0  1 Audio    Temp      f32 4 x chans voicer
+     22   24 [22              ]  1  1 Audio    SeparateLoop f32 chans reduce(+, axis 0)
+     23   25 [24              ]  1  0 Audio    Sink      f32 chans outlet
+-- TREES
+    TREE 1    [] Audio  FanOut    f64 chans
+      0    5 [                ]  0  2 Audio    FanOut    f64 chans delay_fix_read(1)
+    TREE 2    [] Init   Sink      f32     0
+      0    3 [                ]  0  1 Const    None      f32     1 0.0f
+      1    4 [3               ]  1  0 Init     Sink      f32     0 delay_init
+    TREE 3    [] Block  Input     f32     1
+      0    0 [                ]  0  1 Block    Input     f32     1 noteParam(freq@1)
+    TREE 4    [] Block  Input     f32 chans
+      0    1 [                ]  0  1 Block    Input     f32 chans control(ratio)
+    TREE 5    [] Init   Rate      f64     1
+      0    7 [                ]  0  1 Init     None      f32     1 sd
+      1    8 [7               ]  1  1 Init     Rate      f64     1 cast_f64
+    TREE 6    [3 4 5] Block  Rate      f64 chans
+      0    2 [0 1             ]  2  1 Block    None      f32 chans *
+      1    6 [2               ]  1  1 Block    None      f64 chans cast_f64
+      2    9 [6 8             ]  2  1 Block    Rate      f64 chans *
+    TREE 7    [1 6] Audio  FanOut    f64 chans
+      0   10 [5 9             ]  2  2 Audio    FanOut    f64 chans +
+    TREE 8    [7] Audio  Sink      f64 chans
+      0   11 [10              ]  1  1 Audio    None      f64 chans floor
+      1   12 [10 11           ]  2  1 Audio    None      f64 chans -
+      2   13 [12              ]  1  0 Audio    Sink      f64 chans delay_write
+    TREE 9    [] Block  Input     f32     1
+      0   19 [                ]  0  1 Block    Input     f32     1 noteParam(gate@0)
+    TREE 10   [1 9] Audio  Temp      f32 chans
+      0   16 [                ]  0  1 Const    None      f32     1 2.0f
+      1   15 [5               ]  1  1 Audio    None      f32 chans cast_f32
+      2   17 [16 15           ]  2  1 Audio    None      f32 chans *
+      3   18 [17              ]  1  1 Audio    None      f32 chans sinpi
+      4   20 [18 19           ]  2  1 Audio    Temp      f32 chans *
+    TREE 11   [10] Audio  Phi       f32 chans
+      0   21 [20              ]  1  0 Audio    Phi       f32 chans PhiNode
+    TREE 12   [11*] Audio  Temp      f32 4 x chans
+      0   22 [                ]  0  1 Audio    Temp      f32 4 x chans voicer
+    TREE 13   [12*] Audio  SeparateLoop f32 chans
+      0   24 [22              ]  1  1 Audio    SeparateLoop f32 chans reduce(+, axis 0)
+    TREE 14   [13] Audio  Sink      f32 chans
+      0   25 [24              ]  1  0 Audio    Sink      f32 chans outlet
+-- INIT
+  LOOP  1 [] Init   0
+    TREE 2    [] Init   Sink      f32     0
+      0    3 [                ]  0  1 Const    None      f32     1 0.0f
+      1    4 [3               ]  1  0 Init     Sink      f32     0 delay_init
+  LOOP  4 [] Init   1
+    TREE 5    [] Init   Rate      f64     1
+      0    7 [                ]  0  1 Init     None      f32     1 sd
+      1    8 [7               ]  1  1 Init     Rate      f64     1 cast_f64
+-- RESET
+-- BLOCK
+  LOOP  2 [] Block  1
+    TREE 3    [] Block  Input     f32     1
+      0    0 [                ]  0  1 Block    Input     f32     1 noteParam(freq@1)
+  LOOP  3 [] Block  chans
+    TREE 4    [] Block  Input     f32 chans
+      0    1 [                ]  0  1 Block    Input     f32 chans control(ratio)
+  LOOP  5 [2 3 4] Block  chans
+    TREE 6    [3 4 5] Block  Rate      f64 chans
+      0    2 [0 1             ]  2  1 Block    None      f32 chans *
+      1    6 [2               ]  1  1 Block    None      f64 chans cast_f64
+      2    9 [6 8             ]  2  1 Block    Rate      f64 chans *
+  LOOP  6 [] Block  1
+    TREE 9    [] Block  Input     f32     1
+      0   19 [                ]  0  1 Block    Input     f32     1 noteParam(gate@0)
+-- AUDIO
+GRAPH 0
+  LOOP  7 [0] Audio  4*chans
+    TREE 12   [11*] Audio  Temp      f32 4 x chans
+      0   22 [                ]  0  1 Audio    Temp      f32 4 x chans voicer
+  LOOP  8 [7] Audio  chans
+    TREE 13   [12*] Audio  SeparateLoop f32 chans
+      0   24 [22              ]  1  1 Audio    SeparateLoop f32 chans reduce(+, axis 0)
+    TREE 14   [13] Audio  Sink      f32 chans
+      0   25 [24              ]  1  0 Audio    Sink      f32 chans outlet
+GRAPH 1
+  LOOP  0 [5 6] Audio  chans
+    TREE 1    [] Audio  FanOut    f64 chans
+      0    5 [                ]  0  2 Audio    FanOut    f64 chans delay_fix_read(1)
+    TREE 7    [1 6] Audio  FanOut    f64 chans
+      0   10 [5 9             ]  2  2 Audio    FanOut    f64 chans +
+    TREE 8    [7] Audio  Sink      f64 chans
+      0   11 [10              ]  1  1 Audio    None      f64 chans floor
+      1   12 [10 11           ]  2  1 Audio    None      f64 chans -
+      2   13 [12              ]  1  0 Audio    Sink      f64 chans delay_write
+    TREE 10   [1 9] Audio  Temp      f32 chans
+      0   16 [                ]  0  1 Const    None      f32     1 2.0f
+      1   15 [5               ]  1  1 Audio    None      f32 chans cast_f32
+      2   17 [16 15           ]  2  1 Audio    None      f32 chans *
+      3   18 [17              ]  1  1 Audio    None      f32 chans sinpi
+      4   20 [18 19           ]  2  1 Audio    Temp      f32 chans *
+    TREE 11   [10] Audio  Phi       f32 chans
+      0   21 [20              ]  1  0 Audio    Phi       f32 chans PhiNode
+-- PARAMETER GROUPS
+GROUP 0 sources [notes[1]] per-voice nodes [0]
+GROUP 1 sources [ratio] nodes [1]
+GROUP 2 sources [notes[1] ratio] per-voice nodes [2 6 9]
+GROUP 3 sources [notes[0]] per-voice nodes [19]
+-- CYCLES
+CYCLE 0 weight 1 recurrence nodes [5 10 11 12] delays [5<-12:1]
+  CLASS scan(+wrap) STRATEGY channel-vector
+DELAY 0 f64 chans
+     4 f32 0 delay_init
+     5 f64 chans delay_fix_read(1)
+    13 f64 chans delay_write
+
+SYNTH specN
+-- ARGS
+ARG chans default 2
+-- PORTS
+IN 0 in f32 chans
+OUT 0 out f32 chans
+-- SORTED EXPRS
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+      1    1 [                ]  0  1 Audio    Temp      f32 chans x 2 x 32 spectral_frame(64)
+      2    2 [1               ]  1  0 Audio    Phi       f32 chans x 2 x 32 PhiNode
+      3    3 [0               ]  1  1 Audio    ControlFlow f32 chans spectral_chain(64, 16)
+      4    4 [3               ]  1  0 Audio    Sink      f32 chans outlet
+-- TREES
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+    TREE 2    [] Audio  Temp      f32 chans x 2 x 32
+      0    1 [                ]  0  1 Audio    Temp      f32 chans x 2 x 32 spectral_frame(64)
+    TREE 3    [2] Audio  Phi       f32 chans x 2 x 32
+      0    2 [1               ]  1  0 Audio    Phi       f32 chans x 2 x 32 PhiNode
+    TREE 4    [1 3*] Audio  ControlFlow f32 chans
+      0    3 [0               ]  1  1 Audio    ControlFlow f32 chans spectral_chain(64, 16)
+    TREE 5    [4] Audio  Sink      f32 chans
+      0    4 [3               ]  1  0 Audio    Sink      f32 chans outlet
+-- INIT
+-- RESET
+-- BLOCK
+-- AUDIO
+GRAPH 0
+  LOOP  0 [] Audio  chans
+    TREE 1    [] Audio  Input     f32 chans
+      0    0 [                ]  0  1 Audio    Input     f32 chans inlet(in)
+  LOOP  2 [0 1] Audio  chans
+    TREE 4    [1 3*] Audio  ControlFlow f32 chans
+      0    3 [0               ]  1  1 Audio    ControlFlow f32 chans spectral_chain(64, 16)
+  LOOP  3 [2] Audio  chans
+    TREE 5    [4] Audio  Sink      f32 chans
+      0    4 [3               ]  1  0 Audio    Sink      f32 chans outlet
+GRAPH 1
+  LOOP  1 [] Audio  64*chans
+    TREE 2    [] Audio  Temp      f32 chans x 2 x 32
+      0    1 [                ]  0  1 Audio    Temp      f32 chans x 2 x 32 spectral_frame(64)
+    TREE 3    [2] Audio  Phi       f32 chans x 2 x 32
+      0    2 [1               ]  1  0 Audio    Phi       f32 chans x 2 x 32 PhiNode
+-- PARAMETER GROUPS
+-- CYCLES

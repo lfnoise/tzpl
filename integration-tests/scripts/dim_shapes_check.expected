@@ -2,43 +2,36 @@
 args: chans = 2
   inlet in: chans
   inlet freq: chans
-error: lpfN analysis:
-  the def takes instantiation arguments (chans); sizes that depend on an argument are not compiled yet
+error: lpfN: the def takes instantiation arguments (chans); code for sizes that depend on an argument is not generated yet
 == pairs
 args: chans = 2
   inlet in: chans/2 x 2
   inlet gain: chans/2 x 1
   cond: 2 divides chans
-error: pairs analysis:
-  the def takes instantiation arguments (chans); sizes that depend on an argument are not compiled yet
+error: pairs: the def takes instantiation arguments (chans); code for sizes that depend on an argument is not generated yet
 == matrixMix
 args: ins = 2, outs = 2
   inlet m: outs x ins
   random: ins
-error: matrixMix analysis:
-  the def takes instantiation arguments (ins, outs); sizes that depend on an argument are not compiled yet
+error: matrixMix: the def takes instantiation arguments (ins, outs); code for sizes that depend on an argument is not generated yet
 == noiseN
 args: chans = 2
   random: chans
-error: noiseN analysis:
-  the def takes instantiation arguments (chans); sizes that depend on an argument are not compiled yet
+error: noiseN: the def takes instantiation arguments (chans); code for sizes that depend on an argument is not generated yet
 == stereoPairs
 args: chans = 2
   inlet gain: lcm(2, chans)
   inlet in: chans
-error: stereoPairs analysis:
-  the def takes instantiation arguments (chans); sizes that depend on an argument are not compiled yet
+error: stereoPairs: the def takes instantiation arguments (chans); code for sizes that depend on an argument is not generated yet
 == evenPairs
 args: chans = 2
   inlet in: chans
   cond: 2 divides chans
-error: evenPairs analysis:
-  the def takes instantiation arguments (chans); sizes that depend on an argument are not compiled yet
+error: evenPairs: the def takes instantiation arguments (chans); code for sizes that depend on an argument is not generated yet
 == either
 args: a = 2, b = 2
   inlet in: lcm(a, b)
-error: either analysis:
-  the def takes instantiation arguments (a, b); sizes that depend on an argument are not compiled yet
+error: either: the def takes instantiation arguments (a, b); code for sizes that depend on an argument is not generated yet
 == fixed
 args: 
   random: 3

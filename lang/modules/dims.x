@@ -300,6 +300,18 @@ fn //(a Dim, b Dim) Dim {
 fn //(a Dim, b Int) Dim = a // b asDim;
 fn //(a Int, b Dim) Dim = a asDim // b;
 
+-- Whether sizes a and b are the same, for a rule that needs them to be.
+-- Two numbers: whether they are equal. Otherwise equal sizes are, and for
+-- sizes that cannot be shown equal the condition a == b is recorded and the
+-- answer is yes: the def is then refused, when a node is made, at the
+-- arguments where they differ.
+fn requireEqual(a Dim, b Dim) Bool {
+	if (a == b) { return true; }
+	if (a isNumber && b isNumber) { return false; }
+	_record(DIM_EQUAL, a, b);
+	true
+}
+
 -- Tell the def that d is a multiple of k: the condition is recorded, and
 -- later divisions and broadcasts of d by k know it.
 fn multipleOf(d Dim, k Int) Dim {
@@ -430,15 +442,19 @@ fn _termString(t DimTerm) String {
 	t.den == 1 ? body : "%^/%^" fmt(body, t.den)
 }
 
--- "chans", "2*chans", "chans/2", "1 + ins*outs".
+-- "chans", "2*chans", "chans/2", "ins*outs + 1".
 fn toString(d Dim) String {
 	if (d.terms isEmpty) { return "0"; }
+	-- highest degree first (the constant last), each degree in atom order
 	var s = "";
-	var first = true;
-	for (t : d.terms) {
-		if (first) { s = (t.num < 0 ? "-" : "") $ _termString(t); }
-		else { s = s $ (t.num < 0 ? " - " : " + ") $ _termString(t); }
-		first = false;
+	var deg = d.terms[d.terms length - 1].atoms length;
+	while (deg >= 0) {
+		for (t : d.terms) {
+			if (t.atoms length != deg) { continue; }
+			if (s length == 0) { s = (t.num < 0 ? "-" : "") $ _termString(t); }
+			else { s = s $ (t.num < 0 ? " - " : " + ") $ _termString(t); }
+		}
+		deg = deg - 1;
 	}
 	s
 }

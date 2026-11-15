@@ -49,15 +49,14 @@ fn importGraph(g SignalGraph, name String, applyRewrites Bool = false,
 	var `scRandSerials Int = 0;
 	var `scDebugSerials Int = 0;
 
-	-- Instantiation arguments (`arg`, dims.x): sizes that depend on them are
-	-- symbolic, and the passes and the code generator still read every size
-	-- as a number. Refused here until they take symbolic sizes.
-	if (!(g.dimArgs isEmpty)) {
-		var names [String] = [];
-		for (a : g.dimArgs) { names push!(a.name); }
-		_impError("the def takes instantiation arguments (%^); sizes that depend on an argument are not compiled yet" fmt(names join(", ")));
-		return `scCtx;
-	}
+	-- Instantiation arguments (`arg`, dims.x): the context takes the graph's
+	-- lists, and sizes computed from here on add their conditions to them.
+	`scCtx.dimArgs append!(g.dimArgs);
+	`scCtx.dimLcms append!(g.dimLcms);
+	`scCtx.dimConds append!(g.dimConds);
+	var `dimArgs [DimArg] = `scCtx.dimArgs;
+	var `dimLcms [[Dim]] = `scCtx.dimLcms;
+	var `dimConds [DimCond] = `scCtx.dimConds;
 	for (e : g.exprs) {
 		_importExpr(e);
 	}
@@ -225,7 +224,7 @@ fn _appendNode(kind NodeKind, ins [Int], serial Int, r Rate, t NumType, sh Shape
 	ctx.nrate push!(r);
 	ctx.typ push!(t);
 	ctx.shape push!(sh);
-	ctx.chans push!(sh chans);
+	ctx.chans push!(sh chansDim);
 	ctx.graphOf push!(`scCurGraph);
 	ctx.cut push!(GraphCut.none);
 	ctx.treeOf push!(NONE);
@@ -1009,7 +1008,7 @@ fn _importExpr(e SignalExpr) Void {
 			-- The FFT frame: a source node (no inputs) of type f32, made inside
 			-- the chain's body graph. Its shape depends on the chain's input
 			-- channel count, so the enclosing spectral_chain sets it; mono until then.
-			let n = _addExprNode(NodeKind.spectralFrameK(fftSize), [Int](), Rate.audio, FLOAT32, spectralFrameShape(1, fftSize));
+			let n = _addExprNode(NodeKind.spectralFrameK(fftSize), [Int](), Rate.audio, FLOAT32, spectralFrameShape(1 asDim, fftSize));
 			_mapId(e.id, n);
 		}
 		spectralChain(fftSize, hopSize, bodySg): {
@@ -1023,9 +1022,9 @@ fn _importExpr(e SignalExpr) Void {
 			let scNode = _addCFNode(NodeKind.spectralChainK(fftSize, hopSize), ins, [bodyPhi], r, FLOAT32, sh);
 			let frame = ctx spectralFrameOf(scNode);
 			if (frame != NONE) {
-				let fsh = spectralFrameShape(sh chans, fftSize);
+				let fsh = spectralFrameShape(sh chansDim, fftSize);
 				ctx.shape[frame] = fsh;
-				ctx.chans[frame] = fsh chans;
+				ctx.chans[frame] = fsh chansDim;
 			}
 			_linkPhi(bodyPhi, scNode, r);
 			_mapId(e.id, scNode);

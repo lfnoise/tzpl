@@ -113,7 +113,7 @@ fn _addGroupSource(ctx Ctx, g Int, src NIdx) Void {
 		}
 		noteParamK(_, _, col): {
 			var c = col;
-			while (c < col + (ctx.chans[src] max(1))) {
+			while (c < col + (ctx nchans(src) max(1))) {
 				if (!(ctx.paramGroups[g].noteCols contains(c))) { ctx.paramGroups[g].noteCols push!(c); }
 				c = c + 1;
 			}
@@ -155,7 +155,8 @@ fn flatVoiceLayout(ctx Ctx) Bool {
 	}
 	for (v : ctx _pgVoicers) {
 		let perVoice = ctx.chans[ctx.ins[ctx.subs[v][0]][0]];
-		if (!(perVoice hasSingleBit)) { return false; }
+		-- a count not known until a node is made is not a power of two
+		if (perVoice isSymbolic || !(perVoice value hasSingleBit)) { return false; }
 	}
 	true
 }

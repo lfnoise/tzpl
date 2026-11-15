@@ -194,7 +194,17 @@ fn ==(a Shape, b Shape) Bool =
 fn !=(a Shape, b Shape) Bool = !(a == b);
 
 -- A shape with a dimension of 0 has no channels: it is not yet known.
-fn _noChans(s Shape) Bool = s.dims[0] == 0 || s.dims[1] == 0 || s.dims[2] == 0 || s.dims[3] == 0;
+fn noChans(s Shape) Bool = s.dims[0] == 0 || s.dims[1] == 0 || s.dims[2] == 0 || s.dims[3] == 0;
+-- Exactly one channel at every instantiation.
+fn oneChan(s Shape) Bool = s chansDim == 1;
+-- The same shape, for a rule that needs two to be: the ranks are equal and
+-- each dimension is (requireEqual in dims.x records what cannot be shown).
+fn requireSameShape(a Shape, b Shape) Bool {
+	if (a.rank != b.rank) { return false; }
+	var k = 0;
+	while (k < MAX_RANK) { if (!requireEqual(a.dims[k], b.dims[k])) { return false; } k = k + 1; }
+	true
+}
 
 -- Each dimension is the least common multiple of a's and b's, so a 2-channel
 -- signal times a 3-channel one is 6 channels, cycling each. The rank is the
@@ -202,8 +212,8 @@ fn _noChans(s Shape) Bool = s.dims[0] == 0 || s.dims[1] == 0 || s.dims[2] == 0 |
 -- A symbolic dimension broadcasts the same way: `chans` against 2 is
 -- lcm(chans, 2), which is `chans` once the def says it is even (lcm in dims.x).
 fn broadcast(a Shape, b Shape) Shape {
-	if (a _noChans) { return b; }
-	if (b _noChans) { return a; }
+	if (a noChans) { return b; }
+	if (b noChans) { return a; }
 	Shape { dims: [broadcastDim(a.dims[0], b.dims[0]), broadcastDim(a.dims[1], b.dims[1]),
 	               broadcastDim(a.dims[2], b.dims[2]), broadcastDim(a.dims[3], b.dims[3])],
 	        rank: max(a.rank, b.rank) }
@@ -820,7 +830,7 @@ fn sharedIn(slot Int, rate Rate = Rate.audio) S {
 -- the engine at run time (a connection, or a value set on it).
 fn inlet(typ NumType, chans Int = 1, name String = "in") S = inlet(typ, chansShape(chans max(1)), name);
 
-fn inlet(typ NumType, sh AsShape, name String) S {
+fn inlet(typ NumType, sh AsShape, name String = "in") S {
     SignalExprKind.inlet(typ, sh asShape, name, Option<InletSpec>.none) _newSignalExpr
 }
 

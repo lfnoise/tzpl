@@ -133,13 +133,19 @@ fn dumpCorpus(entries [(String, GraphFn)]) Void {
 		none: 0;
 	};
 	for (e : entries) {
+		-- A def with instantiation arguments is analysed (the dump) but not
+		-- yet compiled: the compiling modes pass over it.
+		-- (The graph is built once: building draws the language's random
+		-- numbers, and a second build would shift every later graph's.)
 		if (mode == "cppdyn20" || mode == "cppdyn28") {
 			_dumpStandIn(e.1, "corpus_" $ e.0, e.0, mode == "cppdyn20" ? 20 : 28);
 		} else if (mode == "compiledyn") {
 			-- voiced graphs as their general body alone (every count, the
 			-- default included, runs it), compiled and loaded; a graph that
 			-- cannot have a run-time voice count prints COMPILE FIXED
-			match (compileDynVoicesToCpp(makeGraph(e.1), "corpus_" $ e.0)) {
+			let g = makeGraph(e.1);
+			if (!(g.dimArgs isEmpty)) { println("SKIP %^: takes instantiation arguments" fmt(e.0)); continue; }
+			match (compileDynVoicesToCpp(g, "corpus_" $ e.0)) {
 				ok(cpp): {
 					let err = writeCompileAndLoadAsync("corpus_" $ e.0, cpp) await;
 					if (err length == 0) { println("COMPILE OK " $ e.0); }
@@ -149,16 +155,22 @@ fn dumpCorpus(entries [(String, GraphFn)]) Void {
 			}
 		} else if (mode == "cppdyn") {
 			-- voiced graphs with a run-time voice count
-			match (compileDynVoicesToCpp(makeGraph(e.1), "corpus_" $ e.0)) {
+			let g = makeGraph(e.1);
+			if (!(g.dimArgs isEmpty)) { println("SKIP %^: takes instantiation arguments" fmt(e.0)); continue; }
+			match (compileDynVoicesToCpp(g, "corpus_" $ e.0)) {
 				ok(cpp): { println("=== " $ e.0); println(cpp); }
 				err(msg): { println("=== " $ e.0); println("NOT DYNAMIC " $ msg); }
 			}
 		} else if (mode == "cpp") {
 			-- the generated source, for before/after diffs of the code generator
+			let g = makeGraph(e.1);
+			if (!(g.dimArgs isEmpty)) { println("SKIP %^: takes instantiation arguments" fmt(e.0)); continue; }
 			println("=== " $ e.0);
-			println(compileToCpp(makeGraph(e.1), "corpus_" $ e.0));
+			println(compileToCpp(g, "corpus_" $ e.0));
 		} else if (compile) {
-			match (defSynthChecked(e.1, "corpus_" $ e.0) await) {
+			let g = makeGraph(e.1);
+			if (!(g.dimArgs isEmpty)) { println("SKIP %^: takes instantiation arguments" fmt(e.0)); continue; }
+			match (defSynthGraphChecked(g, "corpus_" $ e.0) await) {
 				ok(_): println("COMPILE OK " $ e.0);
 				err(msg): println("COMPILE FAIL " $ e.0 $ ": " $ msg);
 			}
