@@ -1846,11 +1846,31 @@ newNode(<span class="hl-str">"ksPluck"</span>, 102, [<span class="hl-str">"voice
             is somewhat slower per voice (measured at 1.04 to 1.36 times on the library
             instruments) and allocates its voice state for that count.</p>
 
-            <p>This works when the only thing done with the voicer's output is to reduce over
-            the voices (<code>sum</code>, <code>sum(0)</code>), which is what an instrument
-            normally does. A graph that uses the count as a number, for example
-            <code>reshape([-1, 2])</code> to pair the voices up, is refused with a message;
-            use <code>defSynth</code> for it.</p>
+            <p>The voicer's output is then a signal of <em>voices</em> channels (by the voice's
+            own channels), where <em>voices</em> is not known until a node is made. Summing
+            over the voices (<code>sum</code>, <code>sum(0)</code>) is what an instrument
+            normally does, but anything else that works at any count is allowed too: a level
+            per voice, a filter on the voices, <code>max</code>, <code>reverse</code>. A graph
+            that puts a condition on the count, for example <code>reshape([-1, 2])</code> to
+            pair the voices up, is built, and a node is refused if its count breaks the
+            condition (an odd number of voices).</p>
+
+            <p>Writing the count as an argument in the graph does the same with plain
+            <code>defSynth</code>, and lets it sit beside other arguments, such as a channel
+            count per voice:</p>
+
+<pre><code><span class="hl-kw">fn</span> poly() S {
+    <span class="hl-kw">let</span> c = arg(<span class="hl-str">"chans"</span>, 2);
+    voicer(arg(<span class="hl-str">"voices"</span>, 8), <span class="hl-kw">fn</span>() S {
+        sinosc(noteParam(<span class="hl-str">"freq"</span>, espec(20.0, 20000.0, 440.0)) * control(<span class="hl-str">"ratio"</span>, lspec(0.5, 2.0, 1.0), c)) * gate()
+    }) sum(0) outlet
+}
+poly defSynth(<span class="hl-str">"poly"</span>) <span class="hl-kw">await</span>;
+newNode(<span class="hl-str">"poly"</span>, 100, [<span class="hl-str">"voices"</span>: 32, <span class="hl-str">"chans"</span>: 5]);</code></pre>
+
+            <p>Every count then runs the general form. Control flow (<code>if_</code>,
+            <code>pause</code>) inside a voice whose channel count is an argument is not
+            compiled yet.</p>
 
             <p>When defs are exported as static plugins for a platform with no compiler,
             every voiced def that allows it is built this way, <code>defSynth</code> ones

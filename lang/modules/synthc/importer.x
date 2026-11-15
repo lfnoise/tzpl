@@ -15,9 +15,14 @@ import synthc.rewrite.*;
 -- Entry point
 
 -- When > 0, every voicer is imported with this voice count in place of the
--- one written in the graph. A def whose voice count is given when a node is
--- made (codegen's run-time voices) is compiled at stand-in counts.
+-- one written in the graph (tests: a run-time count against the same count
+-- compiled in).
 var `scVoiceOverride Int = 0;
+-- A voicer whose count is written as a number takes it as the def's
+-- argument `voices` instead, with the number as the default: the count is
+-- then given when a node is made (defSynthVoices, a static plugin export).
+-- Writing voicer(arg("voices", 8), ...) in the graph is the same thing.
+var `scVoicesOpen Bool = false;
 
 fn importGraph(g SignalGraph, name String, applyRewrites Bool = false,
                tags [String] = [String]()) Ctx {
@@ -977,7 +982,8 @@ fn _importExpr(e SignalExpr) Void {
 			_mapId(e.id, _addExprNode(NodeKind.varK(name), [Int](), Rate.audio, ANY_INT, noShape()));
 		}
 		voicer(declVoices, bodySg, silence): {
-			let maxVoices = `scVoiceOverride > 0 ? `scVoiceOverride : declVoices;
+			var maxVoices Dim = `scVoiceOverride > 0 ? `scVoiceOverride asDim : declVoices;
+			if (`scVoicesOpen && maxVoices isNumber) { maxVoices = arg("voices", maxVoices value); }
 			-- One subgraph (the voice body), its root wrapped in a PhiNode. The
 			-- voicer's shape is the body root's with a leading voice dimension,
 			-- computed from the root directly (not broadcast over the phi) to

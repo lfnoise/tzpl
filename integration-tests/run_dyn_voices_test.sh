@@ -8,7 +8,7 @@
 #    4, 16, 3, 5 (per-voice structs) and 6 (two channels a voice) voices,
 #    and three to a node of 3 voices that puts each voice out on its own
 #    channel.
-# 2. Every voiced dump-corpus synth that can have a run-time voice count is
+# 2. (and 3, below.) Every voiced dump-corpus synth that can have a run-time voice count is
 #    built twice, as its general body alone and as an ordinary def with the
 #    same count compiled in, and forms_equiv requires the same samples: at
 #    the count the graph declares, and at 3 (a count padded to 4).
@@ -18,7 +18,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${TZPL_BUILD_DIR:-$ROOT/build}/app/tzpl_app"
 SCRIPTS="$ROOT/integration-tests/scripts"
 MODS=(-I "$ROOT/lang/modules" -I "$ROOT/bridge/modules")
-EXPECTED=13
+EXPECTED=16
 
 [ -x "$APP" ] || { echo "tzpl_app not built at $APP"; exit 1; }
 
@@ -94,6 +94,20 @@ for count in declared ${DYN_VOICES_COUNTS:-3}; do
     echo "$res" | grep -v '^PASS ' | sed "s/^/[$count voices] /"
     n="$(echo "$res" | grep -c '^PASS ' || true)"
     [ "$n" -ge 30 ] || { echo "FAIL [$count voices] expected at least 30 synths with a general body, got $n"; FAILED=1; }
+done
+
+# 3. A count that depends on an argument takes a stand-in number where a
+# count picks the form of the code, and the number must never be written:
+# the same text at two stand-ins.
+for x in "${CORPUS[@]}"; do
+    for si in 20 28; do
+        SYNTHC_CORPUS_MODE=cppdyn SYNTHC_VOICE_STANDIN=$si TZPL_LANG_SEED=0x7a91 \
+            "$APP" --nogui --no-audio "${MODS[@]}" -I "$ROOT/examples" "$x" >"/tmp/dyn_voices_standin_$si.txt" 2>&1 || true
+    done
+    if ! cmp -s /tmp/dyn_voices_standin_20.txt /tmp/dyn_voices_standin_28.txt; then
+        echo "FAIL $(basename "$x"): the generated code depends on the stand-in voice count"; FAILED=1
+    fi
+    grep -q '^=== ' /tmp/dyn_voices_standin_20.txt || { echo "FAIL $(basename "$x"): no general bodies printed"; FAILED=1; }
 done
 
 if [ "$FAILED" -eq 0 ]; then echo "dyn voices test: PASS"; else echo "dyn voices test: FAIL"; fi

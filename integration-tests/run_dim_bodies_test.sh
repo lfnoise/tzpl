@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # The general body of a def with instantiation arguments against the same
 # def with the sizes written in (devplans/DYNAMIC_DIMS_DESIGN.md, steps 3,
-# 4 and 6).
+# 4, 6 and 7).
 #
-# Two corpora: synthc_dump/dims.x (elementwise defs, state, reductions and
-# the operations along an axis, with their analysis dump as a golden), and
+# Three corpora: synthc_dump/dims.x (elementwise defs, state, reductions and
+# the operations along an axis, with their analysis dump as a golden),
 # scripts/dim_axes_corpus.x (every operation along an axis, along every
-# axis of four input shapes).
+# axis of four input shapes), and scripts/dim_voices_corpus.x (voicers
+# whose voice count, channel count or both are arguments; step 7).
 #
 # For each argument tuple, every def of a corpus that the general body
 # compiles is built twice: its general body with the tuple as its default
@@ -17,7 +18,8 @@
 # written in must not build: REFUSED lines.
 #   bash integration-tests/run_dim_bodies_test.sh
 #   DIM_BODIES_ARGS="5 3,7" checks other tuples of dims.x;
-#   DIM_AXES_ARGS="3,2" of the axis corpus ("" skips it).
+#   DIM_AXES_ARGS="3,2" of the axis corpus ("" skips it);
+#   DIM_VOICES_ARGS="4,2" of the voices corpus (voices,chans).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${TZPL_BUILD_DIR:-$ROOT/build}/app/tzpl_app"
@@ -59,6 +61,7 @@ corpus() {
 
 corpus dims "$ROOT/integration-tests/synthc_dump/dims.x" 47 ${DIM_BODIES_ARGS:-1 2 3 5 6 12 13 3,7 4,6}
 corpus axes "$ROOT/integration-tests/scripts/dim_axes_corpus.x" 224 ${DIM_AXES_ARGS-3,2 1,3 2,5 4,4}
+corpus voices "$ROOT/integration-tests/scripts/dim_voices_corpus.x" 32 ${DIM_VOICES_ARGS-4,2 1,1 3,3 6,5 2,7 13,4}
 
 if [ "$FAILED" -eq 0 ]; then echo "dim bodies test: PASS"; else echo "dim bodies test: FAIL"; fi
 exit "$FAILED"

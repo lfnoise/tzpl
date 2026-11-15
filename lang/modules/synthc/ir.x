@@ -219,7 +219,7 @@ enum NodeKind {
 	ifK,                                 -- if_else: subs = [thenPhi, elsePhi]
 	switchK(Int),                        -- ncases; subs = [casePhi...]
 	forK,                                -- for_loop: subs = [bodyPhi]
-	voicerK(Int),                        -- maxVoices; subs = [bodyPhi] (M4)
+	voicerK(Dim),                        -- voices (a number, or a size that depends on an argument); subs = [bodyPhi] (M4)
 	spectralChainK(Int, Int),            -- fftSize, hopSize; subs = [bodyPhi] (M4.4)
 	spectralFrameK(Int),                 -- fftSize (packed split-complex frame source)
 	phiK(Int),                           -- target control-flow node (NONE until linked)

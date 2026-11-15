@@ -356,7 +356,7 @@ fn _cfShape(ctx Ctx, n NIdx) Shape {
 -- from the body root rather than broadcasting over the phi -- the phi
 -- broadcasts UP to the voicer's (target), so reading it back would be
 -- circular.
-fn _voicerShape(ctx Ctx, n NIdx, maxVoices Int) Shape {
+fn _voicerShape(ctx Ctx, n NIdx, maxVoices Dim) Shape {
 	let bodyPhi = ctx.subs[n][0];
 	let bodyRoot = ctx.ins[bodyPhi][0];
 	prependDim(ctx.shape[bodyRoot], maxVoices)

@@ -8,13 +8,15 @@ the synthc side.
 
 ## Status
 
-Steps 0 to 6 are built: vector loops at any channel count for fixed defs; `Dim` in the
+Steps 0 to 7 are built: vector loops at any channel count for fixed defs; `Dim` in the
 front end; symbolic sizes through synthc's analysis; the general body, which plain
 `defSynth` builds and the engine plays at any arguments, for elementwise graphs and for
-state (delays, recurrences, random draws), reductions and the operations along an axis; and
+state (delays, recurrences, random draws), reductions and the operations along an axis;
 around it specialised bodies for listed sizes, static plugin export, and graph defs that
-pass arguments through and size their inner nodes by arithmetic on them. `stride` along a symbolic length, buffers, control flow and voicers are still refused for a
-size that depends on an argument. The rest is design.
+pass arguments through and size their inner nodes by arithmetic on them; and voicers whose
+voice count, channel count or both are arguments. `stride` along a symbolic length,
+buffers, and control flow (in a voice too) are still refused for a size that depends on an
+argument. The rest is design.
 Second version. The first proposed inferring dimensions
 from two stand-in runs and restricted a dynamic dimension to elementwise use. Both are
 dropped: dimensions are symbolic values in the front end, any number of them, with arithmetic,
@@ -331,7 +333,8 @@ shaper at 9 measured 1.16, and 0.86 x 12 / 9 is 1.15).
 
 - **Form choices that looked at a count** now have an answer for a symbolic one, the one
   that holds at every size: a recurrence runs channel-vector, never as a state space per
-  channel; a voicer whose per-voice count is symbolic is not laid out flat.
+  channel; a voicer whose per-voice count is symbolic is not laid out flat (step 7 builds
+  it in the per-voice-struct layout).
 - **The rest of the analysis needed no change**: cuts, trees, loops, parameter groups,
   cycles and rates do not depend on sizes beyond comparing them, and a narrower operand is
   one whose count is different and divides its consumer's.
@@ -568,7 +571,7 @@ the node; it never produces wrong code. That list of refusals shrinks step by st
 | 4 | **Done.** State: recurrences, delays, random sources, parameter groups | Filters, oscillators, combs; the timing table, general against fixed |
 | 5 | **Done.** `defSynth` builds it; specialised bodies; static plugin export; a graph def passing arguments through | `static_plugins_e2e`; the ugen library can start |
 | 6 | **Done** (but `stride`). Along an axis: `reduce`, `scan`, `at`, `put`, then `take` / `drop` / `slice` / `stride` / `stutter` / `rotate` / `reverse` / `permute` / `reshape` / `join` | The corpus's shape-operation graphs, rewritten with an argument |
-| 7 | The voice count as an ordinary `Dim`; voices by channels; step 3's stand-in runs removed | `run_dyn_voices_test.sh` unchanged in what it checks |
+| 7 | **Done.** The voice count as an ordinary `Dim`; voices by channels; step 3's stand-in runs removed | `run_dyn_voices_test.sh`; a voices corpus against fixed builds |
 | 8 | Control flow (`if_`, `for_`, `pause`) and `spectralChain` over symbolic widths | Their corpus graphs with an argument |
 | 9 | Follow-on performance of the general body (see "Step 9: performance to revisit") | The timing tables of steps 3 and 4, general against fixed |
 
@@ -663,6 +666,94 @@ other views; `run_dim_bodies_test.sh` compares each with the fixed def at four s
 lengths of 1 included. `synthc_dump/dims.x` now has 47 general bodies. The shape
 operations test has `stack` cases for the broadcast and for a one-channel input first.
 
+## Step 7 as built
+
+The voice count is an argument like any other, and so is a voice's channel count.
+
+```
+fn poly() S {
+    let c = arg("chans", 2);
+    voicer(arg("voices", 8), fn() S {
+        sinosc(noteParam("freq", fspec()) * control("ratio", lspec(0.5, 2.0, 1.0), c)) * gate()
+    }) sum(0) outlet
+}
+poly defSynth("poly") await;
+newNode("poly", 100, ["voices": 32, "chans": 5]);
+```
+
+- **`voicer` takes a `Dim`.** The IR's voicer node carries it, the `notes` input is
+  `voices` rows, and the voicer's output is `voices` by the voice's channels: a signal of
+  a symbolic size like any other. `defSynthVoices` and the static plugin export, which
+  open the count of a graph that writes it as a number, now do so by making the number
+  the default of an argument `voices` at import (`scVoicesOpen`). One analysis, one code
+  generation: the two stand-in compiles and their comparison are gone.
+- **What a graph does with the voicer's output is the general body's.** Before, only a
+  sum over the voices left the count open. Now anything the general body compiles does:
+  a level or a pan position per voice, a filter after the voicer on `voices` channels,
+  `max`, `reverse`, `at`, a reshape. A graph that puts a condition on the count (the
+  voices reshaped into pairs: an even count) is built, and a node whose count breaks the
+  condition is refused by `shapes`, where such a graph used to be refused whole.
+- **The voice code for a run-time count is step 3's (of the earlier plan), unchanged:**
+  the instance fields `nv` and `nvp` wherever the count went, per-voice arrays allocated
+  in `allocArgs`, four voices at a time with the voices padded to 4. It now sits inside
+  the general body: one `allocArgs`, one `shapes`, one argument table.
+- **The stand-in survives as a constant in the code generator, not as a compile.** Where
+  a voice count picks the *form* of the code (flat voices in groups of four; whether a
+  loop is one vector), a symbolic count answers as 20 does: a multiple of 4 above 8 that
+  is not a power of two, which selects the general form. The number must never be
+  written. The run-time voices test generates the voiced corpus at stand-ins 20 and 28
+  (`SYNTHC_VOICE_STANDIN`) and requires the same text.
+- **Voices by channels.** A voice whose channel count depends on an argument runs in the
+  per-voice-struct layout, its loops the general ones over that count:
+  - Its state (recurrence and delay state, parameter values held per voice) is memory of
+    the padded count per voice: pointer members of `VoiceState`, allocated for every
+    voice in `allocArgs`. Clearing a voice's state keeps the pointers and clears what
+    they point at.
+  - Delay lines of a run-time length are a ring per channel per voice, the padding lanes
+    sharing one more, as in the root graph.
+  - The voicer's output is `[voice * chans + channel]`, unpadded, so the root graph reads
+    it as `voices` by `chans`. A vector of the voice's result stores only the lanes that
+    are channels of that voice.
+  - The live flags and peaks that idle voices use are `voices * chans` scratch.
+  - A voice count written as a number with a symbolic channel count is the same code
+    with the number in the voice loops.
+- **Refused:** control flow in a voice whose channel count is symbolic (step 8), and a
+  note parameter with a symbolic number of columns (the front end needs the number).
+- **Three faults in fixed code** turned up against the new corpus and are fixed:
+  - A voice of 3, 5, 6 or 7 channels (a count padded to whole vectors) stored whole
+    vectors into its slot of the voicer's output: into the next voice's slot and its
+    peaks, and one to three elements past the array after the last voice.
+  - The same voices with a delay line of run-time length had no ring for the padding
+    lanes, and read and wrote through a null pointer (a crash at the first sample).
+  - `at` on a one-channel signal generated C++ that did not compile.
+- **Speed** against the same def with the sizes written in. Time per sample for the whole
+  def, ns, general / fixed, best of 3, every voice running (`silence` 0):
+
+  | voices, chans | 4, 2 | 8, 2 | 16, 2 | 13, 3 | 32, 4 |
+  |---|---|---|---|---|---|
+  | sine voice, mono, summed | 5.0 / 4.6 | 6.2 / 5.4 | 10.6 / 9.1 | 10.1 / 23.8 | 19.6 / 17.8 |
+  | saw and lowpass voice, mono | 4.9 / 4.3 | 6.1 / 4.9 | 8.7 / 7.1 | 8.5 / 16.1 | 14.8 / 12.8 |
+  | sine voice, a level per voice | 5.6 / 4.7 | 7.4 / 5.5 | 13.0 / 9.9 | 12.2 / 25.6 | 24.3 / 19.7 |
+  | sine voice of `chans` channels | 17.8 / 5.6 | 32.9 / 9.5 | 66.2 / 18.8 | 60.5 / 42.1 | 164.0 / 70.4 |
+  | saw and lowpass of `chans` channels | 22.0 / 4.4 | 37.5 / 7.3 | 71.7 / 13.1 | 102.1 / 92.1 | 280.1 / 55.0 |
+
+  - The voice count alone costs 1.1 to 1.3 times the fixed def (the earlier plan's step 3
+    measured the same), and at 13 voices the general body is ahead, since the fixed def
+    runs 13 voices a voice at a time and the general one four at a time.
+  - Voices by channels is 2 to 5 times slower than the fixed def where the fixed def
+    lays its voices out flat (2 or 4 channels: one vector loop over voices x channels),
+    and about level with it where the fixed def uses per-voice structs too (3 channels).
+    The general body always runs a voice at a time here, a vector loop over a padded
+    2 channels, with state behind a pointer per voice. See step 9.
+- **The fixed corpus's generated C++ is byte-identical** to step 6's.
+- **Tests:**
+  - `integration-tests/scripts/dim_voices_corpus.x`, 33 voiced defs with the voice
+    count, the channel count or both as arguments, each compared with the same def with
+    the numbers written in at six size pairs (`run_dim_bodies_test.sh`).
+  - `run_dyn_voices_test.sh`: the 40 voiced corpus synths that take a run-time count
+    against the count compiled in, as before; the stand-in check above; a def with a
+    condition on its count; a def with both arguments through plain `defSynth`.
+
 ## The ugen library (not a step of this order)
 
 The library of precompiled ugens (math operators, `common_ugens.x`, `filters.x`, the
@@ -728,6 +819,14 @@ Each is a change to how a region of the general body is generated, not to what i
 - **Lanes of padding that cost a kernel.** At 1 and 2 channels an interpolated delay read
   pays for 4 lanes. The specialised bodies of step 5 cover 1 and 2; 3, 5, 6 and 7 still
   pay for one to three lanes they do not use.
+- **Voices by channels, flat.** A voice whose channel count is symbolic runs in per-voice
+  structs, 2 to 5 times slower than the fixed def's flat layout at 2 or 4 channels (step
+  7's table). The flat layout splits its index with a shift and a mask, so it needs a
+  power of two. Candidates: one loop over `voices * chans` with the voice index kept
+  beside the channel index (no division), per-voice state in one block per member
+  instead of a pointer per voice, or vectors across four voices of one channel.
+- **Size fields in a voiced def's `process`** are read through `p` (the voice arrays are
+  passed as parameters to avoid reloads after vector stores; the `nd` fields are not yet).
 
 ## Engine and ABI
 

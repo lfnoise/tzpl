@@ -31,8 +31,14 @@ fn dcv() S { voicer(4, fn() S { val() * gate() }, 0.0) sum |> outlet }
 fn dcv2() S { voicer(4, fn() S { let v = val(); [v, v * 0.5] stack * gate() }) sum(0) |> outlet }
 -- control flow in the voice body: per-voice structs
 fn dcvAoS() S { voicer(4, fn() S { let g = gate(); (g > 0) pause(fn() S { val() * g }) }) sum |> outlet }
--- uses the count as a number: no run-time voices
+-- puts a condition on the count: the voices in pairs, so an even count
 fn pairs() S { voicer(4, fn() S { val() * gate() }) reshape([-1, 2]) sum(0) |> outlet }
+-- the count written as an argument in the graph, beside another: plain
+-- defSynth, voices by channels
+fn poly() S {
+    let c = arg("chans", 2);
+    voicer(arg("voices", 3), fn() S { val() * gate() * control("level", lspec(0.0, 1.0, 1.0), c) }) sum(0) |> outlet
+}
 
 -- the voices not summed: a channel a voice
 fn vout() S { voicer(4, fn() S { val() * gate() }, 0.0) |> outlet }
@@ -43,10 +49,15 @@ check("define dcv2", defSynthVoicesChecked(dcv2, "dcv2") await isOk);
 check("define dcvAoS", defSynthVoicesChecked(dcvAoS, "dcvAoS") await isOk);
 check("define vout", defSynthVoicesChecked(vout, "vout") await isOk);
 defSynth(total3, "total3") await;
-println("-- the next definition is refused, with a reason --");
-let r = defSynthVoicesChecked(pairs, "pairs") await;
-match (r) { err(msg): println(msg); ok(_): {} }
-check("a graph that reshapes the voices is refused", r isErr && !hasSynthDef("pairs"));
+check("define pairs", defSynthVoicesChecked(pairs, "pairs") await isOk);
+check("a graph that pairs its voices takes an even count only",
+      defOutputs("pairs")[0].shape == [2] && defOutputs("pairs", [6])[0].shape == [2]
+      && defInputs("pairs", [6])[0].shape == [6, 2] && defOutputs("pairs", [3]) isEmpty);
+check("define poly (defSynth, arg in the graph)", defSynthChecked(poly, "poly") await isOk);
+check("poly takes chans and voices",
+      defArgs("poly") length == 2 && defArgs("poly")[0].name == "chans" && defArgs("poly")[1].name == "voices"
+      && defOutputs("poly", [5, 7])[0].shape == [5]
+      && defInputs("poly", [5, 7]) filter(fn(p DefPort) Bool { p.name == "notes" }) map(fn(p DefPort) [Int] { p.shape }) == [[7, 2]]);
 
 let args = defArgs("dcv");
 check("dcv takes voices, default 4", args length == 1 && args[0].name == "voices" && args[0].init == 4);

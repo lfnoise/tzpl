@@ -794,7 +794,7 @@ enum SignalExprKind {
 	select,
 	select2,
 	varexpr String,
-	voicer(Int, SignalGraph, Float),   -- maxVoices, body, silence seconds
+	voicer(Dim, SignalGraph, Float),   -- maxVoices, body, silence seconds
 	-- In a voice body: the voice is done when this is nonzero after release.
 	voiceDone,
 	spectralChain(Int, Int, SignalGraph),
@@ -905,10 +905,15 @@ fn gate() S {
 -- audible pitch, so a slow tremolo's dips do not end a voice). `silence` 0
 -- turns skipping off entirely, `doneWhen` included: with 4 or 8 cheap
 -- voices the checks can cost more than skipping saves.
-fn voicer(maxVoices Int, voiceFn GraphFn, silence Float = 0.2) S {
+-- The count may be an instantiation argument, voicer(arg("voices", 8), ...):
+-- it is then given when a node is made, newNode(def, id, ["voices": 32]),
+-- and the voicer's output is voices x the voice's channels like any other
+-- size that depends on an argument.
+fn voicer(maxVoices Dim, voiceFn GraphFn, silence Float = 0.2) S {
     let bodyGraph = voiceFn _makeSubGraph;
     SignalExprKind.voicer(maxVoices, bodyGraph, silence max(0.0)) _newSignalExpr
 }
+fn voicer(maxVoices Int, voiceFn GraphFn, silence Float = 0.2) S = voicer(maxVoices asDim, voiceFn, silence);
 
 -- In a voice body: declare the voice done once its gate is off and `cond`
 -- is nonzero (for example its envelope has finished). Returns `x`, so it

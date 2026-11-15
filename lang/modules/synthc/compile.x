@@ -41,48 +41,44 @@ fn compileToCpp(g SignalGraph, name String, applyRewrites Bool = true, simdWidth
 -- Run-time voice counts
 --
 -- A voiced def can take its voice count when a node is made:
--- newNode(def, id, [voices]), with the count written in the graph as the
--- default. Voice state is then allocated per node, so memory follows the
--- count, and the count may exceed the one written.
+-- newNode(def, id, [voices]). Voice state is then allocated per node, so
+-- memory follows the count, and the count may exceed the one written.
 --
--- The general body is compiled at two stand-in voice counts, and the two
--- results must be the same text: every use of the count is then a run-time
--- value. A graph that needs the number itself (it reshapes or indexes the
--- voicer's output, or does anything with it but reduce over the voices)
--- fails that check, as would a place in the code generator that still wrote
--- a literal. The stand-ins are multiples of 4 above 8 that are not powers of
--- two, so the code is the general four-voices-at-a-time form.
+-- The count is an instantiation argument like any other: writing
+-- voicer(arg("voices", 8), ...) in the graph function makes it one, and
+-- defSynth builds the def's general body. The functions here do the same
+-- for a graph whose count is written as a number (`scVoicesOpen): the
+-- number becomes the default of an argument `voices`.
+--
+-- A graph that needs the number itself fails as any def with arguments
+-- does: by a condition its sizes cannot meet, or by something the general
+-- body does not compile yet.
 
 -- The general body, as a whole plugin (variant false) or as one body of a
 -- plugin (variant true); with it, the count written in the graph.
 fn _dynVoicesBody(g SignalGraph, name String, tags [String], staticPlugin Bool,
                   variant Bool, label String) Result<(VariantCode, Int), String> {
 	let declared = declaredVoices(g importGraph(name, true, tags));
-	if (declared == 0) { return Result<(VariantCode, Int), String>.err(label $ " has no voicer"); }
-	var bodies [VariantCode] = [];
-	for (standIn : [20, 28]) {
-		var `scVoiceOverride Int = standIn;
-		let ctx = g importGraph(name, true, tags) analyzeForCodegen;
-		if (ctx.errors length > 0) {
-			var msg = "error: " $ name $ " analysis:";
-			for (e : ctx.errors) { msg = msg $ "\n  " $ e; }
-			return Result<(VariantCode, Int), String>.err(msg);
-		}
-		if (variant) {
-			bodies push!(genVariant(ctx, name, 4, declared));
-		} else {
-			var v = genVariant(ctx, name, 0, 0);    -- for the port facts only
-			bodies push!(VariantCode { ...v, src: genCpp(ctx, name, 4, staticPlugin, false, declared) });
-		}
+	if (declared == 0) {
+		return Result<(VariantCode, Int), String>.err(label $ " has no voicer with its count written as a number");
 	}
-	if (bodies[0].src != bodies[1].src) {
-		-- (SYNTHC_CORPUS_MODE=cppdyn20 / cppdyn28 print the two sources)
+	var `scVoicesOpen Bool = true;
+	let ctx = g importGraph(name, true, tags) analyzeForCodegen;
+	if (ctx.errors length > 0) {
+		var msg = "error: " $ name $ " analysis:";
+		for (e : ctx.errors) { msg = msg $ "\n  " $ e; }
+		return Result<(VariantCode, Int), String>.err(msg);
+	}
+	if (ctx.dimArgs length != 1) {
+		return Result<(VariantCode, Int), String>.err(label $ " takes other arguments as well as its voice count; define it with defSynth");
+	}
+	var v = genVariant(ctx, name, variant ? 4 : 0);
+	if (!variant) { v = VariantCode { ...v, src: genCpp(ctx, name, 4, staticPlugin, false) }; }
+	if (v.src startsWith("error:")) {
 		return Result<(VariantCode, Int), String>.err(
-			"%^: the voice count cannot be given per node here, because the graph uses the count as a number. "
-			$ "Only reducing over the voices (sum) leaves the count open; reshaping or indexing the voicer's output fixes it."
-			fmt(label));
+			"%^: the voice count cannot be given per node here: %^" fmt(label, v.src));
 	}
-	Result<(VariantCode, Int), String>.ok((bodies[0], declared))
+	Result<(VariantCode, Int), String>.ok((v, declared))
 }
 
 -- A plugin that is the general body alone: every count, the default
@@ -106,17 +102,6 @@ fn compileVoicesToCpp(g SignalGraph, name String, tags [String] = [String](),
 	}
 	Result<String, String>.ok(genVariantPlugin(name, staticPlugin, ["voices"], [[r.1]], 0,
 	                                           [genVariant(ctx, name $ "_v0", 4)], [r.0]))
-}
-
--- One stand-in's raw output: diff two to find what still depends on the
--- count (a debugging aid for the code generator).
-fn _dumpStandIn(f GraphFn, name String, label String, standIn Int) Void {
-	let g = makeGraph(f);
-	let declared = declaredVoices(g importGraph(name, true, [String]()));
-	if (declared == 0) { return; }
-	var `scVoiceOverride Int = standIn;
-	println("=== " $ label);
-	println(genCpp(g importGraph(name, true, [String]()) analyzeForCodegen, name, 4, false, false, declared));
 }
 
 -- Print the analysis dump of each (name, graph function), for the golden
@@ -158,9 +143,7 @@ fn dumpCorpus(entries [(String, GraphFn)]) Void {
 		-- yet compiled: the compiling modes pass over it.
 		-- (The graph is built once: building draws the language's random
 		-- numbers, and a second build would shift every later graph's.)
-		if (mode == "cppdyn20" || mode == "cppdyn28") {
-			_dumpStandIn(e.1, "corpus_" $ e.0, e.0, mode == "cppdyn20" ? 20 : 28);
-		} else if (mode == "compiledyn") {
+		if (mode == "compiledyn") {
 			-- voiced graphs as their general body alone (every count, the
 			-- default included, runs it), compiled and loaded; a graph that
 			-- cannot have a run-time voice count prints COMPILE FIXED
@@ -659,8 +642,10 @@ async fn defSynthArgs(synthFun GraphArgsFn, synthName String, args [(String, Int
 -- count runs exactly the code defSynth makes; any other count runs a general
 -- body, four voices at a time, with its state allocated for that count.
 --
--- Fails for a graph that uses the count as a number: anything done with the
--- voicer's output other than reducing over the voices (`sum`).
+-- The same as writing voicer(arg("voices", n), ...) in the graph and using
+-- defSynth with the sizes [[n]]. A graph may put a condition on the count
+-- (the voices reshaped into pairs: an even count), and a node whose count
+-- breaks it is refused.
 --
 -- A static plugin export (TZPL_STATIC_PLUGIN_OUT) does this for every voiced
 -- def that allows it, defSynth included.
