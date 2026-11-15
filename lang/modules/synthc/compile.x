@@ -132,7 +132,28 @@ fn dumpCorpus(entries [(String, GraphFn)]) Void {
 		some(v): match (parseInt(v)) { some(n): n; none: 0; };
 		none: 0;
 	};
+	-- SYNTHC_ARGS=5,7: values for defs with instantiation arguments, by
+	-- argument order. In mode "compile" each such def is built with those
+	-- numbers written in (an ordinary def); in mode "compilesym" its general
+	-- body is built with them as its defaults, so the two can be compared.
+	var vals [Int] = [];
+	match (getEnv("SYNTHC_ARGS")) {
+		some(v): { for (part : v split(",")) { match (parseInt(part)) { some(k): { vals push!(k); } none: {} } } }
+		none: {}
+	}
+	var `dimArgValues [Int] = vals;
+	var `dimFixed Bool = !(vals isEmpty) && mode != "compilesym";
 	for (e : entries) {
+		if (mode == "compilesym") {
+			let g = makeGraph(e.1);
+			if (g.dimArgs isEmpty) { continue; }
+			let cpp = compileToCpp(g, "corpus_" $ e.0);
+			if (cpp startsWith("error:")) { println("COMPILE UNSUPPORTED %^: %^" fmt(e.0, cpp)); continue; }
+			let err = writeCompileAndLoadAsync("corpus_" $ e.0, cpp) await;
+			if (err length == 0) { println("COMPILE OK " $ e.0); }
+			else { println("COMPILE FAIL " $ e.0 $ ": " $ err); }
+			continue;
+		}
 		-- A def with instantiation arguments is analysed (the dump) but not
 		-- yet compiled: the compiling modes pass over it.
 		-- (The graph is built once: building draws the language's random

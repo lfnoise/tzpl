@@ -2,36 +2,40 @@
 args: chans = 2
   inlet in: chans
   inlet freq: chans
-error: lpfN: the def takes instantiation arguments (chans); code for sizes that depend on an argument is not generated yet
+error: lpfN:
+  delay_fix_read(1) over a size that depends on an argument is not compiled yet
+  delay_write over a size that depends on an argument is not compiled yet
 == pairs
 args: chans = 2
   inlet in: chans/2 x 2
   inlet gain: chans/2 x 1
   cond: 2 divides chans
-error: pairs: the def takes instantiation arguments (chans); code for sizes that depend on an argument is not generated yet
+compiled, 199 lines
 == matrixMix
 args: ins = 2, outs = 2
   inlet m: outs x ins
   random: ins
-error: matrixMix: the def takes instantiation arguments (ins, outs); code for sizes that depend on an argument is not generated yet
+error: matrixMix:
+  birand over a size that depends on an argument is not compiled yet
 == noiseN
 args: chans = 2
   random: chans
-error: noiseN: the def takes instantiation arguments (chans); code for sizes that depend on an argument is not generated yet
+error: noiseN:
+  birand over a size that depends on an argument is not compiled yet
 == stereoPairs
 args: chans = 2
   inlet gain: lcm(2, chans)
   inlet in: chans
-error: stereoPairs: the def takes instantiation arguments (chans); code for sizes that depend on an argument is not generated yet
+compiled, 197 lines
 == evenPairs
 args: chans = 2
   inlet in: chans
   cond: 2 divides chans
-error: evenPairs: the def takes instantiation arguments (chans); code for sizes that depend on an argument is not generated yet
+compiled, 162 lines
 == either
 args: a = 2, b = 2
   inlet in: lcm(a, b)
-error: either: the def takes instantiation arguments (a, b); code for sizes that depend on an argument is not generated yet
+compiled, 160 lines
 == fixed
 args: 
   random: 3

@@ -49,6 +49,19 @@ struct DimCond { kind Int, a Dim, b Dim }
 var `dimArgs [DimArg] = [];
 var `dimLcms [[Dim]] = [];
 var `dimConds [DimCond] = [];
+-- Conditions that numbers broke while the def was built (a def with its
+-- sizes written in): errors of the def, in words.
+var `dimErrors [String] = [];
+
+-- Building a def at given argument values. `dimArgValues` gives values by
+-- argument order (an argument past its end keeps its default). With
+-- `dimFixed` set, `arg` gives those numbers: the def is then an ordinary one
+-- with the sizes written in (a body specialised for those values, or a
+-- reference to compare the general body with). Without it they replace the
+-- defaults of a def that keeps its arguments.
+var `dimArgValues [Int] = [];
+var `dimFixed Bool = false;
+var `dimFixedNames [String] = [];
 
 ---------------------------------------------------------------------------
 -- Construction
@@ -64,6 +77,13 @@ fn _atomDim(id Int) Dim = Dim { terms: [DimTerm { num: 1, den: 1, atoms: [id] }]
 -- 1 given when a node is made, `init` when none is given. The same name is
 -- the same argument.
 fn arg(name String, init Int) Dim {
+	if (`dimFixed) {
+		var names [String] = `dimFixedNames;
+		var k = 0;
+		while (k < names length && names[k] != name) { k = k + 1; }
+		if (k == names length) { names push!(name); }
+		return (k < `dimArgValues length ? `dimArgValues[k] : init) asDim;
+	}
 	var args [DimArg] = `dimArgs;
 	var i = 0;
 	while (i < args length) {
@@ -71,7 +91,8 @@ fn arg(name String, init Int) Dim {
 		i = i + 1;
 	}
 	if (init < 1) { panic("arg %^: the default must be at least 1 (got %^)" fmt(name, init)); }
-	args push!(DimArg { name: name, init: init });
+	let k = args length;
+	args push!(DimArg { name: name, init: k < `dimArgValues length ? `dimArgValues[k] : init });
 	_atomDim(args length - 1)
 }
 
@@ -213,7 +234,19 @@ fn _knownDivides(a Dim, b Dim) Bool {
 	false
 }
 
+-- A condition that is not known to hold. On numbers it is decided now: a
+-- broken one is an error of the def (what a def with arguments would refuse
+-- when a node is made with those values).
 fn _record(kind Int, a Dim, b Dim) Void {
+	let c = DimCond { kind: kind, a: a, b: b };
+	if (a isNumber && b isNumber) {
+		if (!(c holds([Int]()))) {
+			var errs [String] = `dimErrors;
+			let m = "the sizes do not allow this: " $ c toString;
+			if (!(errs contains(m))) { errs push!(m); }
+		}
+		return;
+	}
 	var conds [DimCond] = `dimConds;
 	for (c : conds) { if (c.kind == kind && c.a == a && c.b == b) { return; } }
 	conds push!(DimCond { kind: kind, a: a, b: b });
@@ -287,6 +320,7 @@ fn //(a Dim, b Dim) Dim {
 	if (a isNumber && b isNumber && _wholeCoeffs(a) && _wholeCoeffs(b)) {
 		let bv = b value;
 		if (bv == 0) { panic("a size divided by 0"); }
+		if (a value % bv != 0) { _record(DIM_DIVIDES, b, a); }
 		return (a value // bv) asDim;
 	}
 	match (_quotient(a, b)) {

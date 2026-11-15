@@ -36,6 +36,11 @@ broadcast 2, 3 = 6
 broadcast 4, 6 = 12
 broadcast 1, 5 = 5
 conditions: 0
+4 - 6 = -2
+6 multipleOf(4) = 6
+6 multipleOf(3) = 6
+  error: the sizes do not allow this: 4 >= 6
+  error: the sizes do not allow this: 4 divides 6
 n, n = n
 n, 1 = n
 n, 2n = 2*n

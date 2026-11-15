@@ -59,6 +59,12 @@ fn numbers() Void {
 	show("broadcast 4, 6", broadcastDim(4 asDim, 6 asDim));
 	show("broadcast 1, 5", broadcastDim(1 asDim, 5 asDim));
 	println("conditions: " $ `dimConds length toString);
+	-- numbers that break a condition: an error of the def, decided at once
+	var `dimErrors [String] = [];
+	show("4 - 6", b - a);
+	show("6 multipleOf(4)", a multipleOf(4));
+	show("6 multipleOf(3)", a multipleOf(3));
+	for (e : `dimErrors) { println("  error: " $ e); }
 }
 
 fn broadcasting() Void {

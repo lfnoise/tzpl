@@ -1,9 +1,12 @@
 -- Defs with instantiation arguments (`arg`, dims.x): sizes that are not
 -- known until a node is made. The analysis runs on symbolic sizes: the dump
 -- shows each def's arguments, the conditions its sizes recorded (COND), and
--- symbolic shapes on ports, nodes, loops and delays. No code is generated
--- for these yet, so the compiling modes of the corpus pass over them.
--- (devplans/DYNAMIC_DIMS_DESIGN.md, step 2.)
+-- symbolic shapes on ports, nodes, loops and delays.
+-- Code: the elementwise ones compile to a general body, which
+-- run_dim_bodies_test.sh compares with the same def at sizes written in
+-- (modes compilesym and compile with SYNTHC_ARGS). The plain compiling
+-- modes of the corpus pass over all of them.
+-- (devplans/DYNAMIC_DIMS_DESIGN.md, steps 2 and 3.)
 
 import synthdef.*;
 import synthc.compile.*;
@@ -20,6 +23,10 @@ dumpCorpus([
 	("shpN", fn() S { let n = N(); inlet(FLOAT32, n, "in") * control("drive", dspec(), n) |> tanh |> outlet }),
 	("lpfN", fn() S { let n = N(); inlet(FLOAT32, n, "in") lpf(control("freq", fspec(), n)) outlet }),
 	("lpfShared", fn() S { inlet(FLOAT32, N(), "in") lpf(control("freq", fspec())) outlet }),
+	("gainN", fn() S { inlet(FLOAT32, N(), "in") * control("gain", dspec()) |> tanh |> outlet }),
+	("chainN", fn() S { let n = N(); let x = inlet(FLOAT32, n, "in"); let y = x * control("a", dspec(), n) |> tanh; (y * y + x) * control("g", dspec()) |> outlet }),
+	("castN", fn() S { ((inlet(FLOAT32, N(), "in") f64) sin) f32 |> outlet }),
+	("twoOut", fn() S { let x = inlet(FLOAT32, N(), "in"); x tanh outlet("a"); (x * [1.0, 0.5] vec) sin outlet("b") }),
 	-- state: a phase, a one-sample recurrence, a delay line, random draws
 	("sinN", fn() S { sinosc(control("freq", fspec(), N())) outlet }),
 	("d1N", fn() S { let x = inlet(FLOAT32, N()); let d = delayVar(); d init(1, 0.0); let r = d read(1); d write(x * 0.5 + r); (x * 0.5 + r) tanh |> outlet }),
@@ -33,6 +40,10 @@ dumpCorpus([
 	("vec2even", fn() S { inlet(FLOAT32, N() multipleOf(2), "in") * [1.0, 1.01] vec |> outlet }),
 	("twoArgs", fn() S { inlet(FLOAT32, arg("a", 2), "x") * inlet(FLOAT32, arg("b", 2), "y") |> outlet }),
 	("outer", fn() S { inlet(FLOAT32, [arg("outs", 2), 1 asDim], "a") * inlet(FLOAT32, arg("ins", 2), "b") |> outlet }),
+	("vec3", fn() S { inlet(FLOAT32, N(), "in") * [1.0, 1.01, 1.02] vec |> tanh |> outlet }),
+	-- a matrix against a row of its columns, and against a column of its rows
+	("matRow", fn() S { inlet(FLOAT32, mat(), "m") * inlet(FLOAT32, arg("ins", 2), "b") |> tanh |> outlet }),
+	("matCol", fn() S { inlet(FLOAT32, mat(), "m") * inlet(FLOAT32, [arg("outs", 2), 1 asDim], "c") |> tanh |> outlet }),
 	-- arithmetic on sizes: half as many out, twice as many in, two arguments
 	("pairSum", fn() S { inlet(FLOAT32, N(), "in") reshape([-1, 2]) sum(1) outlet }),
 	("ringPairs", fn() S { let n = N(); inlet(FLOAT32, n * 2, "in") reshape([-1, 2]) * (inlet(FLOAT32, n, "mod") reshape([-1, 1])) |> outlet }),

@@ -564,6 +564,32 @@ T reduce_rows_n(usize rows, usize cols, usize col, T const* in, F f) {
     return z;
 }
 
+// The least common multiple of two sizes (a def's instantiation arguments
+// and sizes computed from them): what two dimensions broadcast to.
+inline int64_t dim_lcm(int64_t a, int64_t b) {
+    if (a <= 0 || b <= 0) return a > b ? a : b;
+    int64_t x = a, y = b;
+    while (y) { int64_t t = x % y; x = y; y = t; }
+    return a / x * b;
+}
+
+// The channel table of a broadcast (a def with instantiation arguments makes
+// it when a node is made): map[w] is the channel of a signal of dims `src`
+// that channel w of one of dims `dst` reads -- per dimension, the output
+// index mod the source's size. `n` channels of dst; the caller's padding
+// past n stays 0.
+inline void broadcast_map(int* map, const int src[4], const int dst[4], int n) {
+    const int st[4] = {src[1] * src[2] * src[3], src[2] * src[3], src[3], 1};
+    for (int w = 0; w < n; ++w) {
+        int rem = w, p = 0;
+        for (int d = 3; d >= 0; --d) {
+            p += (rem % dst[d] % src[d]) * st[d];
+            rem /= dst[d];
+        }
+        map[w] = p;
+    }
+}
+
 // Zeroed, 64-byte aligned memory for per-voice state sized at run time.
 // Release with free().
 inline void* voice_calloc(size_t count, size_t size) {

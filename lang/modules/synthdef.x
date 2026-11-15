@@ -366,6 +366,7 @@ struct SignalGraph {
 	dimArgs [DimArg],
 	dimLcms [[Dim]],
 	dimConds [DimCond],
+	dimErrors [String],   -- conditions broken by sizes written as numbers
 }
 
 ---------------------------------------------------------------------------
@@ -1477,6 +1478,8 @@ fn _makeTopGraph(f GraphFn) SignalGraph {
 	var `dimArgs [DimArg] = [];
 	var `dimLcms [[Dim]] = [];
 	var `dimConds [DimCond] = [];
+	var `dimFixedNames [String] = [];
+	var `dimErrors [String] = [];
 
 	let root S = f();
 
@@ -1489,6 +1492,7 @@ fn _makeTopGraph(f GraphFn) SignalGraph {
 		dimArgs: `dimArgs,
 		dimLcms: `dimLcms,
 		dimConds: `dimConds,
+		dimErrors: `dimErrors,
 	};
 
 	graph
@@ -1512,6 +1516,7 @@ fn _makeSubGraph(f GraphFn) SignalGraph {
 		dimArgs: `dimArgs,
 		dimLcms: `dimLcms,
 		dimConds: `dimConds,
+		dimErrors: `dimErrors,
 	};
 
 	graph
@@ -1535,6 +1540,7 @@ fn _makeSubGraph1 (f GraphFn1, x S) SignalGraph {
 		dimArgs: `dimArgs,
 		dimLcms: `dimLcms,
 		dimConds: `dimConds,
+		dimErrors: `dimErrors,
 	};
 
 	graph

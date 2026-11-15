@@ -126,6 +126,20 @@ struct Instance {
         auto load = (tzpl_LoadSynthDefFun)dlsym(lib, "load");
         if (!load) { err = "no load symbol"; return false; }
         def = load();
+        // A def with instantiation arguments: its default arguments must be
+        // ones it accepts (`shapes` checks the def's conditions on them).
+        if (auto loadArgs = (tzpl_LoadArgDefsFun)dlsym(lib, "loadArgDefs")) {
+            tzpl_ArgDefList al = loadArgs();
+            std::vector<int64_t> a;
+            for (int k = 0; k < al.num_args; ++k) a.push_back(al.args[k].init);
+            std::vector<tzpl_Shape> is, os;
+            for (int k = 0; k < def.num_ins; ++k) is.push_back(def.ins[k].type.shape);
+            for (int k = 0; k < def.num_outs; ++k) os.push_back(def.outs[k].type.shape);
+            if (al.shapes && al.shapes(a.data(), is.data(), os.data()) != tzpl_errNone) {
+                err = "REFUSED";
+                return false;
+            }
+        }
         p = def.funs.alloc(kBlock);
         if (!p) { err = "alloc failed"; return false; }
         auto ports = [&](int num, tzpl_PortDef const* defs, auto& buf, auto& ptr, auto& cst, auto& ver) {
@@ -361,6 +375,19 @@ int main(int argc, char** argv) {
     for (auto& [name, apath] : autoP) {
         if (filter && (filter[0] == '=' ? name != filter + 1 : name.find(filter) == std::string::npos)) continue;
         auto sit = serialP.find(name);
+        // A def with instantiation arguments whose defaults break one of its
+        // conditions refuses them (`shapes`). That agrees with the reference
+        // exactly when the same def with those numbers written in did not
+        // build either.
+        {
+            Instance probe;
+            std::string perr;
+            if (!probe.open(apath, perr) && perr == "REFUSED") {
+                if (sit == serialP.end()) { std::println("REFUSED {} (and no build with the sizes written in)", name); }
+                else { std::println("FAIL {}: refuses arguments the def with the sizes written in accepts", name); ++failures; }
+                continue;
+            }
+        }
         if (sit == serialP.end()) {
             std::println("FAIL {}: no serial build", name);
             ++failures;

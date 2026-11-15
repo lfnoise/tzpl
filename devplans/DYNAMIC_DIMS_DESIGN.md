@@ -8,9 +8,11 @@ the synthc side.
 
 ## Status
 
-Steps 0 to 2 are built (vector loops at any channel count for fixed defs; `Dim` in the
-front end; symbolic sizes through synthc's analysis); the rest is design. No code is
-generated for a def with arguments yet.
+Steps 0 to 3 are built: vector loops at any channel count for fixed defs; `Dim` in the
+front end; symbolic sizes through synthc's analysis; and the general body for elementwise
+graphs, which plain `defSynth` builds and the engine plays at any arguments. State (delays,
+recurrences, random draws), reductions and the operations along an axis are still refused
+for a size that depends on an argument. The rest is design.
 Second version. The first proposed inferring dimensions
 from two stand-in runs and restricted a dynamic dimension to elementwise use. Both are
 dropped: dimensions are symbolic values in the front end, any number of them, with arithmetic,
@@ -333,11 +335,78 @@ shaper at 9 measured 1.16, and 0.86 x 12 / 9 is 1.15).
   one whose count is different and divides its consumer's.
 - **The analysis dump** shows a def's arguments and conditions (`ARG`, `COND`) and symbolic
   sizes wherever a size is printed. Fixed defs' dumps are unchanged.
-- **Code generation refuses a def with arguments**, after the whole analysis has run on it.
+- **Code generation refused a def with arguments**, after the whole analysis had run on it;
+  step 3 replaced that with a list of what is not compiled yet.
 - **Tests:** `integration-tests/synthc_dump/dims.x`, 34 defs with arguments covering the
   rules above, control flow, a voicer and a spectral chain, with their dump as a golden.
   The compiling modes of the corpus pass over them. The generated C++ of the fixed corpus
   is byte-identical to step 1's.
+
+## Step 3 as built
+
+A def with arguments whose nodes are elementwise (inputs, outputs, constants, unary and
+binary operations, compares, casts, select) compiles to one body for every value of the
+arguments. `defSynth` builds it as it builds any def, and `newNode(def, id, args)` makes a
+node of it.
+
+- **Sizes are instance fields.** Each distinct symbolic size the code uses gets `nd<k>` and
+  `nd<k>p` (rounded up to 4), computed from the arguments in `<name>_allocArgs`. An unreduced
+  lcm is computed there by `dim_lcm`.
+- **Memory sized by them is allocated there too:** the ports' row buffers, block values,
+  temporaries read across loops, parameter-group caches, channel tables.
+- **A loop over a symbolic count** is vectors of 4 to the padded field, with no tail:
+  `for (i = 0; i < p->nd0p; i += 4)`. A loop the vector forms do not cover is serial to the
+  count itself.
+- **An operand in such a loop** is the loop's own count (a vector load), one channel (a
+  splat), or a broadcast. A row of a count written as a number wraps by that number; any
+  other broadcast reads a channel table of the padded count, filled by `broadcast_map`
+  when the node is made.
+- **Ports** of a symbolic width go through interleaved row buffers of the padded width,
+  moved with register transposes (`portToBlock`, `blockToPort`). This replaces the
+  pointer-table proposal above for the general body: the rows are padded already.
+- **`<name>_shapes`** checks each recorded condition and writes the port shapes; a broken
+  condition returns `tzpl_errChanMismatch`, and the engine's existing path refuses the node.
+  `load()` describes the ports at the default arguments.
+- **A def with its sizes written as numbers** decides its conditions at definition: a
+  broken one is an error of the def. So the same graph function is refused for the same
+  values either way, when built with numbers or when a node of the general body is made.
+- **What is not compiled yet is named**, per node, before any code is generated:
+  "delay_write over a size that depends on an argument is not compiled yet".
+
+ns per sample for the whole def, general body against the same def with the size written in
+(best of 3):
+
+| channels | 1 | 2 | 4 | 5 | 8 | 12 | 13 |
+|---|---|---|---|---|---|---|---|
+| shaper (`in * drive` tanh), general | 3.4 | 3.5 | 3.7 | 6.5 | 6.9 | 9.8 | 12.7 |
+| shaper, fixed | 0.6 | 1.3 | 3.1 | 5.9 | 6.4 | 9.5 | 12.9 |
+| matrix by a row, general | 3.9 | 4.0 | 7.4 | 10.6 | 14.9 | 21.2 | 24.9 |
+| matrix by a row, fixed | 1.3 | 3.4 | 7.0 | 10.2 | 13.4 | 20.2 | 24.6 |
+| matrix by a column, general | 3.8 | 4.0 | 7.3 | 10.7 | 14.1 | 21.5 | 25.5 |
+| matrix by a column, fixed | 1.3 | 3.3 | 6.1 | 9.1 | 12.6 | 19.2 | 24.3 |
+| one multiply by a pair of constants, general | 1.3 | 1.3 | 1.4 | 3.3 | 2.5 | 3.4 | 7.4 |
+| one multiply by a pair of constants, fixed | 0.1 | 0.1 | 0.3 | 1.1 | 0.6 | 0.9 | 2.2 |
+
+(Measured on a quiet machine; best of two runs of best of 3.)
+
+- **From 4 channels up, a graph with real work is mostly within 3 to 12 percent of the
+  fixed code,** and up to 20 percent at 4 to 8 channels for a matrix by a column. The run-time bound and the size fields cost little.
+- **At 1 and 2 channels the general body costs about 3.5 ns where fixed code costs 1:** it
+  runs a padded vector of 4. This is what the specialised bodies for 1 and 2 are for (step 5).
+- **A graph with almost no work pays for moving its ports** into rows and back (2 to 3
+  times the fixed code, which reads and writes such ports in place). Not addressed yet.
+
+Tests: `run_dim_bodies_test.sh` builds the general bodies of `synthc_dump/dims.x` (13 so
+far) and the same defs with numbers written in at nine argument tuples, and requires the
+same samples, or a refusal on both sides. `run_dim_args_test.sh` goes through the engine:
+`defSynth`, port shapes for given arguments, nodes at 1, 2, 5, 13, 6, 4 by 5 and 2 by 7
+channels, an odd size refused by a def that takes even ones, and a render.
+
+A fault in the language VM turned up on the way and is fixed: a register handed out again
+could keep the type of its earlier tenant, so the hidden index of a `for` over an array was
+listed in stack maps as an object and the collector traced an integer
+(`lang/tests/gc/for_index_stale_reg_type.x`). `TZPL_PANIC_STACK=1` prints the VM call stack
+on a `panic`.
 
 ## Order of work
 
@@ -350,7 +419,7 @@ the node; it never produces wrong code. That list of refusals shrinks step by st
 | 0 | **Done.** Vector loops over channels at any count: multiples of 4 directly, others rounded up, padded lanes, padded port pointer tables. Fixed defs only. | `forms_equiv` against the serial form; the timing table above at 3, 5, 11, 12, 13, 20 |
 | 1 | **Done.** `Dim` in the front end: the type, its arithmetic and canonical form, conditions, `arg`, `Shape` of `Dim`s, `Int | Dim` in the libraries. Numbers only reach synthc. | Unit tests of the algebra in `lang/tests`; the corpus C++ byte-identical |
 | 2 | **Done.** `Dim` through synthc: `ctx.shape` and `ctx.chans` symbolic, every shape rule in the table above, the conditions, the refusal of unconverted code. No general body yet. | The analysis dump shows symbolic shapes and conditions for a new corpus file; corpus C++ byte-identical |
-| 3 | General body, elementwise: storage in `allocArgs`, the loop of step 0 with `cp`, broadcasts, `shapes` with conditions. Any number of arguments, on any axes. | General body against the same sizes compiled in (`forms_equiv`), at 1, 2, 3, 4, 5, 8, 12 and at pairs of sizes; a render test |
+| 3 | **Done.** General body, elementwise: storage in `allocArgs`, the loop of step 0 with `cp`, broadcasts, `shapes` with conditions. Any number of arguments, on any axes. | General body against the same sizes compiled in (`forms_equiv`), at 1, 2, 3, 4, 5, 8, 12 and at pairs of sizes; a render test |
 | 4 | State: recurrences, delays, random sources, parameter groups | Filters, oscillators, combs; the timing table, general against fixed |
 | 5 | `defSynth` builds it; specialised bodies; static plugin export; a graph def passing arguments through | `static_plugins_e2e`; the ugen library can start |
 | 6 | Along an axis: `reduce`, `scan`, `at`, `put`, then `take` / `drop` / `slice` / `stride` / `stutter` / `rotate` / `reverse` / `permute` / `reshape` / `join` | The corpus's shape-operation graphs, rewritten with an argument |
@@ -385,7 +454,8 @@ change and belongs with step 5.
 
 ## Not verified
 
-- The cost of a run-time bound and run-time strides against literals (steps 3, 4, 6 measure).
+- The cost of run-time strides against literals in the operations along an axis (step 6
+  measures; step 3 measured the run-time loop bound, see above).
 - That random sources give channel c the same stream at every size, which comparing the
   general body with a fixed one needs.
 - That the canonical form decides every equality the shape rules ask for once `lcm` atoms and

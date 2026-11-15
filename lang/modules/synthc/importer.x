@@ -51,6 +51,7 @@ fn importGraph(g SignalGraph, name String, applyRewrites Bool = false,
 
 	-- Instantiation arguments (`arg`, dims.x): the context takes the graph's
 	-- lists, and sizes computed from here on add their conditions to them.
+	for (e : g.dimErrors) { _impError(e); }
 	`scCtx.dimArgs append!(g.dimArgs);
 	`scCtx.dimLcms append!(g.dimLcms);
 	`scCtx.dimConds append!(g.dimConds);

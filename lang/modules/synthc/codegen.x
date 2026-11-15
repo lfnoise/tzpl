@@ -327,12 +327,12 @@ fn _varRef(ctx Ctx, n NIdx, cel String) String {
 		let t = ctx.typ[n];
 		match (ctx.kind[n]) {
 			inletK(_, sn, _): {
-				if (ctx nchans(n) == 1) { return _simdSplat(t, w, "in%^[0]" fmt(sn)); }
+				if (ctx.chans[n] == 1) { return _simdSplat(t, w, "in%^[0]" fmt(sn)); }
 				return _simdLoad(t, w, "&in%^[%^]" fmt(sn, cel));
 			}
 			_: {}
 		}
-		if (`cgSampleVec && ctx nchans(n) > 1) {
+		if (`cgSampleVec && _multiD(ctx.chans[n])) {
 			-- sample-vector over one channel (cel) of a 2-3 channel loop
 			let C = ctx nchans(n);
 			let ix = _indexWrapShape(ctx.shape[n], `cgDstShape, `cgLoopChans, cel);
@@ -352,7 +352,7 @@ fn _varRef(ctx Ctx, n NIdx, cel String) String {
 			}
 			return _simdSplat(t, w, "%^[%^]" fmt(s, ci));
 		}
-		if (ctx nchans(n) == 1) {
+		if (ctx.chans[n] == 1) {
 			if (`cgSampleVec && ctx.nrate[n] == Rate.audio) {
 				-- a block buffer row: 4 samples from the row pointer
 				if (ctx _isBlockTemp(n) || ctx _isRootBuf(n)) { return _simdLoad(t, w, s); }
@@ -366,6 +366,7 @@ fn _varRef(ctx Ctx, n NIdx, cel String) String {
 			}
 			return _simdSplat(t, w, s);
 		}
+		if (`cgSymLoop) { return ctx _symRef(n, s, cel); }
 		let C = ctx nchans(n);
 		if (`cgPadFrom > 0 && C == `cgLoopChans) { return _simdLoad(t, w, "&%^[%^]" fmt(s, cel)); }
 		if (C < `cgLoopChans && !(ctx _maskBroadcast(n))) {
@@ -435,7 +436,8 @@ fn _varRef(ctx Ctx, n NIdx, cel String) String {
 		}
 	}
 	let isPort = match (ctx.kind[n]) { inletK(_, _, _): true; outletK(_, _): true; _: false; };
-	if (ctx nchans(n) == 1 && !isPort) { return s; }
+	if (ctx.chans[n] == 1 && !isPort) { return s; }
+	if (`cgSymLoop) { return ctx _symRef(n, s, cel); }
 	let ix = _indexWrapShape(ctx.shape[n], `cgDstShape, `cgLoopChans, cel);
 	if (ctx _planarTemp(n)) { return "%^[(%^) * mb]" fmt(s, ix substring(1, ix length - 2)); }
 	s $ ix
@@ -451,6 +453,9 @@ fn _varRef(ctx Ctx, n NIdx, cel String) String {
 -- input, ports read at other rates, and inputs a consumer takes as a whole
 -- row (reduce, channel ops) keep their gathered block buffer.
 fn _directPort(ctx Ctx, n NIdx) Bool {
+	-- a port whose width depends on an argument goes through its block
+	-- buffer (rows of the padded width)
+	if (ctx.chans[n] isSymbolic) { return false; }
 	if (ctx nchans(n) < 2) { return false; }
 	match (ctx.kind[n]) {
 		inletK(_, sn, _): {
@@ -475,6 +480,11 @@ fn _directPort(ctx Ctx, n NIdx) Bool {
 }
 
 fn _inletRef(ctx Ctx, n NIdx, sn Int, cel String) String {
+	if (`cgSymLoop) {
+		-- its block buffer row (a one-channel port: its buffer at the sample)
+		if (ctx.chans[n] == 1) { return `cgSimdW > 0 ? _simdSplat(ctx.typ[n], `cgSimdW, "in%^[0]" fmt(sn)) : "in%^[0]" fmt(sn); }
+		return ctx _symRef(n, "in%^" fmt(sn), cel);
+	}
 	let C = ctx nchans(n);
 	let a = "in%^" fmt(sn);
 	let flat = `cgVoiceCount > 0 && `cgFlatChanShift >= 0 && `cgFlatTrip > 0;
@@ -679,7 +689,7 @@ fn _inlineExpr(ctx Ctx, n NIdx, cel String) String {
 		-- SIMD gathers per lane. In an AoS per-voice block the row pointer
 		-- `vparams` is in scope.
 		noteParamK(_, _, psn): `cgInVoiceLoop
-			? ((ctx nchans(n) == 1) ? "vparams[%^]" fmt(psn) : "vparams[%^ + (%^)]" fmt(psn, cel))
+			? ((ctx.chans[n] == 1) ? "vparams[%^]" fmt(psn) : "vparams[%^ + (%^)]" fmt(psn, cel))
 			: ((`cgSimdW > 0)
 				? _noteParamSimd(ctx.typ[n], ctx nchans(n), psn, cel)
 				: _noteParamFlatScalar(ctx, n, psn, cel));
@@ -1074,7 +1084,7 @@ fn _scalarVar(ctx Ctx, n NIdx) String = match (ctx.kind[n]) {
 fn _voiceElem(ctx Ctx, n NIdx) String {
 	let lit = ctx _scalarConstLit(n);
 	if (lit length > 0) { return lit; }
-	if (ctx nchans(n) == 1) {
+	if (ctx.chans[n] == 1) {
 		return ctx _isVoiceLocalStorage(n) ? "%^[i]" fmt(_varName(ctx, n)) : ctx _scalarVar(n);
 	}
 	ctx _isVoiceLocalStorage(n)
@@ -1103,8 +1113,8 @@ fn _genVecPut(ctx Ctx, root NIdx) String {
 	}
 	-- Scalar index / value inputs (chans == 1) are declared as values, not
 	-- arrays, so they are referenced without the per-put subscript.
-	let iref = ctx nchans(i) == 1 ? ctx _scalarRef(i) : _varName(ctx, i) $ "[_j]";
-	let vref = ctx nchans(v) == 1 ? ctx _scalarRef(v) : _varName(ctx, v) $ "[_j]";
+	let iref = ctx.chans[i] == 1 ? ctx _scalarRef(i) : _varName(ctx, i) $ "[_j]";
+	let vref = ctx.chans[v] == 1 ? ctx _scalarRef(v) : _varName(ctx, v) $ "[_j]";
 	var parts [String] = [];
 	parts push!(t $ "memcpy(%^, %^, %^ * sizeof(%^));" fmt(outv, _varName(ctx, a), aChans, ty));
 	parts push!(t $ "for (usize _j = 0; _j < %^; ++_j) {" fmt(putCount));
@@ -1309,7 +1319,7 @@ fn _delayZeroGuarded(d DelayInfo) Bool = d.allocSize != 1 && d.initters length =
 -- Variable-time reads need each channel's ring contiguous, so a delay with
 -- any keeps d[chan][tap].
 fn _tapMajor(ctx Ctx, d DelayInfo) Bool =
-	d.allocSize > 1 && d nchans > 1 && d.varReaders length == 0 && !(ctx _isVoiceGraphDeep(ctx _delayGraph(d)));
+	d.allocSize > 1 && _multiD(d.chans) && d.varReaders length == 0 && !(ctx _isVoiceGraphDeep(ctx _delayGraph(d)));
 
 -- A typed zero literal for guarded ring reads (mirrors the C++ zeroLiteral).
 fn _zeroLit(t NumType) String {
@@ -1627,7 +1637,7 @@ fn _delayVarReadSimd(ctx Ctx, n NIdx, info DelayInfo, ip Interpolation, cel Stri
 	let dchans = info nchans;
 	let lc = `cgLoopChans;
 	let offNode = ctx.ins[n][0];
-	let scalarOff = ctx nchans(offNode) == 1;
+	let scalarOff = ctx.chans[offNode] == 1;
 	let offExpr = scalarOff ? _genDelayOffScalar(ctx, offNode) : genExpr(ctx, offNode, cel);
 	let dp = _dpre();
 	let wrpos = "%^d%^_wrpos" fmt(dp, ser);
@@ -1676,7 +1686,7 @@ fn _voiceDelayVarReadSimd(ctx Ctx, n NIdx, info DelayInfo, ip Interpolation, cel
 	let offNode = ctx.ins[n][0];
 	-- globalScalar: a scalar offset that is NOT itself a voice value (read once,
 	-- scalar). A voice-graph offset is per-lane even if mono.
-	let globalScalar = ctx nchans(offNode) == 1 && ctx.graphOf[offNode] != `cgVoiceGraph;
+	let globalScalar = ctx.chans[offNode] == 1 && ctx.graphOf[offNode] != `cgVoiceGraph;
 	let offExpr = globalScalar ? _genDelayOffScalar(ctx, offNode) : genExpr(ctx, offNode, cel);
 	match (ip) {
 		none: {}
@@ -1836,7 +1846,7 @@ fn _delayWriteStmt(ctx Ctx, n NIdx, d Int, cel String, treeSerial Int) String {
 		}
 		return s;
 	}
-	let di = info nchans > 1 ? "[%^]" fmt(cel) : "";
+	let di = _multiD(info.chans) ? "[%^]" fmt(cel) : "";
 	if (info.allocSize == 1) {
 		"%^d%^%^ = %^; // %^\n" fmt(_dpre(), info.serial, di, value, treeSerial)
 	} else if (ctx _tapMajor(info)) {
@@ -1918,7 +1928,7 @@ fn _bufVarReadExpr(ctx Ctx, n NIdx, bi Int, interp Interpolation, readChans Int,
 		let lc = `cgLoopChans;
 		let offNode = ctx.ins[n][0];
 		-- a mono voice value is per lane in a flat voice loop, not scalar
-		let scalarOff = ctx nchans(offNode) == 1 && !(`cgVoiceCount > 0 && ctx.graphOf[offNode] == `cgVoiceGraph);
+		let scalarOff = ctx.chans[offNode] == 1 && !(`cgVoiceCount > 0 && ctx.graphOf[offNode] == `cgVoiceGraph);
 		let offExpr = scalarOff ? _genDelayOffScalar(ctx, offNode) : genExpr(ctx, offNode, cel);
 		if (readChans == 1 && scalarOff) {
 			return _simdSplat(t, w, _bufGenRead(interp, bp, startChan toString, offExpr));
@@ -2089,6 +2099,184 @@ fn _vp(mv Int) String = `cgDynVoices ? "p->nv" : mv toString;
 fn _va(mv Int, k Int) String =
 	`cgDynVoices ? (k == 1 ? "p->nvp" : "(p->nvp * %^)" fmt(k)) : (mv * k) toString;
 
+---------------------------------------------------------------------------
+-- Sizes that depend on instantiation arguments: the general body.
+--
+-- A def with arguments (`arg`, dims.x) is compiled once for every value of
+-- them. A size that depends on an argument is an instance field, computed
+-- from the arguments when a node is made (<name>_allocArgs):
+--   nd<k>   the size
+--   nd<k>p  the size rounded up to whole vectors of 4
+-- and what the fixed code holds in arrays of that many elements is memory
+-- allocated there. `_sz` and `_szp` give a size's text either way: a
+-- literal for a number, the field for a symbolic size.
+
+-- The index of symbolic size d among the def's size fields.
+-- More than one channel: a symbolic count is (the code for it is the
+-- code for many channels, whatever the count turns out to be).
+fn _multiD(d Dim) Bool = d isSymbolic || d value > 1;
+
+fn _symField(d Dim) Int {
+	var dims [Dim] = `cgSymDims;
+	var k = 0;
+	while (k < dims length) { if (dims[k] == d) { return k; } k = k + 1; }
+	dims push!(d);
+	dims length - 1
+}
+fn _sz(d Dim) String = d isNumber ? d value toString : "p->nd%^" fmt(_symField(d));
+-- Rounded up to whole vectors. (A number keeps _padChans: 1 and 2 are not padded.)
+fn _szp(d Dim) String = d isNumber ? _padChans(d value) toString : "p->nd%^p" fmt(_symField(d));
+fn _csz(ctx Ctx, n NIdx) String = _sz(ctx.chans[n]);
+fn _cszp(ctx Ctx, n NIdx) String = _szp(ctx.chans[n]);
+fn _symChans(ctx Ctx, n NIdx) Bool = ctx.chans[n] isSymbolic;
+
+-- Instance memory sized by a symbolic size: member `name` holds `count`
+-- elements (count is C text), allocated in _allocArgs. `decl` is its
+-- declaration when nothing else declares it (scratch for a function's
+-- locals), else "".
+fn _symAlloc(name String, count String, decl String = "") Void {
+	if (`cgSymNames contains(name)) { return; }
+	`cgSymNames push!(name);
+	`cgSymCounts push!(count);
+	`cgSymDecls push!(decl);
+}
+
+-- A size as a C expression over the argument array `a` (int64_t): what
+-- _allocArgs and _shapes compute. An unreduced lcm is dim_lcm of its sizes.
+fn _dimC(d Dim) String {
+	if (d.terms isEmpty) { return "0"; }
+	var den = 1;
+	for (t : d.terms) { den = den // _gcdC(den, t.den) * t.den; }
+	var parts [String] = [];
+	for (t : d.terms) {
+		var fs [String] = [];
+		let c = t.num * (den // t.den);
+		if (c != 1 || t.atoms isEmpty) { fs push!("%^" fmt(c)); }
+		for (at : t.atoms) {
+			if (at >= DIM_LCM_BASE) {
+				var e = "";
+				for (x : `dimLcms[at - DIM_LCM_BASE]) { e = e length == 0 ? _dimC(x) : "dim_lcm(%^, %^)" fmt(e, _dimC(x)); }
+				fs push!(e);
+			} else {
+				fs push!("a[%^]" fmt(at));
+			}
+		}
+		parts push!(fs join(" * "));
+	}
+	let sum = parts length == 1 ? parts[0] : "(%^)" fmt(parts join(" + "));
+	den == 1 ? sum : "(%^ / %^)" fmt(sum, den)
+}
+fn _gcdC(a Int, b Int) Int = b == 0 ? a : _gcdC(b, a % b);
+
+-- A condition on the arguments as a C test over `a`.
+fn _condC(c DimCond) String {
+	if (c.kind == DIM_DIVIDES) { return "(%^) %% (%^) == 0" fmt(_dimC(c.b), _dimC(c.a)); }
+	if (c.kind == DIM_AT_LEAST) { return "(%^) >= (%^)" fmt(_dimC(c.a), _dimC(c.b)); }
+	"(%^) == (%^)" fmt(_dimC(c.a), _dimC(c.b))
+}
+
+-- What the general body does not compile yet, as messages ("" when it
+-- compiles the def). Checked before any code is generated, so a def is
+-- refused whole and by name; what slips past fails in `nchans`.
+fn _symUnsupported(ctx Ctx) [String] {
+	var out [String] = [];
+	for (n : ctx.sorted) {
+		var sym = ctx.chans[n] isSymbolic;
+		for (x : ctx.ins[n]) { if (ctx.chans[x] isSymbolic) { sym = true; } }
+		if (!sym) { continue; }
+		let ok = match (ctx.kind[n]) {
+			constant(_, _): true; sampleRate: true; sampleDur: true; sharedInK(_, _): true;
+			inletK(_, _, _): true; outletK(_, _): true;
+			unopK(_): true; binopK(_): true; compareopK(_): true; castopK(_): true; selectK: true;
+			_: false;
+		};
+		if (!ok) {
+			let m = "%^ over a size that depends on an argument is not compiled yet" fmt(nodeStr(ctx, n));
+			if (!(out contains(m))) { out push!(m); }
+		}
+	}
+	out
+}
+
+-- The def's arguments: their definitions, the port shapes and the check of
+-- the conditions (<name>_shapes), and the plugin symbol loadArgDefs.
+fn _genLoadArgDefsSym(ctx Ctx, name String) String {
+	var s = "static tzpl_SErr %^_shapes(const int64_t* a, tzpl_Shape* ins, tzpl_Shape* outs) {\n\t(void)ins; (void)outs;\n" fmt(name);
+	if (!(ctx.dimConds isEmpty)) { s = s $ "\t// the conditions the def's sizes put on its arguments\n"; }
+	for (c : ctx.dimConds) {
+		s = s $ "\tif (!(%^)) return tzpl_errChanMismatch; // %^\n" fmt(_condC(c), c toString);
+	}
+	for (x : ctx.inlets $ ctx.outlets) {
+		let sh = ctx.shape[x];
+		if (!(sh isSymbolic)) { continue; }
+		let side = match (ctx.kind[x]) { inletK(_, _, _): "ins"; _: "outs"; };
+		let sn = _portSerial(ctx, x);
+		s = s $ "\tif (%^ > 65536) return tzpl_errResourceLimit;\n" fmt(_dimC(sh chansDim));
+		var d = 0;
+		while (d < MAX_RANK) {
+			if (sh.dims[d] isSymbolic) { s = s $ "\t%^[%^].dims[%^] = (uint32_t)(%^);\n" fmt(side, sn, d, _dimC(sh.dims[d])); }
+			d = d + 1;
+		}
+	}
+	s = s $ "\treturn tzpl_errNone;\n}\n\n";
+	var defs [String] = [];
+	for (a : ctx.dimArgs) { defs push!("{\"%^\", %^}" fmt(a.name, a.init)); }
+	s = s $ _entryLinkage() $ "tzpl_ArgDefList loadArgDefs() {\n\tstatic const tzpl_ArgDef args[] = { %^ };\n" fmt(defs join(", "));
+	s = s $ "\ttzpl_ArgDefList list = {%^, args, %^_shapes, (tzpl_SynthData* (*)(int32_t, const int64_t*))%^_allocArgs};\n\treturn list;\n}\n\n"
+		fmt(ctx.dimArgs length, name, name);
+	s
+}
+
+-- <name>_allocArgs for a def with arguments: the size fields from the
+-- arguments, then the memory they size; <name>_alloc at the defaults;
+-- <name>_release frees an instance.
+fn _genAllocSym(ctx Ctx, name String) String {
+	let bufs = ctx _blockBuffers;
+	var rel = "static void %^_release(%^* p) {\n" fmt(name, name);
+	var s = "%^* %^_allocArgs(int32_t maxBlock, const int64_t* a) {\n\t%^* p = (%^*)calloc(1, sizeof(%^));\n"
+		fmt(name, name, name, name, name);
+	s = s $ "\tif (!p) return nullptr;\n\tp->funs = %^_funs;\n" fmt(name);
+	-- the sizes (registering none new: every size is known by now)
+	let dims = `cgSymDims copy;
+	var k = 0;
+	while (k < dims length) {
+		s = s $ "\tp->nd%^ = (i32)(%^); p->nd%^p = (p->nd%^ + 3) & ~3; // %^\n" fmt(k, _dimC(dims[k]), k, k, dims[k] toString);
+		k = k + 1;
+	}
+	s = s $ "\tif (maxBlock < 1) maxBlock = 1;\n\tbool ok = true;\n";
+	k = 0;
+	while (k < bufs.names length) {
+		if (bufs.alias[k] length == 0) {
+			s = s $ "\tok &= (p->%^ = (%^*)calloc((size_t)maxBlock * %^%^, sizeof(%^))) != nullptr;\n"
+				fmt(bufs.names[k], bufs.types[k], bufs.dyn[k] length > 0 ? bufs.dyn[k] : bufs.elems[k] toString,
+				    bufs.pad[k] > 0 ? " + %^" fmt(bufs.pad[k]) : "", bufs.types[k]);
+			rel = rel $ "\tfree(p->%^);\n" fmt(bufs.names[k]);
+		}
+		k = k + 1;
+	}
+	k = 0;
+	while (k < `cgSymNames length) {
+		let nm = `cgSymNames[k];
+		s = s $ "\tok &= (p->%^ = (decltype(p->%^))voice_calloc((size_t)(%^), sizeof(*p->%^))) != nullptr;\n"
+			fmt(nm, nm, `cgSymCounts[k], nm);
+		rel = rel $ "\tfree(p->%^);\n" fmt(nm);
+		k = k + 1;
+	}
+	s = s $ "\tif (!ok) { %^_release(p); return nullptr; }\n" fmt(name);
+	k = 0;
+	while (k < bufs.names length) {
+		if (bufs.alias[k] length > 0) { s = s $ "\tp->%^ = p->%^;\n" fmt(bufs.names[k], bufs.alias[k]); }
+		k = k + 1;
+	}
+	for (st : `cgSymInits) { s = s $ st; }
+	s = s $ "\treturn p;\n}\n\n";
+	var defaults [String] = [];
+	for (a : ctx.dimArgs) { defaults push!(a.init toString); }
+	s = s $ "%^* %^_alloc(int32_t maxBlock) {\n\tconst int64_t a[%^] = {%^};\n\treturn %^_allocArgs(maxBlock, a);\n}\n\n"
+		fmt(name, name, ctx.dimArgs length, defaults join(", "), name);
+	rel $ "\tfree(p);\n}\n\n" $ s
+}
+
 fn _dynRegister(name String, decl String, per Int) Void {
 	if (!(`cgDynNames contains(name))) {
 		`cgDynNames push!(name);
@@ -2138,14 +2326,15 @@ fn _pgNotesSnRaw(ctx Ctx) Int =
 
 -- A port's channel count as the host sees it.
 fn _chansS(ctx Ctx, x NIdx) String =
-	ctx _isDynPort(x) ? "(p->nv * %^)" fmt(ctx _dynPer(x)) : ctx nchans(x) toString;
+	ctx _isDynPort(x) ? "(p->nv * %^)" fmt(ctx _dynPer(x)) : ctx _csz(x);
 -- _portElems / _rowElems / _bufElems, as text.
 fn _portElemsS(ctx Ctx, x NIdx) String =
-	ctx _isDynPort(x) ? "(p->nvp * %^)" fmt(ctx _dynPer(x)) : ctx _portElems(x) toString;
+	ctx _isDynPort(x) ? "(p->nvp * %^)" fmt(ctx _dynPer(x)) : (ctx _symChans(x) ? ctx _cszp(x) : ctx _portElems(x) toString);
 fn _rowElemsS(ctx Ctx, x NIdx) String =
-	ctx _isDynVoicer(x) ? "(p->nvp * %^)" fmt(ctx _dynPer(x)) : ctx _rowElems(x) toString;
+	ctx _isDynVoicer(x) ? "(p->nvp * %^)" fmt(ctx _dynPer(x)) : (ctx _symChans(x) ? ctx _cszp(x) : ctx _rowElems(x) toString);
 fn _bufElemsS(ctx Ctx, x NIdx) String =
-	ctx _isDynVoicer(x) ? "(p->nvp * %^)" fmt(ctx _dynPer(x)) : ctx _bufElems(x) toString;
+	ctx _isDynVoicer(x) ? "(p->nvp * %^)" fmt(ctx _dynPer(x)) : (ctx _symChans(x) ? ctx _cszp(x) : ctx _bufElems(x) toString);
+fn _symOrDyn(ctx Ctx, x NIdx, dyn Bool) Bool = dyn || ctx _symChans(x);
 
 -- The body graph index of a voicer node (the graph its body PhiNode lives in).
 fn _voicerBodyGraph(ctx Ctx, n NIdx) Int = ctx.graphOf[ctx.subs[n][0]];
@@ -2637,7 +2826,7 @@ fn genTree(ctx Ctx, treeIdx Int, cel String) String {
 	-- within its loop, OR when it is a temp-var (non-inst) root in a scalar
 	-- loop (mirrors genTree's second condition).
 	let localDecl = !(ctx _isBlockTemp(root)) && (_consumedInLoop(ctx, treeIdx)
-		|| (ctx.cut[root] isTempVarCut && `cgLoopChans == 1 && `cgVoiceCount == 0));
+		|| (ctx.cut[root] isTempVarCut && !`cgSymLoop && `cgLoopChans == 1 && `cgVoiceCount == 0));
 	if (ctx _isSink(root)) {
 		-- e.g. outlet: "<lhs> = <expr>; // <serial> Sink <str>" -- but outlet's
 		-- genExpr is the lhs accessor; the assignment is built here.
@@ -2652,7 +2841,7 @@ fn genTree(ctx Ctx, treeIdx Int, cel String) String {
 		indentStr $ "*(%^u*)&%^[(%^) * mb] = %^; // %^ %^\n"
 			fmt(_simdType(ctx.typ[root], `cgSimdW), _varName(ctx, root), ix substring(1, ix length - 2),
 			    genExpr(ctx, root, cel), tree.serial, ctx.cut[root] cutStr)
-	} else if (`cgSampleVec && ctx nchans(root) > 1 && (ctx _isBlockTemp(root) || ctx _isRootBuf(root))) {
+	} else if (`cgSampleVec && _multiD(ctx.chans[root]) && (ctx _isBlockTemp(root) || ctx _isRootBuf(root))) {
 		-- sample-vector of one channel into interleaved rows
 		let ix = _indexWrapShape(ctx.shape[root], `cgDstShape, `cgLoopChans, cel);
 		indentStr $ "%^; // %^ %^\n"
@@ -2669,7 +2858,12 @@ fn genTree(ctx Ctx, treeIdx Int, cel String) String {
 -- its input. genExpr on the outlet node itself yields the accessor.
 fn _sinkStmt(ctx Ctx, n NIdx, cel String) String = match (ctx.kind[n]) {
 	outletK(_, sn): {
-		if (`cgSampleVec && ctx nchans(n) > 1) {
+		if (`cgSymLoop) {
+			-- a row of its block buffer
+			let val = genExpr(ctx, ctx.ins[n][0], cel);
+			`cgSimdW > 0 ? "*(%^*)&out%^[%^] = %^" fmt(_simdType(ctx.typ[n], `cgSimdW), sn, cel, val)
+			             : "out%^[%^] = %^" fmt(sn, cel, val)
+		} else if (`cgSampleVec && _multiD(ctx.chans[n])) {
 			let val = genExpr(ctx, ctx.ins[n][0], cel);
 			let t = ctx.typ[n];
 			if (ctx _directPort(n)) {
@@ -2715,7 +2909,7 @@ fn _sinkStmt(ctx Ctx, n NIdx, cel String) String = match (ctx.kind[n]) {
 			}
 		} else {
 			"out%^%^ = %^"
-				fmt(sn, (ctx nchans(n) > 1 ? "[%^]" fmt(cel) : "[0]"),
+				fmt(sn, (_multiD(ctx.chans[n]) ? "[%^]" fmt(cel) : "[0]"),
 				    genExpr(ctx, ctx.ins[n][0], cel))
 		}
 	}
@@ -2846,7 +3040,7 @@ fn _noteParamSimd(t NumType, chans Int, psn Int, cel String) String {
 fn _noteParamFlatScalar(ctx Ctx, n NIdx, psn Int, cel String) String {
 	let shift = `cgFlatChanShift;
 	let vi = shift == 0 ? cel : "%^ >> %^" fmt(cel, shift);
-	if (ctx nchans(n) == 1) { return _np(vi, psn toString); }
+	if (ctx.chans[n] == 1) { return _np(vi, psn toString); }
 	_np(vi, "%^ + (%^ %% %^)" fmt(psn, cel, ctx nchans(n)))
 }
 
@@ -3050,7 +3244,7 @@ fn _flatVoiceIdx(ctx Ctx, chans Int, cel String) String {
 
 fn genLoop(ctx Ctx, loopIdx Int) String {
 	let loop = ctx.loops[loopIdx];
-	if (loop nchans == 0) { return ""; }
+	if (loop.chans == 0) { return ""; }
 	-- Trees folded into in-place delay element accesses (inplaceDelayOps)
 	-- are not emitted; drop them, and drop the loop if nothing remains.
 	var live [Int] = [];
@@ -3094,10 +3288,13 @@ fn genLoop(ctx Ctx, loopIdx Int) String {
 	-- loops) iterates voices x channels: loop nchans is the per-voice channel
 	-- count, and the voice fan-out is in the trip count and the shift/mask
 	-- voice/channel decomposition of `i`. Mirrors the C++ genLoop/simdWidth.
+	-- A channel count that depends on an argument: the general loop.
+	if (loop.chans isSymbolic) { return ctx _genLoopSym(loop); }
 	let flat = `cgVoiceCount > 0;
+	var `cgSymLoop Bool = false;
 	var `cgLoopChans Int = loop nchans;
-	var `cgFlatChanShift Int = (flat && loop nchans > 1) ? _log2(loop nchans) : 0;
-	var `cgFlatChanMask Int = (flat && loop nchans > 1) ? loop nchans - 1 : 0;
+	var `cgFlatChanShift Int = (flat && _multiD(loop.chans)) ? _log2(loop nchans) : 0;
+	var `cgFlatChanMask Int = (flat && _multiD(loop.chans)) ? loop nchans - 1 : 0;
 	let trip = flat ? `cgVoiceCount * loop nchans : loop nchans;
 	var `cgFlatTrip Int = flat ? trip : 0;
 
@@ -3115,7 +3312,7 @@ fn genLoop(ctx Ctx, loopIdx Int) String {
 	-- be declared inline like a scalar temp). The C++ hardcodes one tab here,
 	-- regardless of nesting depth. In flat voice mode a body temp is a per-voice
 	-- array sized [maxVoices * chans].
-	if (flat || loop nchans > 1 || loop.isControlFlow) {
+	if (flat || _multiD(loop.chans) || loop.isControlFlow) {
 		var decls = "";
 		for (t : loop.trees) {
 			let root = ctx.trees[t].root;
@@ -3186,7 +3383,7 @@ fn genLoop(ctx Ctx, loopIdx Int) String {
 			-- Single-voice mode (reset loops in _noteOn): emit for the voice
 			-- `vi` in scope; the usual `i >> shift` derivation then yields vi.
 			if (`cgSingleVoice) {
-				if (loop nchans == 1) {
+				if (loop.chans == 1) {
 					code = code $ _tabs(`cgIndent) $ "{ int i = vi;\n";
 				} else {
 					code = code $ _tabs(`cgIndent) $ "for (int i = vi * %^; i < vi * %^ + %^; ++i) {\n" fmt(loop nchans, loop nchans, loop nchans);
@@ -3211,7 +3408,7 @@ fn genLoop(ctx Ctx, loopIdx Int) String {
 	} else if (loop.trees length == 1 && getsOwnLoop(ctx.kind[ctx.trees[loop.trees[0]].root])) {
 		-- put/join: the tree builds its output array in a block, no per-channel loop.
 		code = code $ genTree(ctx, loop.trees[0], "0");
-	} else if (loop nchans == 1) {
+	} else if (loop.chans == 1) {
 		for (t : loop.trees) { code = code $ genTree(ctx, t, "0"); }
 	} else if (ctx _isDynOut(ctx.trees[loop.trees[0]].root)) {
 		-- the voices to their own channels of an output port
@@ -3248,6 +3445,111 @@ fn genLoop(ctx Ctx, loopIdx Int) String {
 	}
 	if (code length > 0) { s = s $ code $ "\n"; }
 	s
+}
+
+-- A loop over a channel count that depends on an argument. The count is a
+-- size field: vectors of 4 run to its padded value (every per-channel
+-- store of that count holds the padded count, and nothing reads the
+-- padding lanes), a serial loop to the count itself.
+-- Inside it `cgSymLoop is set and `cgLoopDim is the count; operands are
+-- referred to by _symIdx (full width, one channel, or a broadcast).
+fn _genLoopSym(ctx Ctx, loop Loop) String {
+	var `cgSymLoop Bool = true;
+	var `cgLoopDim Dim = loop.chans;
+	-- nothing in a symbolic loop may take the numeric count
+	var `cgLoopChans Int = NONE;
+	var `cgFlatChanShift Int = 0;
+	var `cgFlatChanMask Int = 0;
+	var `cgFlatTrip Int = 0;
+	var ante [String] = [];
+	for (a : loop.antecedents sort) { ante push!(a toString); }
+	var s = "\n" $ _tabs(`cgIndent) $ "// LOOP %^ [%^] %^ %^\n"
+		fmt(padLeft(loop.serial toString, 2), ante join(" "), loop.rate rateStr, loop.chans toString);
+	-- temp roots read by other loops: scratch memory of the instance
+	var decls = "";
+	for (t : loop.trees) {
+		let root = ctx.trees[t].root;
+		if (ctx.cut[root] isTempVarCut && !_consumedInLoop(ctx, t) && !(ctx _isBlockTemp(root))) {
+			let ty = cppType(ctx.typ[root]);
+			let nm = _varName(ctx, root);
+			_symAlloc("s_" $ nm, ctx _cszp(root), "\t%^* s_%^;\n" fmt(ty, nm));
+			decls = decls $ "\t%^* %^ = p->s_%^;\n" fmt(ty, nm, nm);
+		}
+	}
+	if (decls length > 0) { s = s $ decls $ "\n"; }
+	if (loop.isControlFlow || (loop.trees length == 1 && getsOwnLoop(ctx.kind[ctx.trees[loop.trees[0]].root]))) {
+		return s $ genTree(ctx, loop.trees[0], "0") $ "\n";
+	}
+	let vec = `cgSimdWidth >= 4 && `cgVoiceCount == 0 && !(ctx _loopHasSimdDisqualifier(loop, false));
+	let head = vec ? _tabs(`cgIndent) $ "// SIMD 4x (padded)\n" $ _tabs(`cgIndent) $ "for (usize i = 0; i < (usize)%^; i += 4) {\n" fmt(_szp(loop.chans))
+	               : _tabs(`cgIndent) $ "for (usize i = 0; i < (usize)%^; ++i) {\n" fmt(_sz(loop.chans));
+	let tail = _tabs(`cgIndent) $ "}\n";
+	let body = ctx _symLoopBody(loop, vec ? 4 : 0);
+	-- (a loop of inputs alone has nothing to do)
+	if (body length == 0) { return ""; }
+	s $ head $ body $ tail $ "\n"
+}
+
+-- The trees of a symbolic loop at channel `i`, one level in.
+fn _symLoopBody(ctx Ctx, loop Loop, simdW Int) String {
+	var `cgSimdW Int = simdW;
+	var `cgIndent Int = `cgIndent + 1;
+	var body = "";
+	for (t : loop.trees) { body = body $ genTree(ctx, t, "i"); }
+	body
+}
+
+-- An input port of a symbolic width into the rows of its block buffer,
+-- samples [from, from + count): one statement.
+fn _symGather(ctx Ctx, n NIdx, sn Int, from String, count String) String =
+	"tzpl::dsp::portToBlock((%^* const*)p->ins[%^].chans, %^, %^, %^, %^, p->bin%^);"
+		fmt(cppType(ctx.typ[n]), sn, ctx _csz(n), ctx _portElemsS(n), from, count, sn);
+
+-- In a symbolic loop: the channel of node n's storage that lane j of loop
+-- channel `cel` reads. n's count is the loop's (the same channel), or n
+-- broadcasts into the loop: a row wraps (channel w reads w mod its count,
+-- whatever the loop's shape), a shape of higher rank goes through a channel
+-- table made when the node is.
+fn _symIdx(ctx Ctx, n NIdx, cel String, j Int) String {
+	let lane = j == 0 ? cel : "%^ + %^" fmt(cel, j);
+	if (ctx.chans[n] == `cgLoopDim) { return lane; }
+	if (ctx.chans[n] == 1) { return "0"; }
+	-- a row of a count written as a number wraps by that number (a constant
+	-- modulus); any other broadcast reads a channel table
+	if (ctx.shape[n].rank <= 1 && ctx.chans[n] isNumber) { return "(%^) %% %^" fmt(lane, ctx _csz(n)); }
+	"p->%^[%^]" fmt(_symBmap(ctx.shape[n], `cgDstShape), lane)
+}
+
+-- The channel table for `src` broadcast into `dst` in the general body: an
+-- instance member of the padded count of dst, filled in _allocArgs.
+fn _symBmap(src Shape, dst Shape) String {
+	let key = src toString $ " -> " $ dst toString;
+	var k = 0;
+	while (k < `cgSymBmaps length) { if (`cgSymBmaps[k] == key) { return "bm%^" fmt(k); } k = k + 1; }
+	`cgSymBmaps push!(key);
+	let nm = "bm%^" fmt(k);
+	_symAlloc(nm, _szp(dst chansDim), "\tint* %^; // %^\n" fmt(nm, key));
+	var sd [String] = [];
+	var dd [String] = [];
+	var d = 0;
+	while (d < MAX_RANK) { sd push!(_sz(src.dims[d])); dd push!(_sz(dst.dims[d])); d = d + 1; }
+	`cgSymInits push!("\t{ const int sd[4] = {%^}; const int dd[4] = {%^}; broadcast_map(p->%^, sd, dd, %^); }\n"
+		fmt(sd join(", "), dd join(", "), nm, _sz(dst chansDim)));
+	nm
+}
+
+-- In a symbolic loop: node n's value from storage `s` (an array or a
+-- pointer to its channels) at loop channel `cel`: a vector in a vector
+-- loop (a load at full width, else its lanes), else one element.
+fn _symRef(ctx Ctx, n NIdx, s String, cel String) String {
+	if (`cgSimdW == 0) { return "%^[%^]" fmt(s, ctx _symIdx(n, cel, 0)); }
+	let t = ctx.typ[n];
+	let w = `cgSimdW;
+	if (ctx.chans[n] == `cgLoopDim) { return _simdLoad(t, w, "&%^[%^]" fmt(s, cel)); }
+	var parts [String] = [];
+	var j = 0;
+	while (j < w) { parts push!("%^[%^]" fmt(s, ctx _symIdx(n, cel, j))); j = j + 1; }
+	"%^{%^}" fmt(_simdType(t, w), parts join(", "))
 }
 
 fn genLoops(ctx Ctx, loopIdxs [Int]) String {
@@ -3354,7 +3656,12 @@ fn genDeclInstVars(ctx Ctx) String {
 			let isInletOutlet = match (ctx.kind[root]) { inletK(_, _, _): true; outletK(_, _): true; _: false; };
 			let inVoice = ctx _isVoiceGraphDeep(ctx.graphOf[root]);
 			if (ctx _isInstVar(root) && !isInletOutlet && !inVoice && !(ctx _isRootBuf(root))) {
-				s = s $ "\t%^ %^%^;\n" fmt(cppType(ctx.typ[root]), _varDeclName(ctx, root), _shape(ctx nchans(root)));
+				if (ctx _symChans(root)) {
+					_symAlloc(_varDeclName(ctx, root), ctx _cszp(root));
+					s = s $ "\t%^* %^;\n" fmt(cppType(ctx.typ[root]), _varDeclName(ctx, root));
+				} else {
+					s = s $ "\t%^ %^%^;\n" fmt(cppType(ctx.typ[root]), _varDeclName(ctx, root), _shape(ctx nchans(root)));
+				}
 			}
 		}
 	}
@@ -3544,6 +3851,7 @@ fn genBankSlotDeclsScalar(ctx Ctx) String {
 
 fn genAllocFun(ctx Ctx, name String) String {
 	if (`cgDynVoices) { return ctx _genAllocDyn(name); }
+	if (`cgSym) { return ctx _genAllocSym(name); }
 	var s = "%^* %^_alloc(int32_t maxBlock) {\n\t%^* p = (%^*)calloc(1, sizeof(%^));\n\tp->funs = %^_funs;\n"
 		fmt(name, name, name, name, name, name);
 	s = s $ "\tif (maxBlock < 1) maxBlock = 1;\n";
@@ -3634,19 +3942,19 @@ fn _blockBuffers(ctx Ctx) BlockBufs {
 	let out = BlockBufs { names: [String](), types: [String](), elems: [Int](), pad: [Int](), alias: [String](), dyn: [String]() };
 	-- One-channel ports are read and written in place (planar is interleaved).
 	for (x : ctx.inlets) {
-		match (ctx.kind[x]) { inletK(_, sn, _): { if (ctx nchans(x) > 1 && !(ctx _directPort(x))) { out _addBuf("bin%^" fmt(sn), cppType(ctx.typ[x]), ctx _portElems(x), 0, "", ctx _isDynPort(x) ? ctx _portElemsS(x) : ""); } } _: {} }
+		match (ctx.kind[x]) { inletK(_, sn, _): { if (_multiD(ctx.chans[x]) && !(ctx _directPort(x))) { out _addBuf("bin%^" fmt(sn), cppType(ctx.typ[x]), ctx _symChans(x) ? 0 : ctx _portElems(x), 0, "", ctx _symOrDyn(x, ctx _isDynPort(x)) ? ctx _portElemsS(x) : ""); } } _: {} }
 	}
 	for (x : ctx.outlets) {
-		match (ctx.kind[x]) { outletK(_, sn): { if (ctx nchans(x) > 1 && !(ctx _directPort(x))) { out _addBuf("bout%^" fmt(sn), cppType(ctx.typ[x]), ctx _portElems(x)); } } _: {} }
+		match (ctx.kind[x]) { outletK(_, sn): { if (_multiD(ctx.chans[x]) && !(ctx _directPort(x))) { out _addBuf("bout%^" fmt(sn), cppType(ctx.typ[x]), ctx _symChans(x) ? 0 : ctx _portElems(x), 0, "", ctx _symChans(x) ? ctx _portElemsS(x) : ""); } } _: {} }
 	}
-	for (x : `cgRootBuf) { out _addBuf("bk%^" fmt(ctx.serial[x]), cppType(ctx.typ[x]), ctx _rowElems(x), 0, "", ctx _isDynVoicer(x) ? ctx _rowElemsS(x) : ""); }
+	for (x : `cgRootBuf) { out _addBuf("bk%^" fmt(ctx.serial[x]), cppType(ctx.typ[x]), ctx _symChans(x) ? 0 : ctx _rowElems(x), 0, "", ctx _symOrDyn(x, ctx _isDynVoicer(x)) ? ctx _rowElemsS(x) : ""); }
 	let owners = ctx _blockTempArena;
 	var bi = 0;
 	while (bi < `cgBlockTemps length) {
 		let x = `cgBlockTemps[bi];
 		let o = owners[bi];
-		out _addBuf("bt%^" fmt(ctx.serial[x]), cppType(ctx.typ[x]), ctx _bufElems(x), 0,
-		            o == x ? "" : "bt%^" fmt(ctx.serial[o]), ctx _isDynVoicer(x) ? ctx _bufElemsS(x) : "");
+		out _addBuf("bt%^" fmt(ctx.serial[x]), cppType(ctx.typ[x]), ctx _symChans(x) ? 0 : ctx _bufElems(x), 0,
+		            o == x ? "" : "bt%^" fmt(ctx.serial[o]), ctx _symOrDyn(x, ctx _isDynVoicer(x)) ? ctx _bufElemsS(x) : "");
 		bi = bi + 1;
 	}
 	if (ctx _hasPaddedPort) { out _addBuf("padz", "f64", 1); out _addBuf("pads", "f64", 1); }
@@ -3691,7 +3999,7 @@ fn _blockTempArena(ctx Ctx) [NIdx] {
 		var j = 0;
 		while (j < i) {
 			let y = temps[j];
-			if (owner[j] == y && slotEnd[j] < lo[i] && ctx.typ[y] == ctx.typ[x] && ctx _bufElems(y) == ctx _bufElems(x)
+			if (owner[j] == y && slotEnd[j] < lo[i] && ctx.typ[y] == ctx.typ[x] && ctx _bufElemsS(y) == ctx _bufElemsS(x)
 			    && ctx _planarTemp(y) == ctx _planarTemp(x)) {
 				o = y;
 				slotEnd[j] = hi[i];
@@ -3709,7 +4017,7 @@ fn _blockTempArena(ctx Ctx) [NIdx] {
 fn genFreeFun(ctx Ctx, name String) String {
 	var s = "tzpl_SErr %^_free(%^* p) {\n\ttzpl_SErr %^_uninit(%^* p);\n\t%^_uninit(p);\n"
 		fmt(name, name, name, name, name);
-	if (`cgDynVoices) { return s $ "\t%^_release(p);\n\treturn tzpl_errNone;\n}\n\n" fmt(name); }
+	if (`cgDynVoices || `cgSym) { return s $ "\t%^_release(p);\n\treturn tzpl_errNone;\n}\n\n" fmt(name); }
 	let bufs = ctx _blockBuffers;
 	var k = 0;
 	while (k < bufs.names length) {
@@ -3745,7 +4053,7 @@ fn genInitConstants(ctx Ctx) String {
 fn _genVoicerDelayInitValue(ctx Ctx, in0 NIdx, chans Int) String {
 	let isConst = match (ctx.kind[in0]) { constant(_, _): true; _: false; };
 	if (isConst) {
-		if (ctx nchans(in0) == 1) { return genExpr(ctx, in0, "0"); }
+		if (ctx.chans[in0] == 1) { return genExpr(ctx, in0, "0"); }
 		return "%^[i %% %^]" fmt(_varName(ctx, in0), chans);
 	}
 	let bg = ctx _voicerBodyGraph(ctx _voicerNodes[0]);
@@ -3754,12 +4062,12 @@ fn _genVoicerDelayInitValue(ctx Ctx, in0 NIdx, chans Int) String {
 	if (ctx.cut[in0] isInstVarCut || ctx.cut[in0] isTempVarCut) {
 		let name = _varName(ctx, in0);
 		if (ctx.graphOf[in0] != bg) {
-			if (ctx nchans(in0) == 1) { return name; }
+			if (ctx.chans[in0] == 1) { return name; }
 			return "%^[i %% %^]" fmt(name, chans);
 		}
 		if (ctx nchans(in0) == chans) { return "%^[i]" fmt(name); }
-		if (ctx nchans(in0) == 1 && chans == 1) { return "%^[i]" fmt(name); }
-		if (ctx nchans(in0) == 1) { return "%^[i / %^]" fmt(name, chans); }
+		if (ctx.chans[in0] == 1 && chans == 1) { return "%^[i]" fmt(name); }
+		if (ctx.chans[in0] == 1) { return "%^[i / %^]" fmt(name, chans); }
 		panic("voicer delay init: unsupported init value shape");
 		return "";
 	}
@@ -3824,7 +4132,7 @@ fn _genVoicerDelayInitAoS(ctx Ctx) String {
 			match (ctx.kind[n]) {
 				delayInitK(_, offset): {
 					let value = genExpr(ctx, ctx.ins[n][0], "0");
-					if (d nchans == 1) {
+					if (d.chans == 1) {
 						if (d.allocSize == 1) {
 							s = s $ "\t\tvs.d%^ = %^;\n" fmt(d.serial, value);
 						} else if (d.allocSize > 1) {
@@ -3888,7 +4196,7 @@ fn genDelayInit(ctx Ctx) String {
 			match (ctx.kind[n]) {
 				delayInitK(_, offset): {
 					let value = genExpr(ctx, ctx.ins[n][0], "0");
-					if (d nchans == 1) {
+					if (d.chans == 1) {
 						if (d.allocSize == 1) {
 							s = s $ "\tp->d%^ = %^;\n" fmt(d.serial, value);
 						} else if (d.allocSize > 1) {
@@ -3952,7 +4260,7 @@ fn genDelayAlloc(ctx Ctx) String {
 			-- reads (plan 4.4), so the ring must hold max delay + a block
 			s = s $ "\tu64 d%^_size = nextPowerOfTwo(%^+u64(ceil(%^))+u64(p->maxBlock));\n" fmt(d.serial, headroom, maxExpr);
 			s = s $ "\tp->d%^_mask = d%^_size - 1;\n" fmt(d.serial, d.serial);
-			if (d nchans == 1) {
+			if (d.chans == 1) {
 				s = s $ "\tp->d%^ = (%^*)calloc(d%^_size, sizeof(%^));\n" fmt(d.serial, ty, d.serial, ty);
 			} else {
 				var j = 0;
@@ -3999,7 +4307,7 @@ fn genVoiceDelayAlloc(ctx Ctx) String {
 				let ty = cppType(d.typ);
 				s = s $ "\t\tu64 d%^_size = nextPowerOfTwo(%^+u64(ceil(%^)));\n" fmt(d.serial, headroom, maxExpr);
 				s = s $ "\t\tvs.d%^_mask = d%^_size - 1;\n" fmt(d.serial, d.serial);
-				if (d nchans == 1) {
+				if (d.chans == 1) {
 					s = s $ "\t\tvs.d%^ = (%^*)calloc(d%^_size, sizeof(%^));\n" fmt(d.serial, ty, d.serial, ty);
 				} else {
 					var j = 0;
@@ -4028,7 +4336,7 @@ fn genVoiceDelayAlloc(ctx Ctx) String {
 			s = s $ "\t\tu64 d%^_size = nextPowerOfTwo(%^+u64(ceil(%^)));\n" fmt(d.serial, headroom, maxExpr);
 			s = s $ "\t\tfor (int v = 0; v < %^; ++v) {\n" fmt(_vl(mv));
 			s = s $ "\t\t\tp->voice_d%^_mask[v] = d%^_size - 1;\n" fmt(d.serial, d.serial);
-			if (d nchans == 1) {
+			if (d.chans == 1) {
 				s = s $ "\t\t\tp->voice_d%^[v] = (%^*)calloc(d%^_size, sizeof(%^));\n" fmt(d.serial, ty, d.serial, ty);
 			} else {
 				var j = 0;
@@ -4051,7 +4359,7 @@ fn genInitFun(ctx Ctx, name String) String {
 			inletK(_, sn, _): {
 				let ty = cppType(ctx.typ[x]);
 				if (ctx _directPort(x)) {}
-				else if (ctx nchans(x) > 1) { s = s $ "\t%^* in%^ = p->bin%^; (void)in%^;\n" fmt(ty, sn, sn, sn); }
+				else if (_multiD(ctx.chans[x])) { s = s $ "\t%^* in%^ = p->bin%^; (void)in%^;\n" fmt(ty, sn, sn, sn); }
 				else { s = s $ "\tstatic %^ z%^[1] = {}; %^* in%^ = z%^; (void)in%^;\n" fmt(ty, sn, ty, sn, sn, sn); }
 			}
 			_: {}
@@ -4181,7 +4489,7 @@ fn genVoicerNoteFuns(ctx Ctx, name String) String {
 			inletK(_, sn, _): {
 				let ty = cppType(ctx.typ[x]);
 				if (ctx _directPort(x)) {}
-				else if (ctx nchans(x) > 1) { s = s $ "\t%^* in%^ = p->bin%^ + off * %^;\n" fmt(ty, sn, sn, ctx _portElemsS(x)); }
+				else if (_multiD(ctx.chans[x])) { s = s $ "\t%^* in%^ = p->bin%^ + off * %^;\n" fmt(ty, sn, sn, ctx _portElemsS(x)); }
 				else { s = s $ "\t%^* in%^ = (%^*)p->ins[%^].chans[0] + off;\n" fmt(ty, sn, ty, sn); }
 			}
 			_: {}
@@ -4199,7 +4507,7 @@ fn genVoicerNoteFuns(ctx Ctx, name String) String {
 			for (t : lp.trees) {
 				let root = ctx.trees[t].root;
 				if (ctx _isVoiceGraphDeep(ctx.graphOf[root]) && ctx _isInstVar(root) && ctx.nrate[root] != Rate.init) {
-					if (ctx nchans(root) == 1) {
+					if (ctx.chans[root] == 1) {
 						s = s $ "\tp->voice_state[vi].v%^ = 0;\n" fmt(ctx.serial[root]);
 					} else {
 						s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_state[vi].v%^[c] = 0;\n"
@@ -4231,16 +4539,16 @@ fn genVoicerNoteFuns(ctx Ctx, name String) String {
 				if (d.allocSize == 1 && constInits length > 0) {
 					for (ci : constInits) {
 						let in0 = ci.0;
-						if (d nchans == 1) {
+						if (d.chans == 1) {
 							s = s $ "\tp->voice_state[vi].d%^ = %^;\n" fmt(d.serial, genExpr(ctx, in0, "0"));
-						} else if (ctx nchans(in0) == 1) {
+						} else if (ctx.chans[in0] == 1) {
 							s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_state[vi].d%^[c] = %^;\n" fmt(d nchans, d.serial, genExpr(ctx, in0, "0"));
 						} else {
 							s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_state[vi].d%^[c] = %^[c];\n" fmt(d nchans, d.serial, _varName(ctx, in0));
 						}
 					}
 				} else if (d.allocSize == 1) {
-					if (d nchans == 1) {
+					if (d.chans == 1) {
 						s = s $ "\tp->voice_state[vi].d%^ = 0;\n" fmt(d.serial);
 					} else {
 						s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_state[vi].d%^[c] = 0;\n" fmt(d nchans, d.serial);
@@ -4250,7 +4558,7 @@ fn genVoicerNoteFuns(ctx Ctx, name String) String {
 					-- (see the flat-mode branch).
 					let ty = cppType(d.typ);
 					if (d.initters length > 0) {
-						if (d nchans == 1) {
+						if (d.chans == 1) {
 							s = s $ "\tmemset(p->voice_state[vi].d%^, 0, %^ * sizeof(%^));\n" fmt(d.serial, d.allocSize, ty);
 						} else {
 							s = s $ "\tfor (int c = 0; c < %^; ++c) memset(p->voice_state[vi].d%^[c], 0, %^ * sizeof(%^));\n" fmt(d nchans, d.serial, d.allocSize, ty);
@@ -4259,9 +4567,9 @@ fn genVoicerNoteFuns(ctx Ctx, name String) String {
 					for (ci : constInits) {
 						let in0 = ci.0;
 						let slot = "(0ull - %^ull) & %^" fmt(ci.1, d.allocSize - 1);
-						if (d nchans == 1) {
+						if (d.chans == 1) {
 							s = s $ "\tp->voice_state[vi].d%^[%^] = %^;\n" fmt(d.serial, slot, genExpr(ctx, in0, "0"));
-						} else if (ctx nchans(in0) == 1) {
+						} else if (ctx.chans[in0] == 1) {
 							s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_state[vi].d%^[c][%^] = %^;\n" fmt(d nchans, d.serial, slot, genExpr(ctx, in0, "0"));
 						} else {
 							s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_state[vi].d%^[c][%^] = %^[c];\n" fmt(d nchans, d.serial, slot, _varName(ctx, in0));
@@ -4273,9 +4581,9 @@ fn genVoicerNoteFuns(ctx Ctx, name String) String {
 					for (ci : constInits) {
 						let in0 = ci.0;
 						let slot = "(0ull - %^ull) & p->voice_state[vi].d%^_mask" fmt(ci.1, d.serial);
-						if (d nchans == 1) {
+						if (d.chans == 1) {
 							s = s $ "\tp->voice_state[vi].d%^[%^] = %^;\n" fmt(d.serial, slot, genExpr(ctx, in0, "0"));
-						} else if (ctx nchans(in0) == 1) {
+						} else if (ctx.chans[in0] == 1) {
 							s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_state[vi].d%^[c][%^] = %^;\n" fmt(d nchans, d.serial, slot, genExpr(ctx, in0, "0"));
 						} else {
 							s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_state[vi].d%^[c][%^] = %^[c];\n" fmt(d nchans, d.serial, slot, _varName(ctx, in0));
@@ -4296,7 +4604,7 @@ fn genVoicerNoteFuns(ctx Ctx, name String) String {
 		for (t : lp.trees) {
 			let root = ctx.trees[t].root;
 			if (ctx.graphOf[root] == bg && ctx _isInstVar(root) && ctx.nrate[root] != Rate.init) {
-				if (ctx nchans(root) == 1) {
+				if (ctx.chans[root] == 1) {
 					s = s $ "\tp->voice_v%^[vi] = 0;\n" fmt(ctx.serial[root]);
 				} else {
 					s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_v%^[vi * %^ + c] = 0;\n"
@@ -4336,16 +4644,16 @@ fn genVoicerNoteFuns(ctx Ctx, name String) String {
 			if (d.allocSize == 1 && constInits length > 0) {
 				for (ci : constInits) {
 					let in0 = ci.0;
-					if (d nchans == 1) {
+					if (d.chans == 1) {
 						s = s $ "\tp->voice_d%^[vi] = %^;\n" fmt(d.serial, genExpr(ctx, in0, "0"));
-					} else if (ctx nchans(in0) == 1) {
+					} else if (ctx.chans[in0] == 1) {
 						s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_d%^[vi * %^ + c] = %^;\n" fmt(d nchans, d.serial, d nchans, genExpr(ctx, in0, "0"));
 					} else {
 						s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_d%^[vi * %^ + c] = %^[c];\n" fmt(d nchans, d.serial, d nchans, _varName(ctx, in0));
 					}
 				}
 			} else if (d.allocSize == 1) {
-				if (d nchans > 1) {
+				if (_multiD(d.chans)) {
 					s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_d%^[vi * %^ + c] = 0;\n" fmt(d nchans, d.serial, d nchans);
 				} else {
 					s = s $ "\tp->voice_d%^[vi] = 0;\n" fmt(d.serial);
@@ -4356,7 +4664,7 @@ fn genVoicerNoteFuns(ctx Ctx, name String) String {
 				-- contents. Init-carrying rings keep the clear + restore.
 				let ty = cppType(d.typ);
 				if (d.initters length > 0) {
-					if (d nchans > 1) {
+					if (_multiD(d.chans)) {
 						s = s $ "\tfor (int c = 0; c < %^; ++c) memset(p->voice_d%^[vi * %^ + c], 0, %^ * sizeof(%^));\n" fmt(d nchans, d.serial, d nchans, d.allocSize, ty);
 					} else {
 						s = s $ "\tmemset(p->voice_d%^[vi], 0, %^ * sizeof(%^));\n" fmt(d.serial, d.allocSize, ty);
@@ -4365,9 +4673,9 @@ fn genVoicerNoteFuns(ctx Ctx, name String) String {
 				for (ci : constInits) {
 					let in0 = ci.0;
 					let slot = "(0ull - %^ull) & %^" fmt(ci.1, d.allocSize - 1);
-					if (d nchans == 1) {
+					if (d.chans == 1) {
 						s = s $ "\tp->voice_d%^[vi][%^] = %^;\n" fmt(d.serial, slot, genExpr(ctx, in0, "0"));
-					} else if (ctx nchans(in0) == 1) {
+					} else if (ctx.chans[in0] == 1) {
 						s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_d%^[vi * %^ + c][%^] = %^;\n" fmt(d nchans, d.serial, d nchans, slot, genExpr(ctx, in0, "0"));
 					} else {
 						s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_d%^[vi * %^ + c][%^] = %^[c];\n" fmt(d nchans, d.serial, d nchans, slot, _varName(ctx, in0));
@@ -4380,9 +4688,9 @@ fn genVoicerNoteFuns(ctx Ctx, name String) String {
 				for (ci : constInits) {
 					let in0 = ci.0;
 					let slot = "(0ull - %^ull) & p->voice_d%^_mask[vi]" fmt(ci.1, d.serial);
-					if (d nchans == 1) {
+					if (d.chans == 1) {
 						s = s $ "\tp->voice_d%^[vi][%^] = %^;\n" fmt(d.serial, slot, genExpr(ctx, in0, "0"));
-					} else if (ctx nchans(in0) == 1) {
+					} else if (ctx.chans[in0] == 1) {
 						s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_d%^[vi * %^ + c][%^] = %^;\n" fmt(d nchans, d.serial, d nchans, slot, genExpr(ctx, in0, "0"));
 					} else {
 						s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_d%^[vi * %^ + c][%^] = %^[c];\n" fmt(d nchans, d.serial, d nchans, slot, _varName(ctx, in0));
@@ -4486,14 +4794,14 @@ fn genUninitFun(ctx Ctx, name String) String {
 				-- per-voice runtime ring buffers: free each voice's (chan's) buffer
 				let mv = ctx _voicerMaxForGraph(ctx _delayGraph(d));
 				s = s $ "\tfor (int v = 0; v < %^; ++v) {\n" fmt(_vl(mv));
-				if (d nchans == 1) {
+				if (d.chans == 1) {
 					s = s $ "\t\tfree(p->voice_d%^[v]); p->voice_d%^[v] = nullptr;\n" fmt(d.serial, d.serial);
 				} else {
 					var j = 0;
 					while (j < d nchans) { s = s $ "\t\tfree(p->voice_d%^[v * %^ + %^]); p->voice_d%^[v * %^ + %^] = nullptr;\n" fmt(d.serial, d nchans, j, d.serial, d nchans, j); j = j + 1; }
 				}
 				s = s $ "\t}\n";
-			} else if (d nchans == 1) {
+			} else if (d.chans == 1) {
 				s = s $ "\tfree(p->d%^); p->d%^ = nullptr;\n" fmt(d.serial, d.serial);
 			} else {
 				var j = 0;
@@ -4518,7 +4826,7 @@ fn genUninitFun(ctx Ctx, name String) String {
 				s = s $ "\tfor (int v = 0; v < %^; ++v) {\n" fmt(_vl(mv));
 				s = s $ "\t\tauto& vs = p->voice_state[v];\n";
 			}
-			if (d nchans == 1) {
+			if (d.chans == 1) {
 				s = s $ "\t\tfree(vs.d%^); vs.d%^ = nullptr;\n" fmt(d.serial, d.serial);
 			} else {
 				var j = 0;
@@ -4592,13 +4900,13 @@ fn genPortDecls(ctx Ctx) String {
 	var s = "";
 	for (n : ctx.inlets) {
 		match (ctx.kind[n]) {
-			inletK(_, sn, _): { if (ctx nchans(n) > 1 && !(ctx _directPort(n))) { s = s $ "\t%^* bin%^;\n" fmt(cppType(ctx.typ[n]), sn); } }
+			inletK(_, sn, _): { if (_multiD(ctx.chans[n]) && !(ctx _directPort(n))) { s = s $ "\t%^* bin%^;\n" fmt(cppType(ctx.typ[n]), sn); } }
 			_: {}
 		}
 	}
 	for (n : ctx.outlets) {
 		match (ctx.kind[n]) {
-			outletK(_, sn): { if (ctx nchans(n) > 1 && !(ctx _directPort(n))) { s = s $ "\t%^* bout%^;\n" fmt(cppType(ctx.typ[n]), sn); } }
+			outletK(_, sn): { if (_multiD(ctx.chans[n]) && !(ctx _directPort(n))) { s = s $ "\t%^* bout%^;\n" fmt(cppType(ctx.typ[n]), sn); } }
 			_: {}
 		}
 	}
@@ -4614,12 +4922,16 @@ fn genGatherFun(ctx Ctx, name String) String {
 	for (n : ctx.inlets) {
 		match (ctx.kind[n]) {
 			inletK(_, sn, _): {
-				if (ctx nchans(n) > 1 && !(ctx _directPort(n))) {
+				if (_multiD(ctx.chans[n]) && !(ctx _directPort(n))) {
 					let t = cppType(ctx.typ[n]);
 					let e = ctx _portElemsS(n);
-					s = s $ "\tfor (int c = 0; c < %^; ++c) {\n" fmt(ctx _chansS(n));
-					s = s $ "\t\tconst %^* src = (const %^*)p->ins[%^].chans[c];\n" fmt(t, t, sn);
-					s = s $ "\t\tfor (i32 i = from; i < from + count; ++i) p->bin%^[i * %^ + c] = src[i];\n\t}\n" fmt(sn, e);
+					if (ctx _symChans(n)) {
+						s = s $ "\t" $ ctx _symGather(n, sn, "from", "count") $ "\n";
+					} else {
+						s = s $ "\tfor (int c = 0; c < %^; ++c) {\n" fmt(ctx _chansS(n));
+						s = s $ "\t\tconst %^* src = (const %^*)p->ins[%^].chans[c];\n" fmt(t, t, sn);
+						s = s $ "\t\tfor (i32 i = from; i < from + count; ++i) p->bin%^[i * %^ + c] = src[i];\n\t}\n" fmt(sn, e);
+					}
 				}
 			}
 			_: {}
@@ -4630,12 +4942,17 @@ fn genGatherFun(ctx Ctx, name String) String {
 	for (n : ctx.outlets) {
 		match (ctx.kind[n]) {
 			outletK(_, sn): {
-				if (ctx nchans(n) > 1 && !(ctx _directPort(n))) {
+				if (_multiD(ctx.chans[n]) && !(ctx _directPort(n))) {
 					let t = cppType(ctx.typ[n]);
-					let e = ctx _portElems(n);
-					s = s $ "\tfor (int c = 0; c < %^; ++c) {\n" fmt(ctx nchans(n));
-					s = s $ "\t\t%^* dst = (%^*)p->outs[%^].chans[c];\n" fmt(t, t, sn);
-					s = s $ "\t\tfor (i32 i = from; i < from + count; ++i) dst[i] = p->bout%^[i * %^ + c];\n\t}\n" fmt(sn, e);
+					let e = ctx _portElemsS(n);
+					if (ctx _symChans(n)) {
+						s = s $ "\ttzpl::dsp::blockToPort(p->bout%^, %^, %^, (%^* const*)p->outs[%^].chans, from, count);\n"
+							fmt(sn, ctx _csz(n), e, t, sn);
+					} else {
+						s = s $ "\tfor (int c = 0; c < %^; ++c) {\n" fmt(ctx _csz(n));
+						s = s $ "\t\t%^* dst = (%^*)p->outs[%^].chans[c];\n" fmt(t, t, sn);
+						s = s $ "\t\tfor (i32 i = from; i < from + count; ++i) dst[i] = p->bout%^[i * %^ + c];\n\t}\n" fmt(sn, e);
+					}
 				}
 			}
 			_: {}
@@ -4696,7 +5013,13 @@ fn genParamGroupDecls(ctx Ctx) String {
 	if (!(ctx _pgActive)) { return ""; }
 	var s = "\t// parameter groups: cached source versions\n";
 	for (sn : ctx _pgInputs) {
-		s = s $ "\tu32 pgv%^[%^];\n" fmt(sn, ctx nchans(ctx _pgInlet(sn)));
+		let x = ctx _pgInlet(sn);
+		if (ctx _symChans(x)) {
+			_symAlloc("pgv%^" fmt(sn), ctx _csz(x));
+			s = s $ "\tu32* pgv%^;\n" fmt(sn);
+		} else {
+			s = s $ "\tu32 pgv%^[%^];\n" fmt(sn, ctx nchans(x));
+		}
 	}
 	if (ctx _pgUsesNotes) {
 		s = s $ _vDecl("u32", "pgv%^" fmt(`cgNotesSn), ctx nchans(ctx _pgInlet(`cgNotesSn)), `cgNotesCols);
@@ -4711,7 +5034,11 @@ fn genParamGroupDecls(ctx Ctx) String {
 fn genParamGroupInit(ctx Ctx) String {
 	if (!(ctx _pgActive)) { return ""; }
 	var s = "";
-	for (sn : ctx _pgInputs) { s = s $ "\tmemset(p->pgv%^, 0xff, sizeof(p->pgv%^));\n" fmt(sn, sn); }
+	for (sn : ctx _pgInputs) {
+		let x = ctx _pgInlet(sn);
+		s = s $ (ctx _symChans(x) ? "\tmemset(p->pgv%^, 0xff, sizeof(u32) * (size_t)%^);\n" fmt(sn, ctx _csz(x))
+		                          : "\tmemset(p->pgv%^, 0xff, sizeof(p->pgv%^));\n" fmt(sn, sn));
+	}
 	if (ctx _pgUsesNotes) {
 		s = s $ (`cgDynVoices ? "\tmemset(p->pgv%^, 0xff, sizeof(u32) * (size_t)p->nvp * %^);\n" fmt(`cgNotesSn, `cgNotesCols)
 		                      : "\tmemset(p->pgv%^, 0xff, sizeof(p->pgv%^));\n" fmt(`cgNotesSn, `cgNotesSn));
@@ -4725,12 +5052,12 @@ fn genParamGroupInit(ctx Ctx) String {
 
 -- Classify one input's channels (into a per-input u8, or with `perChan` a
 -- per-channel array) and refresh the cache.
-fn _pgClassify(ctx Ctx, sn Int, chans Int, perChan Bool) String {
+fn _pgClassify(ctx Ctx, sn Int, chans String, perChan Bool) String {
 	var s = "";
 	let dyn = perChan && `cgDynVoices;   -- the notes input
 	if (dyn) { s = s $ "\t" $ _vLocalDyn("u8", "pgd%^" fmt(sn), `cgNotesCols) $ "\n\tu8 pgd%^_any = 0;\n" fmt(sn); }
 	else if (perChan) { s = s $ "\tu8 pgd%^[%^];\n\tu8 pgd%^_any = 0;\n" fmt(sn, chans, sn); } else { s = s $ "\tu8 pgd%^ = 0;\n" fmt(sn); }
-	s = s $ "\tfor (int c = 0; c < %^; ++c) {\n" fmt(dyn ? "p->nv * %^" fmt(`cgNotesCols) : chans toString);
+	s = s $ "\tfor (int c = 0; c < %^; ++c) {\n" fmt(dyn ? "p->nv * %^" fmt(`cgNotesCols) : chans);
 	s = s $ "\t\tbool k = p->ins[%^].isConst[c];\n" fmt(sn);
 	s = s $ "\t\tu32 v = p->ins[%^].version[c];\n" fmt(sn);
 	s = s $ "\t\tu8 d = !k ? 2 : (v != p->pgv%^[c] ? 1 : 0);\n" fmt(sn);
@@ -4747,7 +5074,7 @@ fn _genProcessGather(ctx Ctx) String {
 	for (x : ctx.inlets) {
 		match (ctx.kind[x]) {
 			inletK(_, sn, _): {
-				if (ctx nchans(x) > 1 && !(ctx _directPort(x))) {
+				if (_multiD(ctx.chans[x]) && !(ctx _directPort(x))) {
 					var blockOnly = ctx _pgActive;
 					for (c : ctx.consumers[x]) { if (ctx.nrate[c] != Rate.block) { blockOnly = false; } }
 					let watched = (ctx _pgInputs) contains(sn) || (sn == ctx _pgNotesSn && ctx _pgUsesNotes);
@@ -4757,9 +5084,13 @@ fn _genProcessGather(ctx Ctx) String {
 					if (blockOnly && watched) {
 						cond = sn == ctx _pgNotesSn ? "if (p->pg_first || pgd%^_any) " fmt(sn) : "if (p->pg_first || pgd%^) " fmt(sn);
 					}
-					s = s $ "\t%^for (int c = 0; c < %^; ++c) {\n" fmt(cond, ctx _chansS(x));
-					s = s $ "\t\tconst %^* src = (const %^*)p->ins[%^].chans[c];\n" fmt(t, t, sn);
-					s = s $ "\t\tfor (i32 i = off; i < off + n; ++i) p->bin%^[i * %^ + c] = src[i];\n\t}\n" fmt(sn, e);
+					if (ctx _symChans(x)) {
+						s = s $ "\t%^%^\n" fmt(cond, ctx _symGather(x, sn, "off", "n"));
+					} else {
+						s = s $ "\t%^for (int c = 0; c < %^; ++c) {\n" fmt(cond, ctx _chansS(x));
+						s = s $ "\t\tconst %^* src = (const %^*)p->ins[%^].chans[c];\n" fmt(t, t, sn);
+						s = s $ "\t\tfor (i32 i = off; i < off + n; ++i) p->bin%^[i * %^ + c] = src[i];\n\t}\n" fmt(sn, e);
+					}
 				}
 			}
 			_: {}
@@ -4772,9 +5103,9 @@ fn _genProcessGather(ctx Ctx) String {
 fn genParamGroupModes(ctx Ctx) String {
 	if (!(ctx _pgActive)) { return ""; }
 	var s = "\t// parameter groups: 0 cached, 1 compute once, 2 every sample\n";
-	for (sn : ctx _pgInputs) { s = s $ ctx _pgClassify(sn, ctx nchans(ctx _pgInlet(sn)), false); }
+	for (sn : ctx _pgInputs) { s = s $ ctx _pgClassify(sn, ctx _csz(ctx _pgInlet(sn)), false); }
 	if (ctx _pgUsesNotes) {
-		s = s $ ctx _pgClassify(`cgNotesSn, ctx nchans(ctx _pgInlet(`cgNotesSn)), true);
+		s = s $ ctx _pgClassify(`cgNotesSn, ctx nchans(ctx _pgInlet(`cgNotesSn)) toString, true);
 	}
 	let mv = ctx _pgVoices;
 	var g = 0;
@@ -5107,7 +5438,7 @@ fn _rowElems(ctx Ctx, x NIdx) Int {
 -- Only when every access is per channel: written channel by channel, and
 -- every consumer elementwise (a reduce or channel op takes a whole row).
 fn _planarTemp(ctx Ctx, x NIdx) Bool {
-	if (!(ctx _isBlockTemp(x)) || ctx nchans(x) < 2 || ctx nchans(x) > 3) { return false; }
+	if (!(ctx _isBlockTemp(x)) || ctx.chans[x] isSymbolic || ctx nchans(x) < 2 || ctx nchans(x) > 3) { return false; }
 	-- written channel by channel by its tree, unless it builds a whole row
 	let rowWriter = match (ctx.kind[x]) {
 		vecK(_): true; reduceK(_, _): true; phiK(_): true;
@@ -5117,7 +5448,7 @@ fn _planarTemp(ctx Ctx, x NIdx) Bool {
 	if (rowWriter || getsOwnLoop(ctx.kind[x])) { return false; }
 	for (c : ctx.consumers[x]) {
 		if (!(_elementwiseKind(ctx.kind[c]))) { return false; }
-		if (ctx nchans(c) != ctx nchans(x)) { return false; }
+		if (ctx.chans[c] != ctx.chans[x]) { return false; }
 	}
 	true
 }
@@ -5197,7 +5528,7 @@ fn _rowEntries(ctx Ctx, row String) [RowEntry] {
 					out push!(RowEntry { name: nm, baseType: "%^* const" fmt(ty), baseInit: "(%^* const*)p->ins[%^].chans" fmt(ty, sn), rowDef: "",
 					                     baseDef: _paddedPortTable(ty, nm, "ins", sn, ctx nchans(x), "padz") });
 				} else {
-					let init = ctx nchans(x) == 1 ? "(%^*)p->ins[%^].chans[0]" fmt(ty, sn) : "p->bin%^" fmt(sn);
+					let init = ctx.chans[x] == 1 ? "(%^*)p->ins[%^].chans[0]" fmt(ty, sn) : "p->bin%^" fmt(sn);
 					out push!(RowEntry { name: nm, baseType: ty, baseInit: init, baseDef: "",
 					                     rowDef: "%^* %^ = r_%^ + (%^) * %^;" fmt(ty, nm, nm, row, ctx _portElemsS(x)) });
 				}
@@ -5214,7 +5545,7 @@ fn _rowEntries(ctx Ctx, row String) [RowEntry] {
 					out push!(RowEntry { name: nm, baseType: "%^* const" fmt(ty), baseInit: "(%^* const*)p->outs[%^].chans" fmt(ty, sn), rowDef: "",
 					                     baseDef: _paddedPortTable(ty, nm, "outs", sn, ctx nchans(x), "pads") });
 				} else {
-					let init = ctx nchans(x) == 1 ? "(%^*)p->outs[%^].chans[0]" fmt(ty, sn) : "p->bout%^" fmt(sn);
+					let init = ctx.chans[x] == 1 ? "(%^*)p->outs[%^].chans[0]" fmt(ty, sn) : "p->bout%^" fmt(sn);
 					out push!(RowEntry { name: nm, baseType: ty, baseInit: init, baseDef: "",
 					                     rowDef: "%^* %^ = r_%^ + (%^) * %^;" fmt(ty, nm, nm, row, ctx _portElemsS(x)) });
 				}
@@ -5226,16 +5557,16 @@ fn _rowEntries(ctx Ctx, row String) [RowEntry] {
 		let ty = cppType(ctx.typ[x]);
 		let nm = "bv%^" fmt(ctx.serial[x]);
 		let stride = ctx.nrate[x] == Rate.block ? "pgS%^" fmt(ctx.groupOf[x]) : "1";
-		let def = ctx nchans(x) == 1
+		let def = ctx.chans[x] == 1
 			? (`cgSampleVec && stride == "1" ? "%^* %^ = r_%^ + (%^);" fmt(ty, nm, nm, row)
 			                                  : "%^& %^ = r_%^[(%^) * %^];" fmt(ty, nm, nm, row, stride))
-			: "%^* %^ = r_%^ + (%^) * %^ * %^;" fmt(ty, nm, nm, row, stride, ctx _rowElems(x));
+			: "%^* %^ = r_%^ + (%^) * %^ * %^;" fmt(ty, nm, nm, row, stride, ctx _rowElemsS(x));
 		out push!(RowEntry { name: nm, baseType: ty, baseInit: "p->bk%^" fmt(ctx.serial[x]), rowDef: def, baseDef: "" });
 	}
 	for (x : `cgBlockTemps) {
 		let ty = cppType(ctx.typ[x]);
 		let nm = "v%^" fmt(ctx.serial[x]);
-		let def = ctx nchans(x) == 1
+		let def = ctx.chans[x] == 1
 			? (`cgSampleVec ? "%^* %^ = r_%^ + (%^);" fmt(ty, nm, nm, row) : "%^& %^ = r_%^[%^];" fmt(ty, nm, nm, row))
 			: (ctx _planarTemp(x) ? "%^* %^ = r_%^ + (%^);" fmt(ty, nm, nm, row)   -- channel c at [c * mb]
 			                      : "%^* %^ = r_%^ + (%^) * %^;" fmt(ty, nm, nm, row, ctx _rowElemsS(x)));
@@ -5513,7 +5844,7 @@ fn _scanPass1SV(ctx Ctx, cy CycleInfo, r NIdx, v NIdx, form String) String {
 -- Is the expression at n, through its inlined nodes, elementwise (no state,
 -- draws or channel ops)?
 fn _exprSampleVecOK(ctx Ctx, n NIdx) Bool {
-	if (ctx nchans(n) > 1 || ctx.graphOf[n] != 0) { return false; }
+	if (_multiD(ctx.chans[n]) || ctx.graphOf[n] != 0) { return false; }
 	if (ctx _isRootNode(n)) { return ctx.nrate[n] != Rate.audio || ctx _isBlockTemp(n) || ctx _isRootBuf(n); }
 	if (!(ctx _nodeSampleVecOK(n))) { return false; }
 	for (i : ctx.ins[n]) { if (!(ctx _exprSampleVecOK(i))) { return false; } }
@@ -5742,16 +6073,16 @@ fn _genStateSpace(ctx Ctx, k Int, region [Int], delays [DelayInfo]) String {
 		let b = (xPtr[i], xStr[i]);
 		let e = m.inputs[i];
 		let portSn = match (ctx.kind[e]) { inletK(_, sn, _): sn; _: NONE; };
-		if (C > 1 && portSn != NONE && ctx nchans(e) > 1) {
+		if (C > 1 && portSn != NONE && _multiD(ctx.chans[e])) {
 			-- a multichannel port: its channel straight from the engine's pointer table
 			xs push!("(%^*)p->ins[%^].chans[c] + off" fmt(ty, portSn));
 			incs push!("1");
 		} else {
 			if (b.1 < 0) {
-				xs push!("%^ + %^off" fmt(b.0, C > 1 && ctx nchans(e) > 1 ? "c * mb + " : ""));
+				xs push!("%^ + %^off" fmt(b.0, C > 1 && _multiD(ctx.chans[e]) ? "c * mb + " : ""));
 				incs push!("1");
 			} else {
-				let chOff = C > 1 && ctx nchans(e) > 1 ? " + c" : "";
+				let chOff = C > 1 && _multiD(ctx.chans[e]) ? " + c" : "";
 				xs push!("%^ + off * %^%^" fmt(b.0, b.1, chOff));
 				incs push!(b.1 toString);
 			}
@@ -5968,7 +6299,7 @@ fn _blockDelayWritePass(ctx Ctx, d Int) String {
 	while (c < di nchans) {
 		let cel = c toString;
 		let e = ctx _isRootNode(v) ? _varRef(ctx, v, cel) : genExpr(ctx, v, cel);
-		let slot = di nchans > 1 ? "p->d%^[%^]" fmt(di.serial, c) : "p->d%^" fmt(di.serial);
+		let slot = _multiD(di.chans) ? "p->d%^[%^]" fmt(di.serial, c) : "p->d%^" fmt(di.serial);
 		code = code $ "\t\t%^[w & p->d%^_mask] = %^;\n" fmt(slot, di.serial, e);
 		c = c + 1;
 	}
@@ -6000,9 +6331,9 @@ fn _localizeDelays(ctx Ctx, texts [String], plain [Bool], rest String) Void {
 	for (d : ctx.delays) {
 		if (ctx _isVoiceGraphDeep(ctx _delayGraph(d))) { continue; }
 		let ring = d.allocSize >= 2 && d.allocSize <= 8 && d nchans <= 16;
-		let multi = d nchans > 1 && d.allocSize == 1 && d nchans <= 64;
+		let multi = _multiD(d.chans) && d.allocSize == 1 && d nchans <= 64;
 		if (d.allocSize != 1 && !ring) { continue; }
-		if (d.allocSize == 1 && d nchans > 1 && !multi) { continue; }   -- wider registers (a spectral frame's) stay in p
+		if (d.allocSize == 1 && _multiD(d.chans) && !multi) { continue; }   -- wider registers (a spectral frame's) stay in p
 		let nm = "p->d%^" fmt(d.serial);
 		let wp = nm $ "_wrpos";
 		if (_usesName(rest, nm) || _usesName(rest, wp)) { continue; }
@@ -6021,7 +6352,7 @@ fn _localizeDelays(ctx Ctx, texts [String], plain [Bool], rest String) Void {
 			pre[at] = pre[at] $ "\talignas(32) %^ %^[%^]; std::memcpy(%^, %^, sizeof %^);\n" fmt(ty, loc, _padChans(d nchans), loc, nm, loc);
 			post[at] = post[at] $ "\tstd::memcpy(%^, %^, sizeof %^);\n" fmt(nm, loc, loc);
 		} else if (ring) {
-			let dims = d nchans == 1 ? "[%^]" fmt(d.allocSize)
+			let dims = d.chans == 1 ? "[%^]" fmt(d.allocSize)
 			         : (ctx _tapMajor(d) ? "[%^][%^]" fmt(d.allocSize, _padChans(d nchans)) : "[%^][%^]" fmt(_padChans(d nchans), d.allocSize));
 			pre[at] = pre[at] $ "\talignas(32) %^ %^%^; std::memcpy(%^, %^, sizeof %^);\n" fmt(ty, loc, dims, loc, nm, loc)
 			          $ "\tu64 %^_wrpos = %^;\n" fmt(loc, wp);
@@ -6375,7 +6706,7 @@ fn _regionVecOK(ctx Ctx, region [Int], subRead NIdx) Bool {
 				}
 				let refs = ctx.ins[e] $ [e];
 				for (x : refs) {
-					if (ctx nchans(x) > 1 && ctx.nrate[x] == Rate.audio) {
+					if (_multiD(ctx.chans[x]) && ctx.nrate[x] == Rate.audio) {
 						let interleaved = (ctx _isBlockTemp(x) && !(ctx _planarTemp(x))) || ctx _isRootBuf(x)
 							|| (match (ctx.kind[x]) { inletK(_, _, _): !(ctx _directPort(x)); outletK(_, _): !(ctx _directPort(x)); _: false; });
 						if (interleaved) { return false; }
@@ -6407,14 +6738,15 @@ fn _sampleVecOK(ctx Ctx, region [Int], subRead NIdx = NONE, subDelay Int = NONE)
 		let loop = ctx.loops[li];
 		-- 1 channel, or 2-3 run one channel at a time (4 or more run
 		-- channel-vector instead)
+		if (loop.chans isSymbolic) { return false; }   -- vectors over its channels instead
 		if (loop nchans < 1 || loop nchans > 3 || loop.rate != Rate.audio || loop.isControlFlow) { return false; }
 		if (ctx _loopHasSimdDisqualifier(loop, false)) { return false; }
 		for (t : loop.trees) {
 			if (getsOwnLoop(ctx.kind[ctx.trees[t].root])) { return false; }
 			for (e : ctx.trees[t].exprs) {
 				if (ctx.graphOf[e] != 0) { return false; }
-				if (ctx nchans(e) > 1 && ctx nchans(e) != loop nchans) { return false; }
-				for (x : ctx.ins[e]) { if (ctx nchans(x) > 1 && ctx nchans(x) != loop nchans) { return false; } }
+				if (_multiD(ctx.chans[e]) && ctx.chans[e] != loop.chans) { return false; }
+				for (x : ctx.ins[e]) { if (_multiD(ctx.chans[x]) && ctx.chans[x] != loop.chans) { return false; } }
 				-- a block cycle's substituted state read and suppressed write
 				if (e == subRead) { continue; }
 				-- a block-wise delay's reads and its (already done) write
@@ -6704,6 +7036,14 @@ fn _portDef(ctx Ctx, n NIdx, fallback String, sn Int, withShape Bool = true) Str
 		dims[MAX_RANK - psh.rank] = `cgDynDefault asDim;
 		psh = Shape { dims: dims, rank: psh.rank };
 	}
+	-- With instantiation arguments the port table describes the defaults.
+	if (psh isSymbolic) {
+		var defaults [Int] = [];
+		for (a : ctx.dimArgs) { defaults push!(a.init); }
+		var dims [Dim] = [];
+		for (d : psh.dims) { dims push!(eval(d, defaults) asDim); }
+		psh = Shape { dims: dims, rank: psh.rank };
+	}
 	let ty = _sigType(withShape ? psh : scalarShape(), ctx.typ[n], ctx.nrate[n]);
 	let spec = match (ctx.kind[n]) {
 		inletK(_, _, sp): _specText(sp);
@@ -6776,7 +7116,7 @@ fn genLoad(ctx Ctx, name String) String {
 		s = s $ "\tstatic const float noteDefaults[] = {%^};\n\tdef.noteDefaults = noteDefaults;\n" fmt(defs join(", "));
 	}
 	s = s $ "\treturn def;\n}\n\n\n";
-	s $ ctx _genLoadArgDefsDyn(name)
+	s $ (`cgSym ? ctx _genLoadArgDefsSym(name) : ctx _genLoadArgDefsDyn(name))
 }
 
 -- Run-time voices: the def's one argument, `voices`. The shape function
@@ -6920,12 +7260,19 @@ fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false,
 	var `dimArgs [DimArg] = ctx.dimArgs;
 	var `dimLcms [[Dim]] = ctx.dimLcms;
 	var `dimConds [DimCond] = ctx.dimConds;
-	-- Sizes that depend on an instantiation argument: analysed, but no code
-	-- is generated for them yet (the general body).
-	if (!(ctx.dimArgs isEmpty)) {
-		var names [String] = [];
-		for (a : ctx.dimArgs) { names push!(a.name); }
-		return "error: %^: the def takes instantiation arguments (%^); code for sizes that depend on an argument is not generated yet" fmt(name, names join(", "));
+	-- A def with instantiation arguments: the general body (see _sz).
+	var `cgSym Bool = !(ctx.dimArgs isEmpty);
+	var `cgSymDims [Dim] = [];
+	var `cgSymNames [String] = [];
+	var `cgSymCounts [String] = [];
+	var `cgSymDecls [String] = [];
+	var `cgSymBmaps [String] = [];    -- channel tables: "src -> dst"
+	var `cgSymInits [String] = [];    -- statements of _allocArgs after its memory
+	var `cgSymLoop Bool = false;      -- inside a loop over a symbolic count
+	var `cgLoopDim Dim = 1 asDim;     -- that count
+	if (`cgSym) {
+		let bad = ctx _symUnsupported;
+		if (!(bad isEmpty)) { return "error: %^:\n  %^" fmt(name, bad join("\n  ")); }
 	}
 	var `cgDynVoices Bool = dynVoices > 0;
 	var `cgDynDefault Int = dynVoices;
@@ -7000,7 +7347,7 @@ fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false,
 	-- which for 6 channels (six resonator modes) read the wrong channels and
 	-- voices, and past the end of per-voice arrays.
 	for (n : ctx.sorted) {
-		if (ctx _isVoiceGraphDeep(ctx.graphOf[n]) && ctx nchans(n) > 1 && !(ctx nchans(n) hasSingleBit)) { flatV = false; }
+		if (ctx _isVoiceGraphDeep(ctx.graphOf[n]) && _multiD(ctx.chans[n]) && !(ctx nchans(n) hasSingleBit)) { flatV = false; }
 	}
 	var `cgFlatVoice Bool = flatV;
 	-- The voicer's `notes` input: its port serial and row width.
@@ -7044,7 +7391,7 @@ fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false,
 	}
 	var anyDirect = false;
 	for (x : ctx.inlets $ ctx.outlets) { if (ctx _directPort(x)) { anyDirect = true; } }
-	if (anyDirect) { s = s $ "#include \"tzpl_dsp/vec_types.hpp\"\n"; }
+	if (anyDirect || `cgSym) { s = s $ "#include \"tzpl_dsp/vec_types.hpp\"\n"; }
 	s = s $ "#include <algorithm>\n#include <cmath>\n#include <cstdio>\n#include <cstring>\n#include <cstdlib>\n#include <array>\n\n";
 	s = s $ "using namespace synthdef;\nusing namespace simd;\n";
 	s = s $ "\n";
@@ -7090,8 +7437,17 @@ fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false,
 		for (d : `cgDynDecl) { scratch = scratch $ d; }
 		if (scratch length > 0) { s = s $ "\t// scratch: per-voice arrays local to a function\n" $ scratch $ "\n"; }
 	}
+	-- The alloc function before the struct's end: it may still name a size.
+	let allocFn = genAllocFun(ctx, name);
+	if (`cgSym) {
+		s = s $ "\t// sizes that depend on the arguments, and each rounded up to 4\n";
+		var k = 0;
+		while (k < `cgSymDims length) { s = s $ "\ti32 nd%^, nd%^p; // %^\n" fmt(k, k, `cgSymDims[k] toString); k = k + 1; }
+		for (d : `cgSymDecls) { s = s $ d; }
+		s = s $ "\n";
+	}
 	s = s $ "} %^;\n\n" fmt(name);
-	s = s $ genAllocFun(ctx, name);
+	s = s $ allocFn;
 	s = s $ genFreeFun(ctx, name);
 	s = s $ fns;
 	-- Channel map tables used by the code above go before the struct.
