@@ -35,9 +35,16 @@ CodeGen::CodeGen(Compiler& compiler, TypeChecker& typeChecker)
     , maxReg_(0)
 {}
 
+// A freshly allocated register has no type until its producer records one.
+// Not every path that lowers nextReg_ goes through freeRegsTo, so a slot can
+// come back still carrying an earlier tenant's type; left in place, a
+// register that never gets a type of its own (the hidden length and index
+// of a for loop over an array) would be listed in stack maps under the old
+// one, and the collector would trace an Int as an object.
 u16 CodeGen::allocReg() {
     u16 r = nextReg_++;
     if (nextReg_ > maxReg_) maxReg_ = nextReg_;
+    if (r < regTypes_.size()) regTypes_[r] = nullptr;
     return r;
 }
 
@@ -45,6 +52,7 @@ u16 CodeGen::allocRegs(u16 count) {
     u16 base = nextReg_;
     nextReg_ += count;
     if (nextReg_ > maxReg_) maxReg_ = nextReg_;
+    for (size_t r = base; r < nextReg_ && r < regTypes_.size(); ++r) regTypes_[r] = nullptr;
     return base;
 }
 
