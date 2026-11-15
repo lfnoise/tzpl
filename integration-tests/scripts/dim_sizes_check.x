@@ -30,8 +30,18 @@ check("gainS 1 wide for [1]", defOutputs("gainS", [1])[0].shape == [1]);
 let r3 = defSynthChecked(gainN, "gainT", [[4]]) await;
 match (r3) { ok(cpp): { check("gainT: the default is the general body", cpp contains("tzplv_gainT_g::load()")); } err(m): { println("FAIL define gainT: " $ m); } }
 check("gainT default ports 2 wide", defOutputs("gainT")[0].shape == [2]);
--- a def the general body does not compile yet
-fn mixN() S { control("in", lspec(-1.0, 1.0, 0.0), arg("chans", 2)) sum outlet }
+-- a def the general body does not compile yet (control flow over a
+-- symbolic width)
+fn mixN() S {
+    let x = control("in", lspec(-1.0, 1.0, 0.0), arg("chans", 2));
+    if_(control("on", lspec(0.0, 1.0, 1.0)) > 0.5, fn() S { x }, fn() S { x * 0.5 }) sum outlet
+}
+-- and one whose shape rule has no symbolic form yet (stride)
+fn everyOther() S { control("in", lspec(-1.0, 1.0, 0.0), arg("chans", 4)) stride(2) outlet }
+let r5 = defSynthChecked(everyOther, "strideS", [[6]]) await;
+match (r5) { ok(cpp): { check("strideS built for 6 and its default", cpp contains("variant 0: strideS(6)") && cpp contains("variant 1: strideS(4)") && !(cpp contains("the general body"))); }
+             err(m): { println("FAIL define strideS: " $ m); } }
+check("strideS is 3 wide for [6], and has no size 5", defOutputs("strideS", [6])[0].shape == [3] && defOutputs("strideS", [5]) isEmpty);
 let r2 = mixN defSynth("mixS", [[3]]) await;
 check("mixS built for 3 and its default", r2 contains("variant 0: mixS(3)") && r2 contains("variant 1: mixS(2)") && !(r2 contains("the general body")));
 check("bad tuple length is an error", defSynthChecked(gainN, "gainU", [[1, 2]]) await isErr);

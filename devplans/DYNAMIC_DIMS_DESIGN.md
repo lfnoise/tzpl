@@ -8,14 +8,13 @@ the synthc side.
 
 ## Status
 
-Steps 0 to 5 are built: vector loops at any channel count for fixed defs; `Dim` in the
+Steps 0 to 6 are built: vector loops at any channel count for fixed defs; `Dim` in the
 front end; symbolic sizes through synthc's analysis; the general body, which plain
 `defSynth` builds and the engine plays at any arguments, for elementwise graphs and for
-state (delays, recurrences, random draws); and around it specialised bodies for listed
-sizes, static plugin export, and graph defs that pass arguments through and size their
-inner nodes by arithmetic on them. Reductions, the operations along an axis, buffers,
-control flow and voicers are still refused for a size that depends on an argument. The rest
-is design.
+state (delays, recurrences, random draws), reductions and the operations along an axis; and
+around it specialised bodies for listed sizes, static plugin export, and graph defs that
+pass arguments through and size their inner nodes by arithmetic on them. `stride` along a symbolic length, buffers, control flow and voicers are still refused for a
+size that depends on an argument. The rest is design.
 Second version. The first proposed inferring dimensions
 from two stand-in runs and restricted a dynamic dimension to elementwise use. Both are
 dropped: dimensions are symbolic values in the front end, any number of them, with arithmetic,
@@ -568,7 +567,7 @@ the node; it never produces wrong code. That list of refusals shrinks step by st
 | 3 | **Done.** General body, elementwise: storage in `allocArgs`, the loop of step 0 with `cp`, broadcasts, `shapes` with conditions. Any number of arguments, on any axes. | General body against the same sizes compiled in (`forms_equiv`), at 1, 2, 3, 4, 5, 8, 12 and at pairs of sizes; a render test |
 | 4 | **Done.** State: recurrences, delays, random sources, parameter groups | Filters, oscillators, combs; the timing table, general against fixed |
 | 5 | **Done.** `defSynth` builds it; specialised bodies; static plugin export; a graph def passing arguments through | `static_plugins_e2e`; the ugen library can start |
-| 6 | Along an axis: `reduce`, `scan`, `at`, `put`, then `take` / `drop` / `slice` / `stride` / `stutter` / `rotate` / `reverse` / `permute` / `reshape` / `join` | The corpus's shape-operation graphs, rewritten with an argument |
+| 6 | **Done** (but `stride`). Along an axis: `reduce`, `scan`, `at`, `put`, then `take` / `drop` / `slice` / `stride` / `stutter` / `rotate` / `reverse` / `permute` / `reshape` / `join` | The corpus's shape-operation graphs, rewritten with an argument |
 | 7 | The voice count as an ordinary `Dim`; voices by channels; step 3's stand-in runs removed | `run_dyn_voices_test.sh` unchanged in what it checks |
 | 8 | Control flow (`if_`, `for_`, `pause`) and `spectralChain` over symbolic widths | Their corpus graphs with an argument |
 | 9 | Follow-on performance of the general body (see "Step 9: performance to revisit") | The timing tables of steps 3 and 4, general against fixed |
@@ -577,6 +576,92 @@ By a grep, about 300 lines in synthc read a channel count or a dimension as a nu
 them in `codegen.x`. Step 2 turns each into either a symbolic use or a guarded request for the number,
 which is where the refusals come from. That step is the bulk of the mechanical work; steps 3,
 4 and 6 are where the code generation is new.
+
+## Step 6 as built
+
+Reductions and the operations along an axis over sizes that depend on an argument: `sum`
+and the other reductions (whole, or along an axis), `scan`, `at`, `put`, `take`, `drop`,
+`slice` (fixed or signal offset), `stutter`, `ncyc`, `rotate`, `reverse`, `transpose` /
+`permute`, `reshape`, `join` and `stack`. With them go the effects that fold over channels:
+`compressor`, `limiter`, `expander`, `noiseGate`, `booster`, `swell`, `envfollow`,
+`autowah`, `reverb`, `formant`.
+
+- **The index arithmetic is the fixed code's with the sizes read from the instance**
+  (`_genVecSym`, `_symSplit`, `_symJoin`): an element of the result splits into outer
+  block, index along the axis and inner offset, the operation maps the index, and the
+  three join again with the input's axis length. A size that is a number stays a literal.
+- **The element is then read from the input in the input's own shape** (`_symElem`),
+  whether the input is stored or is itself a view or an inlined expression, so views
+  compose with no copy as they do in fixed code.
+- **A reduction or a scan is a loop in place** over its elements (`_symFold`), a run-time
+  count and stride apart.
+- **`put`, `join` and `stack` build their output in a block** as in fixed code, with
+  run-time counts, slabs and offsets (`_genVecPutSym`, `_genVecJoinSym`).
+- **A result may be a fixed count from symbolic inputs** (`sum`, `take(2)`, `at`): its loop
+  is an ordinary one, and only the reads of the symbolic input go through the forms above.
+- **Loops with one of these run one element at a time**, as most do in fixed code;
+  `reshape` keeps a vector loop, since it reads the same elements in the same order.
+
+**`stack` broadcasts its inputs against each other**, by the least common multiple of each
+dimension, as an elementwise operation does, for fixed sizes as well as symbolic ones. It
+used to need signals of one shape, with a one-channel signal broadcasting. With two
+arguments that rule could not be kept the same for a def and for that def with numbers
+written in: the symbolic rule recorded "equal", so the general body refused a 1 wide
+input that the fixed def took. The lcm rule has no condition and includes the old cases;
+shapes that were an error (a matrix against one of its rows, 2 against 3) now broadcast.
+
+**`stride` along an axis of symbolic length is still refused**, in the analysis. Its
+length is the quotient rounded up, which is not a polynomial of the arguments, and
+recording "k divides n" would refuse sizes the fixed def takes. It needs an atom of its
+own, as `lcm` has. A def that uses it can be given listed sizes (step 5).
+
+Two faults in fixed code turned up and are fixed (neither in the corpus, whose C++ is
+byte-identical):
+
+- `put` on a one-channel signal named an undeclared array and did not compile;
+- in a `stack`, an input after a one-channel input was written one channel too far.
+
+`defSynth(fn, name, sizes)` now also builds a def for its listed sizes when the general
+body is refused in the analysis (as `stride` is), not only in the code generator.
+
+ns per sample for the whole def, general body against the same def with the size written in
+(best of 3; `8,8` is an 8 by 8 matrix):
+
+| sizes | 2 | 4 | 8 | 13 | 8,8 |
+|---|---|---|---|---|---|
+| `sum`, general | 0.5 | 0.9 | 1.8 | 1.9 | |
+| `sum`, fixed | 0.7 | 1.2 | 2.3 | 3.7 | |
+| `in * gain` summed, general | 1.6 | 2.1 | 3.2 | 4.0 | |
+| `in * gain` summed, fixed | 0.1 | 0.6 | 1.1 | 1.8 | |
+| matrix by a row, summed along rows, general | 3.4 | 5.2 | 9.2 | 14.5 | 27.0 |
+| matrix by a row, summed along rows, fixed | 0.7 | 1.2 | 2.4 | 6.0 | 11.9 |
+| column sums of a matrix, general | 1.5 | 2.1 | 4.7 | 8.5 | 18.7 |
+| column sums of a matrix, fixed | 1.2 | 2.4 | 5.4 | 8.9 | 17.8 |
+| `reverse`, general | 0.9 | 1.0 | 1.5 | 2.3 | |
+| `reverse`, fixed | 0.7 | 1.4 | 2.7 | 4.4 | |
+| `scan`, general | 1.7 | 3.8 | 8.5 | 16.8 | |
+| `scan`, fixed | 0.8 | 1.4 | 3.0 | 5.6 | |
+| `join` of two, general | 3.9 | 5.2 | 7.4 | 11.2 | |
+| `join` of two, fixed | 1.2 | 2.4 | 5.0 | 7.9 | |
+| `transpose`, general | 2.7 | 5.1 | 9.9 | 16.2 | 40.3 |
+| `transpose`, fixed | 1.4 | 2.8 | 5.6 | 9.0 | 29.0 |
+| `compressor`, general | 5.1 | 5.4 | 6.7 | 10.0 | |
+| `compressor`, fixed | 3.7 | 4.0 | 5.1 | 6.5 | |
+| `reverb`, general | 23.7 | 23.7 | 25.2 | 29.7 | |
+| `reverb`, fixed | 22.5 | 23.0 | 24.5 | 28.8 | |
+
+- **At or ahead of fixed code:** plain reductions, column sums, `reverse`, `at`, and
+  anything where the operation is a small part of the work (`reverb`).
+- **1.5 to 4 times slower:** a reduction of a computed product, a matrix mixed down,
+  `scan`, `join`, `transpose`. The fixed code has the counts as constants, so the compiler
+  unrolls and vectorises the folds and copies; here they are loops of run-time length,
+  and the ports move through block buffers. Both are in step 9.
+
+Tests: `scripts/dim_axes_corpus.x`, 224 defs: every operation along every axis of a row,
+a matrix and two rank-3 shapes made of two arguments, with views read by reductions and by
+other views; `run_dim_bodies_test.sh` compares each with the fixed def at four size pairs,
+lengths of 1 included. `synthc_dump/dims.x` now has 47 general bodies. The shape
+operations test has `stack` cases for the broadcast and for a one-channel input first.
 
 ## The ugen library (not a step of this order)
 
@@ -634,6 +719,12 @@ Each is a change to how a region of the general body is generated, not to what i
   rest at a zero or scratch block, as step 0 does for fixed padded counts).
 - **A short ring of fixed length in locals.** A 3-tap FIR is 1.5 to 4 times slower: fixed
   code copies a ring of up to 8 samples and 16 channels into locals for the block.
+- **Reductions and copies of run-time length.** A reduction of a computed product, a
+  matrix mixed down, `scan`, `join` and `transpose` are 1.5 to 4 times slower than fixed
+  code (step 6's table), which has the counts as constants and so unrolls and vectorises
+  them. Candidates: vector folds over a stored input (4 at a time with a tail), `scan` as
+  a running fold along the axis in place of a fold per element, block copies for `join`
+  and for views that are contiguous runs.
 - **Lanes of padding that cost a kernel.** At 1 and 2 channels an interpolated delay read
   pays for 4 lanes. The specialised bodies of step 5 cover 1 and 2; 3, 5, 6 and 7 still
   pay for one to three lanes they do not use.

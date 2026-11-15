@@ -189,23 +189,29 @@ fn _joinShape(shs [Shape], ax Int) (Shape, String) {
 	(out withDim(d, total), "")
 }
 
--- Signals of one shape along a new axis (`axis` of the result). A
--- one-channel signal broadcasts to the others' shape.
-fn _stackShape(shs [Shape], ax Int) (Shape, String) {
+-- The shape each input of a stack fills: the inputs broadcast against each
+-- other, as the operands of an elementwise operation are (each dimension
+-- the least common multiple). Signals of one shape keep it; a one-channel
+-- signal broadcasts to the others' shape.
+fn stackSlabShape(shs [Shape]) Shape {
 	var s = noShapeOfRank(1);
 	var n = 0;
 	for (x : shs) {
 		if (x noChans || x oneChan) { continue; }
-		if (n == 0) { s = x; }
-		else if (!requireSameShape(x, s)) {
-			return (s, "stack: shapes %^ and %^ differ" fmt(s toString, x toString));
-		}
+		s = n == 0 ? x : broadcast(s, x);
 		n = n + 1;
 	}
 	if (n == 0) {
-		for (x : shs) { if (x oneChan) { s = x; n = 1; break; } }
-		if (n == 0) { return (s, ""); }
+		for (x : shs) { if (x oneChan) { return x; } }
 	}
+	s
+}
+
+-- Signals along a new axis (`axis` of the result), each broadcast to their
+-- common shape (stackSlabShape).
+fn _stackShape(shs [Shape], ax Int) (Shape, String) {
+	let s = stackSlabShape(shs);
+	if (s noChans) { return (s, ""); }
 	if (s.rank >= MAX_RANK) { return (s, "stack: a rank-%^ signal has no room for a new axis" fmt(MAX_RANK)); }
 	let r = s.rank + 1;
 	let k = ax < 0 ? ax + r : ax;

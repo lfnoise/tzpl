@@ -771,6 +771,11 @@ fn _inlineExpr(ctx Ctx, n NIdx, cel String) String {
 -- pass its array name; rows = inputChans / cols.
 fn _genReduce(ctx Ctx, n NIdx, op BinaryOp, cols Int, cel String) String {
 	let inp = ctx.ins[n][0];
+	if (ctx.chans[inp] isSymbolic) {
+		-- column `cel` of rows of `cols`: one element of each row
+		let rows = cols == 1 ? _dz(ctx.chans[inp]) : "(%^ / %^)" fmt(_dz(ctx.chans[inp]), cols);
+		return ctx _symFold(n, op, cel, rows, cols toString);
+	}
 	let rows = ctx nchans(inp) // cols;
 	-- One row (input chans == output chans, e.g. `sum` of a 1-channel
 	-- signal) is the identity: re-emit the input at this channel, as the vec
@@ -966,8 +971,164 @@ fn _atIndex(ctx Ctx, ix NIdx, j String) String {
 	genExpr(ctx, ix, j)
 }
 
+-- The operations along an axis over sizes that depend on an argument
+-- (design doc, step 6). The index arithmetic is the fixed code's with the
+-- sizes read from the instance; the element is then read from the input in
+-- the input's own shape (_symElem), whether it is stored or a view.
+
+-- A size as text in index arithmetic.
+fn _dz(d Dim) String = d isNumber ? d value toString : "(usize)%^" fmt(_sz(d));
+-- The product of dims [from, to) of a shape.
+fn _dimProd(sh Shape, from Int, to Int) Dim {
+	var n = 1 asDim;
+	var k = from;
+	while (k < to) { n = n * sh.dims[k]; k = k + 1; }
+	n
+}
+fn _symAny(ctx Ctx, n NIdx) Bool {
+	if (ctx.chans[n] isSymbolic) { return true; }
+	for (x : ctx.ins[n]) { if (ctx.chans[x] isSymbolic) { return true; } }
+	false
+}
+
+-- Element `e` (C text) of node x, in x's own shape: its storage at e, or,
+-- for a view or an inlined expression, the expression at that element.
+fn _symElem(ctx Ctx, x NIdx, e String) String {
+	var `cgSymLoop Bool = true;
+	var `cgLoopDim Dim = ctx.chans[x];
+	var `cgLoopChans Int = NONE;
+	var `cgSimdW Int = 0;
+	var `cgDstShape Shape = ctx.shape[x];
+	genExpr(ctx, x, e)
+}
+
+-- Element c of a shape split along dims index d: (outer block, index along
+-- the axis, inner offset) as text, for an axis of length alen.
+struct SymSplit { o String, a String, i String, inner Dim, innerS String }
+fn _symSplit(c String, sh Shape, d Int, alen Dim) SymSplit {
+	let inner = _dimProd(sh, d + 1, MAX_RANK);
+	let outer = _dimProd(sh, 0, d);
+	let one = inner == 1;
+	var a = one ? c : "((%^) / %^)" fmt(c, _dz(inner));
+	if (!(outer == 1)) { a = "(%^ %% %^)" fmt(a, _dz(alen)); }
+	let o = outer == 1 ? "0" : "((%^) / %^)" fmt(c, _dz(alen * inner));
+	let i = one ? "0" : "((%^) %% %^)" fmt(c, _dz(inner));
+	SymSplit { o: o, a: a, i: i, inner: inner, innerS: _dz(inner) }
+}
+-- The flat index of element `src` along an axis of length alen, in the
+-- same outer block and inner offset.
+fn _symJoin(s SymSplit, src String, alen Dim) String {
+	var e = s.inner == 1 ? src : "(%^) * %^" fmt(src, s.innerS);
+	if (s.o != "0") { e = "%^ * %^ + %^" fmt(s.o, _dz(alen * s.inner), e); }
+	if (s.i != "0") { e = "%^ + %^" fmt(e, s.i); }
+	"(%^)" fmt(e)
+}
+
+-- op over `count` elements of n's input, `stride` apart from `base` (all C
+-- text): a loop in place, each element read by _symElem.
+fn _symFold(ctx Ctx, n NIdx, op BinaryOp, base String, count String, stride String) String {
+	let inp = ctx.ins[n][0];
+	let ty = cppType(ctx.typ[n]);
+	let k = "_k%^" fmt(ctx.serial[n]);
+	let first = ctx _symElem(inp, base);
+	let kth = ctx _symElem(inp, stride == "1" ? "(%^ + %^)" fmt(base, k) : "(%^ + %^ * %^)" fmt(base, k, stride));
+	"[&]{ %^ z = %^; for (usize %^ = 1; %^ < %^; ++%^) { z = %^; } return z; }()"
+		fmt(ty, first, k, k, count, k, genBinopStr(op, ctx.typ[n] _isF32, "z", kth))
+}
+
+fn _genVecSym(ctx Ctx, n NIdx, vop VecOp, cel String) String {
+	let inp = ctx.ins[n][0];
+	let ins = ctx.shape[inp];
+	let out = ctx.shape[n];
+	match (vop) {
+		reduceAxis(op, ax): {
+			let d = ins axisDim(ax);
+			if (d < 0) { return ctx _symElem(inp, cel); }
+			let alen = ins.dims[d];
+			-- the output lacks the axis: its element is (outer block, inner offset)
+			let inner = _dimProd(ins, d + 1, MAX_RANK);
+			let outer = _dimProd(ins, 0, d);
+			var base = cel;
+			if (!(outer == 1) && !(inner == 1)) {
+				base = "(((%^) / %^) * %^ + (%^) %% %^)" fmt(cel, _dz(inner), _dz(alen * inner), cel, _dz(inner));
+			} else if (!(outer == 1)) {
+				base = "((%^) * %^)" fmt(cel, _dz(alen));
+			}
+			return ctx _symFold(n, op, base, _dz(alen), _dz(inner));
+		}
+		scan(op, ax): {
+			let d = ins axisDim(ax);
+			if (d < 0) { return ctx _symElem(inp, cel); }
+			let alen = ins.dims[d];
+			let sp = _symSplit(cel, ins, d, alen);
+			return ctx _symFold(n, op, _symJoin(sp, "0", alen), "(%^ + 1)" fmt(sp.a), sp.innerS);
+		}
+		at(ax): {
+			-- element (o, j, in) reads a[o, mod(i[j], A), in]
+			let ix = ctx.ins[n][1];
+			let d = ins axisDim(ax);
+			let alen = ins.dims[d];
+			let sp = _symSplit(cel, ins withDim(d, ctx.chans[ix]), d, ctx.chans[ix]);
+			let wrapped = "(usize)synthdef::mod(isize(%^), isize(%^))" fmt(ctx _symElem(ix, sp.a), _dz(alen));
+			return ctx _symElem(inp, _symJoin(sp, wrapped, alen));
+		}
+		permute(perm): {
+			let p = resolvePerm(ins, perm);
+			let r = ins.rank;
+			if (r < 2 || p length != r) { return ctx _symElem(inp, cel); }
+			var parts [String] = [];
+			var k = 0;
+			while (k < r) {
+				let d = MAX_RANK - r + k;            -- output axis k
+				let inner = _dimProd(out, d + 1, MAX_RANK);
+				var e = inner == 1 ? cel : "((%^) / %^)" fmt(cel, _dz(inner));
+				if (k > 0) { e = "(%^ %% %^)" fmt(e, _dz(out.dims[d])); }
+				let st = _dimProd(ins, MAX_RANK - r + p[k] + 1, MAX_RANK);
+				parts push!(st == 1 ? e : "%^ * %^" fmt(e, _dz(st)));
+				k = k + 1;
+			}
+			return ctx _symElem(inp, "(%^)" fmt(parts join(" + ")));
+		}
+		reshape(_): {
+			-- the same elements: in a vector loop, the input's vector
+			if (`cgSimdW > 0 && `cgSymLoop && ctx.chans[inp] == `cgLoopDim) {
+				var `cgDstShape Shape = ins;
+				return genExpr(ctx, inp, cel);
+			}
+			return ctx _symElem(inp, cel);
+		}
+		_: {}
+	}
+	-- along an axis: the source index of output index a
+	let d = out axisDim(vop vecAxis);
+	if (d < 0) { return ctx _symElem(inp, cel); }
+	let ain = ins.dims[d];
+	let A = _dz(ain);
+	let sp = _symSplit(cel, out, d, out.dims[d]);
+	let a = sp.a;
+	let amount = match (vop) {
+		slicev(_, _): "isize(%^)" fmt(genExpr(ctx, ctx.ins[n][1], cel));
+		rotate(_):    "isize(%^)" fmt(genExpr(ctx, ctx.ins[n][1], cel));
+		_: "";
+	};
+	let src = match (vop) {
+		take(num, _):      ain isNumber && num <= ain value ? a : "(%^ %% %^)" fmt(a, A);
+		drop(num, _):      "(%^ + %^)" fmt(a, num);
+		stride(num, _):    "(%^ * %^)" fmt(a, num);
+		stutter(num, _):   "(%^ / %^)" fmt(a, num);
+		ncyc(_, _):        "(%^ %% %^)" fmt(a, A);
+		slice(off, l, _):  "((%^ + %^) %% %^)" fmt(a, off, A);
+		slicev(_, _):      "(usize)synthdef::mod(isize(%^) + %^, isize(%^))" fmt(a, amount, A);
+		reverse(_):        "(%^ - 1 - %^)" fmt(A, a);
+		rotate(_):         "(usize)synthdef::mod(isize(%^) + %^, isize(%^))" fmt(a, amount, A);
+		_:                 a;
+	};
+	ctx _symElem(inp, _symJoin(sp, src, ain))
+}
+
 fn _genVec(ctx Ctx, n NIdx, vop VecOp, cel String) String {
 	let inp = ctx.ins[n][0];
+	if (ctx _symAny(n)) { return ctx _genVecSym(n, vop, cel); }
 	let inChans = ctx nchans(inp);
 	-- The indices below are the input's own elements, not channels of this
 	-- node's shape: no broadcast remapping when reading it.
@@ -1092,7 +1253,94 @@ fn _voiceElem(ctx Ctx, n NIdx) String {
 		: _varName(ctx, n) $ "[_j]"
 }
 
+-- put over sizes that depend on an argument: copy a, then for each outer
+-- block o, index j and inner offset, out[o, mod(i[j], A), in] = v. Along
+-- an axis of a tensor v cycles; on a row there are as many puts as the
+-- shorter of i and v (the fixed forms' rules).
+fn _genVecPutSym(ctx Ctx, root NIdx) String {
+	let ins = ctx.ins[root];
+	let ty = cppType(ctx.typ[root]);
+	let a = ins[0]; let i = ins[1]; let v = ins[2];
+	let ash = ctx.shape[a];
+	let tensor = ash.rank >= 2;
+	let ax = match (ctx.kind[root]) { vecK(vop): match (vop) { put(x): x; _: -1; }; _: -1; };
+	let d = tensor ? ash axisDim(ax) : MAX_RANK - 1;
+	let alen = ash.dims[d];
+	let inner = _dimProd(ash, d + 1, MAX_RANK);
+	let outer = _dimProd(ash, 0, d);
+	let k = ctx.chans[i];
+	let vc = ctx.chans[v];
+	let t = _tabs(`cgIndent); let t1 = _tabs(`cgIndent + 1);
+	let outv = _varName(ctx, root);
+	let iref = k == 1 ? ctx _scalarRef(i) : "(%^)[_j]" fmt(_varName(ctx, i));
+	let vflat = "(_o * %^ + _j * %^ + _n)" fmt(_dz(k * inner), _dz(inner));
+	let vref = vc == 1 ? ctx _scalarRef(v)
+		: (tensor ? "(%^)[%^ %% %^]" fmt(_varName(ctx, v), vflat, _dz(vc)) : "(%^)[_j]" fmt(_varName(ctx, v)));
+	let count = tensor ? _dz(k) : "std::min<usize>(%^, %^)" fmt(_dz(k), _dz(vc));
+	var parts [String] = [];
+	parts push!(t $ "memcpy(%^, %^, (size_t)%^ * sizeof(%^));" fmt(outv, _varName(ctx, a), _dz(ash chansDim), ty));
+	parts push!(t $ "for (usize _o = 0; _o < %^; ++_o) for (usize _j = 0; _j < %^; ++_j) for (usize _n = 0; _n < %^; ++_n) {" fmt(_dz(outer), count, _dz(inner)));
+	parts push!(t1 $ "(%^)[_o * %^ + usize(synthdef::mod(isize(%^), isize(%^))) * %^ + _n] = %^;"
+		fmt(outv, _dz(alen * inner), iref, _dz(alen), _dz(inner), vref));
+	parts push!(t $ "}");
+	parts join("\n")
+}
+
+-- join and stack over sizes that depend on an argument: per outer block,
+-- each input's slab of (its axis length * inner) channels, at a running
+-- offset. A one-channel input of a stack fills its slab.
+fn _genVecJoinSym(ctx Ctx, root NIdx) String {
+	let ins = ctx.ins[root];
+	let ty = cppType(ctx.typ[root]);
+	let out = ctx.shape[root];
+	let isStack = match (ctx.kind[root]) { vecK(vop): match (vop) { join(_, st): st; _: false; }; _: false; };
+	let ax = match (ctx.kind[root]) { vecK(vop): vop vecAxis; _: -1; };
+	let d = out axisDim(ax);
+	let outBlock = d >= 0 ? out.dims[d] * _dimProd(out, d + 1, MAX_RANK) : out chansDim;
+	let outer = d >= 0 ? _dimProd(out, 0, d) : 1 asDim;
+	let t = _tabs(`cgIndent);
+	let outv = _varName(ctx, root);
+	-- (a stack's slab: the output block over the number of inputs)
+	let stackSlab = "(%^ / %^)" fmt(_dz(outBlock), ins length);
+	let slabShape = ctx _stackSlabShape(root);
+	var parts [String] = [];
+	parts push!(t $ "{ usize _off = 0;");
+	for (x : ins) {
+		let xc = ctx.chans[x];
+		if (xc == 0) { continue; }
+		if (xc == 1 && isStack) {
+			parts push!(t $ "for (usize _o = 0; _o < %^; ++_o) for (usize _n = 0; _n < %^; ++_n) %^[_o * %^ + _off + _n] = %^;"
+				fmt(_dz(outer), stackSlab, outv, _dz(outBlock), ctx _scalarRef(x)));
+			parts push!(t $ "_off += %^;" fmt(stackSlab));
+			continue;
+		}
+		if (xc == 1) {
+			parts push!(t $ "%^[_off] = %^; _off += 1;" fmt(outv, ctx _scalarRef(x)));
+			continue;
+		}
+		if (isStack && !(xc == slabShape chansDim)) {
+			-- an input of another shape broadcasts into its slab: element e
+			-- of the common shape reads the input through its channel table
+			var `cgSymLoop Bool = true;
+			var `cgLoopDim Dim = slabShape chansDim;
+			var `cgDstShape Shape = slabShape;
+			let src = ctx _symIdx(x, "_o * %^ + _n" fmt(stackSlab), 0);
+			parts push!(t $ "for (usize _o = 0; _o < %^; ++_o) for (usize _n = 0; _n < %^; ++_n) %^[_o * %^ + _off + _n] = %^[%^];"
+				fmt(_dz(outer), stackSlab, outv, _dz(outBlock), _varName(ctx, x), src));
+			parts push!(t $ "_off += %^;" fmt(stackSlab));
+			continue;
+		}
+		let slab = outer == 1 ? _dz(xc) : "(%^ / %^)" fmt(_dz(xc), _dz(outer));
+		parts push!(t $ "for (usize _o = 0; _o < %^; ++_o) memcpy(%^ + _o * %^ + _off, %^ + _o * %^, (size_t)%^ * sizeof(%^));"
+			fmt(_dz(outer), outv, _dz(outBlock), _varName(ctx, x), slab, slab, ty));
+		parts push!(t $ "_off += %^;" fmt(slab));
+	}
+	parts push!(t $ "}");
+	parts join("\n")
+}
+
 fn _genVecPut(ctx Ctx, root NIdx) String {
+	if (ctx _symAny(root)) { return ctx _genVecPutSym(root); }
 	let ins = ctx.ins[root];
 	let ty = cppType(ctx.typ[root]);
 	let outv = _varName(ctx, root);
@@ -1101,6 +1349,13 @@ fn _genVecPut(ctx Ctx, root NIdx) String {
 	if (ctx.shape[a].rank >= 2) { return ctx _genVecPutAxis(root); }
 	let putCount = min(ctx nchans(i), ctx nchans(v));
 	let t = _tabs(`cgIndent); let t1 = _tabs(`cgIndent + 1);
+	if (aChans == 1 && !`cgFlatOwnLoop && `cgVoiceCount == 0) {
+		-- one channel: every index is that channel, so the result is the
+		-- last value put. (A one-channel temp is a scalar that its own
+		-- statement declares; the array form below named an undeclared one.)
+		let last = ctx.chans[v] == 1 ? ctx _scalarRef(v) : "%^[%^]" fmt(_varName(ctx, v), putCount - 1);
+		return t $ "%^ %^ = %^;" fmt(ty, outv, last);
+	}
 	if (`cgFlatOwnLoop) {
 		-- Per-voice block (voice index `i` in scope): the output row is
 		-- outv + i * chans; voice-local operands get their own voice base.
@@ -1154,6 +1409,13 @@ fn _genVecPutAxis(ctx Ctx, root NIdx) String {
 	parts join("\n")
 }
 
+-- The shape the inputs of stack `root` broadcast to.
+fn _stackSlabShape(ctx Ctx, root NIdx) Shape {
+	var shs [Shape] = [];
+	for (x : ctx.ins[root]) { shs push!(ctx.shape[x]); }
+	stackSlabShape(shs)
+}
+
 -- For a stack, each input's channels per outer block (a one-channel input
 -- broadcasts to this many); 0 for a join.
 fn _stackSlab(ctx Ctx, root NIdx, outer Int) Int = match (ctx.kind[root]) {
@@ -1192,6 +1454,14 @@ fn _genVecJoinBlocks(ctx Ctx, root NIdx, d Int) String {
 			offset = offset + stackSlab;
 			continue;
 		}
+		if (stackSlab > 0 && xc != stackSlab * outer && !`cgFlatOwnLoop) {
+			-- a stacked input of another shape broadcasts into its slab
+			let ix = _indexWrapShape(ctx.shape[x], ctx _stackSlabShape(root), stackSlab * outer, "_o * %^ + _n" fmt(stackSlab));
+			parts push!(t $ "for (int _o = 0; _o < %^; ++_o) for (int _n = 0; _n < %^; ++_n) %^[_o * %^ + %^ + _n] = %^%^;"
+				fmt(outer, stackSlab, outv, outBlock, offset, _varName(ctx, x), ix));
+			offset = offset + stackSlab;
+			continue;
+		}
 		let slab = xc // outer;
 		let xv = `cgFlatOwnLoop ? ctx _voiceArr(x) : _varName(ctx, x);
 		parts push!(t $ "for (int _o = 0; _o < %^; ++_o) memcpy(%^ + _o * %^ + %^, %^ + _o * %^, %^ * sizeof(%^));"
@@ -1202,6 +1472,7 @@ fn _genVecJoinBlocks(ctx Ctx, root NIdx, d Int) String {
 }
 
 fn _genVecJoin(ctx Ctx, root NIdx) String {
+	if (ctx _symAny(root)) { return ctx _genVecJoinSym(root); }
 	let ins = ctx.ins[root];
 	let ty = cppType(ctx.typ[root]);
 	let outv = _varName(ctx, root);
@@ -1242,7 +1513,14 @@ fn _genVecJoin(ctx Ctx, root NIdx) String {
 		if (xc == 1 && stackSlab > 1) {
 			-- a stacked scalar fills its slab
 			parts push!(t $ "for (int _n = 0; _n < %^; ++_n) %^[%^ + _n] = %^;" fmt(stackSlab, outv, offset, ctx _scalarRef(x)));
+			-- (its slab, not its one channel: the offset below adds xc)
+			offset = offset + stackSlab - xc;
+		} else if (stackSlab > 0 && xc != stackSlab) {
+			-- a stacked input of another shape broadcasts into its slab
+			let ix = _indexWrapShape(ctx.shape[x], ctx _stackSlabShape(root), stackSlab, "_n");
+			parts push!(t $ "for (int _n = 0; _n < %^; ++_n) %^[%^ + _n] = %^%^;" fmt(stackSlab, outv, offset, _varName(ctx, x), ix));
 			offset = offset + stackSlab;
+			continue;
 		} else if (xc == 1) {
 			parts push!(t $ "%^[%^] = %^;" fmt(outv, offset, ctx _scalarRef(x)));
 		} else {
@@ -2282,9 +2560,11 @@ fn _symUnsupported(ctx Ctx) [String] {
 		for (x : ctx.ins[n]) { if (ctx.chans[x] isSymbolic) { symIn = true; } }
 		if (!sym && !symIn) { continue; }
 		-- an elementwise node of symbolic inputs has a symbolic count itself
-		-- (a sink has none); one that does not takes its inputs some other way
+		-- (a sink has none); a reduction or an operation along an axis may
+		-- come to a fixed count
 		let sink = match (ctx.kind[n]) { delayWriteK(_): true; delayInitK(_, _): true; bufWriteK(_, _, _): true; _: false; };
-		if (!(_symKindOK(ctx.kind[n])) || (!sym && !sink)) {
+		let ok = _symAxisKindOK(ctx.kind[n]) || (_symKindOK(ctx.kind[n]) && (sym || sink));
+		if (!ok) {
 			let m = "%^ over a size that depends on an argument is not compiled yet" fmt(nodeStr(ctx, n));
 			if (!(out contains(m))) { out push!(m); }
 		}
@@ -2295,7 +2575,7 @@ fn _symUnsupported(ctx Ctx) [String] {
 		if (!(l.chans isSymbolic)) { continue; }
 		for (t : l.trees) {
 			for (e : ctx.trees[t].exprs) {
-				if (_symKindOK(ctx.kind[e])) { continue; }
+				if (_symKindOK(ctx.kind[e]) || _symAxisKindOK(ctx.kind[e])) { continue; }
 				let m = "%^ in a loop over a size that depends on an argument is not compiled yet" fmt(nodeStr(ctx, e));
 				if (!(out contains(m))) { out push!(m); }
 			}
@@ -2311,6 +2591,12 @@ fn _symKindOK(k NodeKind) Bool = match (k) {
 	unopK(_): true; binopK(_): true; compareopK(_): true; castopK(_): true; selectK: true;
 	delayInitK(_, _): true; delayFixReadK(_, _): true; delayVarReadK(_, _): true; delayWriteK(_): true; maxDelayK(_): true;
 	urandK(_): true; birandK(_): true; rand64K(_): true;
+	_: false;
+};
+-- Reductions and the operations along an axis (_genVecSym).
+fn _symAxisKindOK(k NodeKind) Bool = match (k) {
+	reduceK(_, _): true;
+	vecK(_): true;
 	_: false;
 };
 
@@ -3166,12 +3452,19 @@ fn _noteParamFlatScalar(ctx Ctx, n NIdx, psn Int, cel String) String {
 -- vec-reorder ops disqualify a loop from SIMD; take/drop do not.
 -- Along an axis they qualify only as plain offsets: the last axis of a
 -- single row. reshape keeps every index.
-fn _vecSimdDisqualified(ctx Ctx, n NIdx, vop VecOp) Bool = match (vop) {
-	take(_, ax): !(ctx _rowAxis(n, ax));
-	drop(_, ax): !(ctx _rowAxis(n, ax));
-	reshape(_):  false;
-	_: true;
-};
+fn _vecSimdDisqualified(ctx Ctx, n NIdx, vop VecOp) Bool {
+	-- over sizes that depend on an argument: one element at a time, but
+	-- for a reshape, which reads the same elements in the same order
+	if (ctx _symAny(n)) {
+		return match (vop) { reshape(_): !(ctx.chans[n] == ctx.chans[ctx.ins[n][0]]); _: true; };
+	}
+	match (vop) {
+		take(_, ax): !(ctx _rowAxis(n, ax));
+		drop(_, ax): !(ctx _rowAxis(n, ax));
+		reshape(_):  false;
+		_: true;
+	}
+}
 fn _rowAxis(ctx Ctx, n NIdx, ax Int) Bool {
 	let sh = ctx.shape[n];
 	let d = sh axisDim(ax);

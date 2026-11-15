@@ -1430,8 +1430,9 @@ fn reshape(a S, sh Shape) S = a reshape(sh dimsInUse);
 
 -- Concatenation along an axis; the other dims must agree.
 fn join(a [S], axis Int = -1) S = SignalExprKind.vecop(VecOp.join(axis, false)) _newSignalExpr(a);
--- The signals (all of one shape) along a new axis, which is `axis` of the
--- result: [l, r] stack is a 2 x n matrix of n-channel l and r.
+-- The signals along a new axis, which is `axis` of the result: [l, r] stack
+-- is a 2 x n matrix of n-channel l and r. Signals of different shapes are
+-- broadcast against each other first, as the operands of + are.
 fn stack(a [S], axis Int = 0) S = SignalExprKind.vecop(VecOp.join(axis, true)) _newSignalExpr(a);
 
 -- reduce(op): every channel to one. reduce(op, axis): along an axis, which

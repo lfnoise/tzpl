@@ -344,21 +344,24 @@ fn compileSizesToCpp(synthFun GraphFn, name String, sizes [[Int]], tags [String]
 	-- the general body
 	let gname = name $ "_g";
 	let gctx = g importGraph(gname, true, tags) analyzeForCodegen;
-	if (gctx.errors length > 0) {
-		var msg = "error: " $ name $ " analysis:";
-		for (e : gctx.errors) { msg = msg $ "\n  " $ e; }
-		return Result<String, String>.err(msg);
-	}
 	var general [VariantCode] = [];
 	var note = "";
-	let gv = genVariant(gctx, gname, 4);
-	if (gv.src startsWith("error:")) {
-		-- not compiled yet: the def is its listed sizes and its defaults
-		note = "// note: %^ is built for the sizes listed only; other sizes are refused, because:\n" fmt(name);
-		for (line : gv.src split("\n") drop(1)) { note = note $ "// note: " $ line $ "\n"; }
-		if (!(tuples contains(defaults))) { tuples push!(defaults); }
+	-- What the general body cannot do yet, in the analysis (a shape rule
+	-- with no symbolic form) or in the code generator: the def is then its
+	-- listed sizes and its defaults. (A real error of the graph fails those
+	-- too, below.)
+	var why [String] = [];
+	if (gctx.errors length > 0) {
+		why = gctx.errors;
 	} else {
-		general push!(gv);
+		let gv = genVariant(gctx, gname, 4);
+		if (gv.src startsWith("error:")) { why = gv.src split("\n") drop(1) map(fn(l String) String { l trim }); }
+		else { general push!(gv); }
+	}
+	if (general isEmpty) {
+		note = "// note: %^ is built for the sizes listed only; other sizes are refused, because:\n" fmt(name);
+		for (line : why) { note = note $ "// note:   " $ line $ "\n"; }
+		if (!(tuples contains(defaults))) { tuples push!(defaults); }
 	}
 	var defaultIdx = NONE;
 	var k = 0;

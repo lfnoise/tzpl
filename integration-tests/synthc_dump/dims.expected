@@ -2921,25 +2921,24 @@ SYNTH stackAB
 -- ARGS
 ARG a default 2
 ARG b default 2
-COND b == a
 -- PORTS
 IN 0 x f32 a
 IN 1 y f32 b
-OUT 0 out f32 2 x a
+OUT 0 out f32 2 x lcm(a, b)
 -- SORTED EXPRS
       0    0 [                ]  0  1 Audio    Input     f32     a inlet(x)
       1    1 [                ]  0  1 Audio    Input     f32     b inlet(y)
-      2    2 [0 1             ]  2  1 Audio    SeparateLoop f32 2 x a vec_stack(axis 0)
-      3    3 [2               ]  1  0 Audio    Sink      f32 2 x a outlet
+      2    2 [0 1             ]  2  1 Audio    SeparateLoop f32 2 x lcm(a, b) vec_stack(axis 0)
+      3    3 [2               ]  1  0 Audio    Sink      f32 2 x lcm(a, b) outlet
 -- TREES
     TREE 1    [] Audio  Input     f32     a
       0    0 [                ]  0  1 Audio    Input     f32     a inlet(x)
     TREE 2    [] Audio  Input     f32     b
       0    1 [                ]  0  1 Audio    Input     f32     b inlet(y)
-    TREE 3    [1* 2*] Audio  SeparateLoop f32 2 x a
-      0    2 [0 1             ]  2  1 Audio    SeparateLoop f32 2 x a vec_stack(axis 0)
-    TREE 4    [3*] Audio  Sink      f32 2 x a
-      0    3 [2               ]  1  0 Audio    Sink      f32 2 x a outlet
+    TREE 3    [1* 2*] Audio  SeparateLoop f32 2 x lcm(a, b)
+      0    2 [0 1             ]  2  1 Audio    SeparateLoop f32 2 x lcm(a, b) vec_stack(axis 0)
+    TREE 4    [3*] Audio  Sink      f32 2 x lcm(a, b)
+      0    3 [2               ]  1  0 Audio    Sink      f32 2 x lcm(a, b) outlet
 -- INIT
 -- RESET
 -- BLOCK
@@ -2951,12 +2950,12 @@ GRAPH 0
   LOOP  1 [] Audio  b
     TREE 2    [] Audio  Input     f32     b
       0    1 [                ]  0  1 Audio    Input     f32     b inlet(y)
-  LOOP  2 [0 1] Audio  2*a
-    TREE 3    [1* 2*] Audio  SeparateLoop f32 2 x a
-      0    2 [0 1             ]  2  1 Audio    SeparateLoop f32 2 x a vec_stack(axis 0)
-  LOOP  3 [2] Audio  2*a
-    TREE 4    [3*] Audio  Sink      f32 2 x a
-      0    3 [2               ]  1  0 Audio    Sink      f32 2 x a outlet
+  LOOP  2 [0 1] Audio  2*lcm(a, b)
+    TREE 3    [1* 2*] Audio  SeparateLoop f32 2 x lcm(a, b)
+      0    2 [0 1             ]  2  1 Audio    SeparateLoop f32 2 x lcm(a, b) vec_stack(axis 0)
+  LOOP  3 [2] Audio  2*lcm(a, b)
+    TREE 4    [3*] Audio  Sink      f32 2 x lcm(a, b)
+      0    3 [2               ]  1  0 Audio    Sink      f32 2 x lcm(a, b) outlet
 -- PARAMETER GROUPS
 -- CYCLES
 
