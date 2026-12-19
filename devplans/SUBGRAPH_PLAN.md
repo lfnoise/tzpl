@@ -1,4 +1,4 @@
-# Subgraph nodes + precompiled ugen library (compiler-free platforms)
+# Subgraph nodes + precompiled ugen library
 
 ## Context
 
@@ -8,6 +8,20 @@ SuperCollider-style flexibility there, the library has to include individual uni
 plugins, and the engine has to be able to run a predefined graph of them as one node: defined
 ahead of time, sorted at definition time, instantiated all at once, patched at the top level like
 any other node, with no extra copy at the boundary.
+
+**The library is not only for those platforms.** It is part of every build, and synths can
+always be made from precompiled ugens with `defGraph`, compiler or not. A compiler adds one
+thing: making new plugins with `defSynth`. So two things are independent:
+
+| | Compiler | No compiler |
+|---|---|---|
+| Play a linked-in def | yes | yes |
+| `defGraph` from registered defs | yes | yes |
+| `defSynth` of a new graph | yes | no |
+
+`TZPL_NO_COMPILER` controls only the last row. The code already works this way (static plugins
+are registered on every engine whatever that option says), but the default build links none in;
+milestone 4 changes that.
 
 ## Feasibility: yes
 
@@ -189,7 +203,21 @@ Status:
 3. **Static registry.** synthc static mode, batch generator, `registerStaticPlugins`, CMake
    options. Test: a build with `TZPL_NO_COMPILER` plays `fxReverb` from the static table.
 4. **Ugen library.** Manifest, generator, wrapper module; inner buffers / banks exposed on graph
-   defs (needed for `osc` and the sample players); voiced graph defs.
+   defs (needed for `osc` and the sample players); voiced graph defs. Also, so that the library
+   is always there:
+   - **Linked in by default.** Today `TZPL_STATIC_PLUGINS_DIR` is empty unless given, and
+     `build.sh` does not give it. Every build, with a compiler or without, gets the library.
+   - **Bootstrap.** Generating the library's C++ needs a host `tzpl_app`, so today it takes a
+     second configure. Proposed: check in the generated C++, with a test that regenerates it and
+     fails on any difference. One configure then builds everything, and iOS and web builds use
+     the same sources. The alternative is a two-stage build.
+   - **Library names are protected.** Defs are matched by name only. With a compiler,
+     `defSynth(fn, "lpf")` replaces a registered `lpf`: existing graph defs keep the old one,
+     new ones get the replacement. Without a compiler the same line resolves to the library's
+     `lpf` and ignores the graph given. Proposed: a reserved prefix for library defs (such as
+     `ugen.lpf`; the spelling is open, since the def name is also used in C++ symbols and file
+     names), which `defSynth` refuses except when generating the library. The wrapper module
+     hides the prefix.
 5. **Live module** `<-` for graph defs; cookbook chapter.
 
 Platform ports (iOS audio backend, AudioWorklet backend with one silo and no blocking, wasm
