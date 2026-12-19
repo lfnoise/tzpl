@@ -6,8 +6,8 @@
 --
 -- Prints PASS/FAIL lines, then sets up an NRT render that
 -- run_dim_sizes_test.sh measures: gainS at 1 (its body for 1), at its
--- default 2 (its body for 2) and at 5 (the general body); mixS at 3 (a def
--- with no general body yet); gainT at its default (the general body, the
+-- default 2 (its body for 2) and at 5 (the general body); mixS at 3 (its body
+-- for 3; it has control flow); gainT at its default (the general body, the
 -- default not being listed). DC 0.266 left, 0.576 right.
 import audio_engine.*;
 import synthdef.*;
@@ -30,8 +30,7 @@ check("gainS 1 wide for [1]", defOutputs("gainS", [1])[0].shape == [1]);
 let r3 = defSynthChecked(gainN, "gainT", [[4]]) await;
 match (r3) { ok(cpp): { check("gainT: the default is the general body", cpp contains("tzplv_gainT_g::load()")); } err(m): { println("FAIL define gainT: " $ m); } }
 check("gainT default ports 2 wide", defOutputs("gainT")[0].shape == [2]);
--- a def the general body does not compile yet (control flow over a
--- symbolic width)
+-- control flow over a symbolic width
 fn mixN() S {
     let x = control("in", lspec(-1.0, 1.0, 0.0), arg("chans", 2));
     if_(control("on", lspec(0.0, 1.0, 1.0)) > 0.5, fn() S { x }, fn() S { x * 0.5 }) sum outlet
@@ -43,7 +42,7 @@ match (r5) { ok(cpp): { check("strideS built for 6 and its default", cpp contain
              err(m): { println("FAIL define strideS: " $ m); } }
 check("strideS is 3 wide for [6], and has no size 5", defOutputs("strideS", [6])[0].shape == [3] && defOutputs("strideS", [5]) isEmpty);
 let r2 = mixN defSynth("mixS", [[3]]) await;
-check("mixS built for 3 and its default", r2 contains("variant 0: mixS(3)") && r2 contains("variant 1: mixS(2)") && !(r2 contains("the general body")));
+check("mixS built for 3 and the general body", r2 contains("variant 0: mixS(3)") && r2 contains("the general body"));
 check("bad tuple length is an error", defSynthChecked(gainN, "gainU", [[1, 2]]) await isErr);
 fn evenN() S { control("in", lspec(-1.0, 1.0, 0.0), arg("chans", 2) multipleOf(2)) * [1.0, 2.0] vec |> outlet }
 let r4 = defSynthChecked(evenN, "evenS", [[3]]) await;
@@ -57,5 +56,5 @@ newNode("mixS", 103, [3]);  setInput(103, "in", [0.001, 0.002, 0.003]); connect(
 newNode("gainT", 104);      setInput(104, "in", [0.1, 0.2]); connect(104, 0, 0, 0);
 check("the bundle is accepted", sched(0) == 0);
 begin();
-newNode("mixS", 110, [5]);
-check("mixS refuses 5", sched(0) != 0);
+newNode("strideS", 110, [5]);
+check("strideS refuses 5", sched(0) != 0);

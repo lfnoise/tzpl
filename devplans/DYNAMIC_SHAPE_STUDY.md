@@ -8,6 +8,9 @@ plugin serves a family of defs, which matters most where there is no compiler
 This is a reading of the code as of 2026-11-13, not an implementation. Nothing here has been
 prototyped or measured. Line numbers are approximate.
 
+All four tiers are built (Tier 2 as a case of Tier 3). What is still open is in
+`DYNAMIC_OPEN_ITEMS.md`.
+
 ## Summary
 
 | Case | Feasible? | Work |

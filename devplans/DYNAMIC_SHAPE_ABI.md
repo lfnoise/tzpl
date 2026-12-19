@@ -113,16 +113,10 @@ step is Tier 3 itself, with its own design document first.
   - `forms_equiv` gives each channel of a multichannel control its own value (not in
     `--zero`), so per-channel parameters are told apart.
 
-**Not done:**
-
-- A run-time channel count or other dimensions (Tier 3 of the study).
-- The general body's cost, above.
-- Default variants. The author lists every tuple; nothing adds 1 and 2 automatically.
-- The live module. A proxy compiles its own def from a graph function at the width `ndef`
-  was given, so it has nothing to pass arguments to until proxies can play a named def
-  (milestone 5 of `SUBGRAPH_PLAN.md`).
-- A fixed-size voiced def's `voices` limit does not reach through a graph def (the voicer is
-  the outer node's); `defineGraph` refuses it. A voiced def that sizes itself works.
+**Since then.** Tier 3 is built (`DYNAMIC_DIMS_DESIGN.md`): a count is opened with
+`arg` and plain `defSynth`, `defSynthVoices` works by making the written count the default of
+an argument `voices`, and the two stand-in compiles of step 3 are gone. What is still open from this document (bodies for 1 and 2 by default, the live
+module, a `voices` limit through a graph def) is in `DYNAMIC_OPEN_ITEMS.md`.
 
 ## Goals and constraints
 

@@ -8,15 +8,18 @@ the synthc side.
 
 ## Status
 
-Steps 0 to 7 are built: vector loops at any channel count for fixed defs; `Dim` in the
+Steps 0 to 8 are built: vector loops at any channel count for fixed defs; `Dim` in the
 front end; symbolic sizes through synthc's analysis; the general body, which plain
 `defSynth` builds and the engine plays at any arguments, for elementwise graphs and for
 state (delays, recurrences, random draws), reductions and the operations along an axis;
 around it specialised bodies for listed sizes, static plugin export, and graph defs that
-pass arguments through and size their inner nodes by arithmetic on them; and voicers whose
-voice count, channel count or both are arguments. `stride` along a symbolic length,
-buffers, and control flow (in a voice too) are still refused for a size that depends on an
-argument. The rest is design.
+pass arguments through and size their inner nodes by arithmetic on them; voicers whose
+voice count, channel count or both are arguments; and control flow and `spectralChain`
+over such sizes, in a voice too. `stride` along a symbolic length, buffer and sample bank
+reads, and a note parameter of a symbolic number of columns are still refused for a size
+that depends on an argument. What is left is step 9 (performance) and the ugen library.
+Everything still open, here and in the two earlier documents, is listed in
+`DYNAMIC_OPEN_ITEMS.md`.
 Second version. The first proposed inferring dimensions
 from two stand-in runs and restricted a dynamic dimension to elementwise use. Both are
 dropped: dimensions are symbolic values in the front end, any number of them, with arithmetic,
@@ -572,7 +575,7 @@ the node; it never produces wrong code. That list of refusals shrinks step by st
 | 5 | **Done.** `defSynth` builds it; specialised bodies; static plugin export; a graph def passing arguments through | `static_plugins_e2e`; the ugen library can start |
 | 6 | **Done** (but `stride`). Along an axis: `reduce`, `scan`, `at`, `put`, then `take` / `drop` / `slice` / `stride` / `stutter` / `rotate` / `reverse` / `permute` / `reshape` / `join` | The corpus's shape-operation graphs, rewritten with an argument |
 | 7 | **Done.** The voice count as an ordinary `Dim`; voices by channels; step 3's stand-in runs removed | `run_dyn_voices_test.sh`; a voices corpus against fixed builds |
-| 8 | Control flow (`if_`, `for_`, `pause`) and `spectralChain` over symbolic widths | Their corpus graphs with an argument |
+| 8 | **Done.** Control flow (`if_`, `switch`, `for_`, `pause`) and `spectralChain` over symbolic widths | Their corpus graphs with an argument |
 | 9 | Follow-on performance of the general body (see "Step 9: performance to revisit") | The timing tables of steps 3 and 4, general against fixed |
 
 By a grep, about 300 lines in synthc read a channel count or a dimension as a number, 217 of
@@ -630,28 +633,28 @@ body is refused in the analysis (as `stride` is), not only in the code generator
 ns per sample for the whole def, general body against the same def with the size written in
 (best of 3; `8,8` is an 8 by 8 matrix):
 
-| sizes | 2 | 4 | 8 | 13 | 8,8 |
-|---|---|---|---|---|---|
-| `sum`, general | 0.5 | 0.9 | 1.8 | 1.9 | |
-| `sum`, fixed | 0.7 | 1.2 | 2.3 | 3.7 | |
-| `in * gain` summed, general | 1.6 | 2.1 | 3.2 | 4.0 | |
-| `in * gain` summed, fixed | 0.1 | 0.6 | 1.1 | 1.8 | |
-| matrix by a row, summed along rows, general | 3.4 | 5.2 | 9.2 | 14.5 | 27.0 |
-| matrix by a row, summed along rows, fixed | 0.7 | 1.2 | 2.4 | 6.0 | 11.9 |
-| column sums of a matrix, general | 1.5 | 2.1 | 4.7 | 8.5 | 18.7 |
-| column sums of a matrix, fixed | 1.2 | 2.4 | 5.4 | 8.9 | 17.8 |
-| `reverse`, general | 0.9 | 1.0 | 1.5 | 2.3 | |
-| `reverse`, fixed | 0.7 | 1.4 | 2.7 | 4.4 | |
-| `scan`, general | 1.7 | 3.8 | 8.5 | 16.8 | |
-| `scan`, fixed | 0.8 | 1.4 | 3.0 | 5.6 | |
-| `join` of two, general | 3.9 | 5.2 | 7.4 | 11.2 | |
-| `join` of two, fixed | 1.2 | 2.4 | 5.0 | 7.9 | |
-| `transpose`, general | 2.7 | 5.1 | 9.9 | 16.2 | 40.3 |
-| `transpose`, fixed | 1.4 | 2.8 | 5.6 | 9.0 | 29.0 |
-| `compressor`, general | 5.1 | 5.4 | 6.7 | 10.0 | |
-| `compressor`, fixed | 3.7 | 4.0 | 5.1 | 6.5 | |
-| `reverb`, general | 23.7 | 23.7 | 25.2 | 29.7 | |
-| `reverb`, fixed | 22.5 | 23.0 | 24.5 | 28.8 | |
+| sizes                                       | 2    | 4    | 8    | 13   | 8,8  |
+| ------------------------------------------- | ---- | ---- | ---- | ---- | ---- |
+| `sum`, general                              | 0.5  | 0.9  | 1.8  | 1.9  |      |
+| `sum`, fixed                                | 0.7  | 1.2  | 2.3  | 3.7  |      |
+| `in * gain` summed, general                 | 1.6  | 2.1  | 3.2  | 4.0  |      |
+| `in * gain` summed, fixed                   | 0.1  | 0.6  | 1.1  | 1.8  |      |
+| matrix by a row, summed along rows, general | 3.4  | 5.2  | 9.2  | 14.5 | 27.0 |
+| matrix by a row, summed along rows, fixed   | 0.7  | 1.2  | 2.4  | 6.0  | 11.9 |
+| column sums of a matrix, general            | 1.5  | 2.1  | 4.7  | 8.5  | 18.7 |
+| column sums of a matrix, fixed              | 1.2  | 2.4  | 5.4  | 8.9  | 17.8 |
+| `reverse`, general                          | 0.9  | 1.0  | 1.5  | 2.3  |      |
+| `reverse`, fixed                            | 0.7  | 1.4  | 2.7  | 4.4  |      |
+| `scan`, general                             | 1.7  | 3.8  | 8.5  | 16.8 |      |
+| `scan`, fixed                               | 0.8  | 1.4  | 3.0  | 5.6  |      |
+| `join` of two, general                      | 3.9  | 5.2  | 7.4  | 11.2 |      |
+| `join` of two, fixed                        | 1.2  | 2.4  | 5.0  | 7.9  |      |
+| `transpose`, general                        | 2.7  | 5.1  | 9.9  | 16.2 | 40.3 |
+| `transpose`, fixed                          | 1.4  | 2.8  | 5.6  | 9.0  | 29.0 |
+| `compressor`, general                       | 5.1  | 5.4  | 6.7  | 10.0 |      |
+| `compressor`, fixed                         | 3.7  | 4.0  | 5.1  | 6.5  |      |
+| `reverb`, general                           | 23.7 | 23.7 | 25.2 | 29.7 |      |
+| `reverb`, fixed                             | 22.5 | 23.0 | 24.5 | 28.8 |      |
 
 - **At or ahead of fixed code:** plain reductions, column sums, `reverse`, `at`, and
   anything where the operation is a small part of the work (`reverb`).
@@ -717,8 +720,8 @@ newNode("poly", 100, ["voices": 32, "chans": 5]);
   - The live flags and peaks that idle voices use are `voices * chans` scratch.
   - A voice count written as a number with a symbolic channel count is the same code
     with the number in the voice loops.
-- **Refused:** control flow in a voice whose channel count is symbolic (step 8), and a
-  note parameter with a symbolic number of columns (the front end needs the number).
+- **Refused:** control flow in a voice whose channel count is symbolic (lifted in step
+  8), and a note parameter with a symbolic number of columns (the front end needs the number).
 - **Three faults in fixed code** turned up against the new corpus and are fixed:
   - A voice of 3, 5, 6 or 7 channels (a count padded to whole vectors) stored whole
     vectors into its slot of the voicer's output: into the next voice's slot and its
@@ -754,6 +757,74 @@ newNode("poly", 100, ["voices": 32, "chans": 5]);
     against the count compiled in, as before; the stand-in check above; a def with a
     condition on its count; a def with both arguments through plain `defSynth`.
 
+## Step 8 as built
+
+Control flow and `spectralChain` over sizes that depend on an argument, in the root graph
+and in a voice.
+
+- **Control flow needed no new code generation.** An `if_`, `switch` or `for_` node is a
+  block around its branches' own loops, and those loops were already the general ones.
+  What the earlier steps built carries it: a branch's result is scratch memory of the
+  instance, state inside a branch (recurrences, delay lines, random draws) is instance
+  memory, and in a voice both are the voice's. The step lifted the refusal and added the
+  corpus. `pause` and `pull` are `if_`.
+  - So `lfnoise0`, `lfnoise1` and `lfnoise3` take an argument for their channel count
+    (delay writes and random draws in a branch taken when any channel's phase wraps).
+  - A `for_` count is still a number, not a size.
+- **`spectralChain` over a symbolic channel count.**
+  - The two rings, the FFT buffer and the frame are each one run of `chans * fftSize` in
+    the instance (channel `c` at `c * fftSize`), allocated in `allocArgs`; `init` clears
+    the rings. The fixed form keeps a ring per channel behind a pointer array.
+  - The per-channel work (ring write and read, windowing, the transforms, overlap-add)
+    is loops to the count.
+  - The frame is a signal of `[chans, 2, fftSize / 2]`, a symbolic size, so the body's
+    loops are the general ones and `specRe`, `specMag`, `specPolar` and the rest are the
+    axis operations of step 6.
+- **Three faults in fixed code** turned up against the new corpus and are fixed:
+  - **`spectralChain` inside a voicer kept one chain's state for all voices:** every
+    voice wrote the same rings and advanced the same positions, so the result was wrong
+    with more than one voice running. Each voice now has its own rings and positions
+    (members of `VoiceState`; the FFT setup, window, FFT buffer and frame stay shared),
+    and a new note starts with empty rings. `run_dim_bodies_test.sh` compares a chain in
+    each voice with one chain over the voicer's output, which fails if state is shared.
+  - `for_` in a voice laid out as per-voice structs did not compile as C++ (the note
+    reset treated the count, which has no channels, as an array).
+  - A branch or loop body in the root graph that reads the voicer's output did not
+    compile as C++ when the voices are flat (the output, kept in the instance for the
+    branch, was referred to without an index).
+- **Speed** against the same def with the sizes written in. Time per sample for the whole
+  def, ns, general / fixed, best of 3:
+
+  | chans | 1 | 2 | 4 | 8 | 13 |
+  |---|---|---|---|---|---|
+  | `if_` between two gains | 6.1 / 1.4 | 6.1 / 2.5 | 6.3 / 2.7 | 7.3 / 3.0 | 9.1 / 4.0 |
+  | `if_`, a lowpass in one branch | 8.4 / 2.9 | 8.5 / 4.9 | 9.2 / 6.2 | 13.0 / 10.6 | 21.0 / 19.4 |
+  | `switch` of three | 6.5 / 2.4 | 7.0 / 3.5 | 6.9 / 3.3 | 8.4 / 4.5 | 11.4 / 7.0 |
+  | `pause` of a sine | 4.3 / 2.5 | 4.5 / 4.1 | 4.6 / 4.2 | 5.9 / 6.3 | 9.4 / 10.7 |
+  | `lfnoise0` | 2.3 / 1.2 | 3.0 / 2.2 | 6.1 / 2.6 | 9.7 / 3.5 | 13.7 / 5.4 |
+  | `lfnoise1` | 2.4 / 1.3 | 2.9 / 2.2 | 6.2 / 2.6 | 9.4 / 4.8 | 14.4 / 5.5 |
+  | spectral gain, 256 / 64 | 12.4 / 8.2 | 18.3 / 14.9 | 30.6 / 27.1 | 54.6 / 54.1 | 85.1 / 85.4 |
+  | spectral polar, 256 / 64 | 23.9 / 18.9 | 42.3 / 38.8 | 81.4 / 76.5 | 157.3 / 153.1 | 256.4 / 255.2 |
+  | `if_` in a voice of `chans`, 8 voices | 16.1 / 13.0 | 22.4 / 14.5 | 31.0 / 16.6 | 51.6 / 20.2 | 75.3 / 27.3 |
+
+  - **Spectral chains** are level with fixed code from 4 channels; below that the 3 to 4
+    ns is the ports through block buffers.
+  - **Control flow** costs 3 to 5 ns over fixed code whatever the count, and less where
+    the branch does real work (the lowpass, `pause`). It is the ports through block
+    buffers and the branch results through scratch memory; see step 9.
+  - **`lfnoise0/1`** are 2.5 times slower at 8 and more channels: the phase and held
+    values are one-sample state through memory (step 9's first item), in a branch too.
+  - **In a voice of `chans` channels** the gap is step 7's voices by channels.
+- **Tests:** `integration-tests/scripts/dim_flow_corpus.x`, 50 defs: `if_` (nested, two
+  in one graph, with state in a branch, over a matrix, with branches of different
+  widths, over a voicer's output), `switch`, `for_`, `pause`, `pull`, the `lfnoise`
+  family, the same inside voices with the voice count a number or an argument, and
+  spectral chains (identity, gains, polar, bin masks, a branch in the body, over a
+  voicer's output, inside a voice). The tests and gates in it change several times in
+  the fifth of a second the comparison runs. `run_dim_bodies_test.sh` compares each
+  with the same def with the numbers written in at six size pairs, lengths of 1
+  included.
+
 ## The ugen library (not a step of this order)
 
 The library of precompiled ugens (math operators, `common_ugens.x`, `filters.x`, the
@@ -771,9 +842,9 @@ wrappers call. That needs, in `graphdef.x`:
 - the output shape of each ugen by rule from the manifest;
 - the operators mapped to the math-operator defs the same way.
 
-What does not fit a compiled def directly: ugens the general body does not compile yet
-(reductions, axis operations, control flow: steps 6 and 8), ugens whose node count depends
-on a size (`pink(n)` as written), and compile-time arguments (an interpolation kind, a
+What does not fit a compiled def directly: ugens that read buffers or sample banks (not
+compiled for a symbolic size), ugens whose node count depends
+on a size (`pink(n)` as written; to be rewritten over a matrix), and compile-time arguments (an interpolation kind, a
 maximum delay time), which become a def per choice or init-time inputs.
 
 Suggested place: after step 6, since reductions unblock a large share of the library; it
@@ -825,6 +896,11 @@ Each is a change to how a region of the general body is generated, not to what i
   power of two. Candidates: one loop over `voices * chans` with the voice index kept
   beside the channel index (no division), per-voice state in one block per member
   instead of a pointer per voice, or vectors across four voices of one channel.
+- **Control flow and spectral chains.** A branch's result goes through scratch memory
+  and the ports through block buffers (3 to 5 ns a sample on a def that does little
+  else). A spectral body's loops over the frame are serial, with a division in the
+  index of the axis operations (`specMag` and the like); fixed code has the same serial
+  loops with constant strides. Both could run as vectors over the frame.
 - **Size fields in a voiced def's `process`** are read through `p` (the voice arrays are
   passed as parameters to avoid reloads after vector stores; the `nd` fields are not yet).
 

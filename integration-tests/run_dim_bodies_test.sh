@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # The general body of a def with instantiation arguments against the same
 # def with the sizes written in (devplans/DYNAMIC_DIMS_DESIGN.md, steps 3,
-# 4, 6 and 7).
+# 4, 6, 7 and 8).
 #
-# Three corpora: synthc_dump/dims.x (elementwise defs, state, reductions and
+# Four corpora: synthc_dump/dims.x (elementwise defs, state, reductions and
 # the operations along an axis, with their analysis dump as a golden),
 # scripts/dim_axes_corpus.x (every operation along an axis, along every
 # axis of four input shapes), and scripts/dim_voices_corpus.x (voicers
-# whose voice count, channel count or both are arguments; step 7).
+# whose voice count, channel count or both are arguments; step 7), and
+# scripts/dim_flow_corpus.x (control flow and spectralChain, in a root
+# graph and in a voice; step 8).
 #
 # For each argument tuple, every def of a corpus that the general body
 # compiles is built twice: its general body with the tuple as its default
@@ -19,7 +21,8 @@
 #   bash integration-tests/run_dim_bodies_test.sh
 #   DIM_BODIES_ARGS="5 3,7" checks other tuples of dims.x;
 #   DIM_AXES_ARGS="3,2" of the axis corpus ("" skips it);
-#   DIM_VOICES_ARGS="4,2" of the voices corpus (voices,chans).
+#   DIM_VOICES_ARGS="4,2" of the voices corpus (voices,chans);
+#   DIM_FLOW_ARGS="2,4" of the flow corpus (chans,voices).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${TZPL_BUILD_DIR:-$ROOT/build}/app/tzpl_app"
@@ -56,12 +59,25 @@ corpus() {
         n="$(echo "$res" | grep -c '^PASS ' || true)"
         r="$(echo "$res" | grep -c '^REFUSED ' || true)"
         [ $((n + r)) -ge "$MIN" ] || { echo "FAIL [$tag $a] expected at least $MIN general bodies, got $n and $r refused"; FAILED=1; }
+        # CROSS="x=y ...": def x must also give the samples of def y (the fixed build of y)
+        for pair in ${CROSS:-}; do
+            x="${pair%=*}"; y="${pair#*=}"
+            for side in compilesym compile; do
+                rm -rf "$WORK/cross"; mkdir -p "$WORK/cross/a/dylib" "$WORK/cross/b/dylib"
+                f="$(ls "$WORK/$side"/dylib/corpus_"$x"_synth_r* | head -1)"
+                cp "$f" "$WORK/cross/a/dylib/"
+                cp "$(ls "$WORK"/compile/dylib/corpus_"$y"_synth_r* | head -1)" "$WORK/cross/b/dylib/$(basename "$f")"
+                TZPL_RNG_SEED=0x5eed "$DRV" "$WORK/cross/a" "$WORK/cross/b" > /dev/null \
+                    || { echo "FAIL [$tag $a] $x ($side) does not match $y"; FAILED=1; }
+            done
+        done
     done
 }
 
-corpus dims "$ROOT/integration-tests/synthc_dump/dims.x" 47 ${DIM_BODIES_ARGS:-1 2 3 5 6 12 13 3,7 4,6}
+corpus dims "$ROOT/integration-tests/synthc_dump/dims.x" 50 ${DIM_BODIES_ARGS:-1 2 3 5 6 12 13 3,7 4,6}
 corpus axes "$ROOT/integration-tests/scripts/dim_axes_corpus.x" 224 ${DIM_AXES_ARGS-3,2 1,3 2,5 4,4}
 corpus voices "$ROOT/integration-tests/scripts/dim_voices_corpus.x" 32 ${DIM_VOICES_ARGS-4,2 1,1 3,3 6,5 2,7 13,4}
+CROSS="vvSpec=vvSpecOut" corpus flow "$ROOT/integration-tests/scripts/dim_flow_corpus.x" 50 ${DIM_FLOW_ARGS-2,4 1,1 3,3 5,2 6,5 4,13}
 
 if [ "$FAILED" -eq 0 ]; then echo "dim bodies test: PASS"; else echo "dim bodies test: FAIL"; fi
 exit "$FAILED"

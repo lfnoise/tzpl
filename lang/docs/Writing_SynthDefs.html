@@ -1869,8 +1869,9 @@ poly defSynth(<span class="hl-str">"poly"</span>) <span class="hl-kw">await</spa
 newNode(<span class="hl-str">"poly"</span>, 100, [<span class="hl-str">"voices"</span>: 32, <span class="hl-str">"chans"</span>: 5]);</code></pre>
 
             <p>Every count then runs the general form. Control flow (<code>if_</code>,
-            <code>pause</code>) inside a voice whose channel count is an argument is not
-            compiled yet.</p>
+            <code>switch</code>, <code>for_</code>, <code>pause</code>) and
+            <code>spectralChain</code> work over such counts too, in a voice or outside
+            one.</p>
 
             <p>When defs are exported as static plugins for a platform with no compiler,
             every voiced def that allows it is built this way, <code>defSynth</code> ones

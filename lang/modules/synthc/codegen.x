@@ -411,6 +411,9 @@ fn _varRef(ctx Ctx, n NIdx, cel String) String {
 		if (ctx _isInstVar(n) && isVoice) {
 			return s $ _flatVoiceIdx(ctx, C, cel);
 		} else if (ctx _isInstVar(n)) {
+			-- the voicer's output kept in the instance (a branch or a loop
+			-- body reads it): one element a voice and channel, like the temp
+			if (C > 1 && C == `cgFlatTrip) { return "%^[%^]" fmt(s, cel); }
 			if (`cgFlatChanShift == 0) { return s; }
 			let m = (C == `cgLoopChans) ? `cgFlatChanMask : C - 1;
 			return "%^[%^ & %^]" fmt(s, cel, m);
@@ -694,7 +697,8 @@ fn _inlineExpr(ctx Ctx, n NIdx, cel String) String {
 				? _noteParamSimd(ctx.typ[n], ctx _nchV(n), psn, cel)
 				: _noteParamFlatScalar(ctx, n, psn, cel));
 		-- The packed FFT frame buffer the body reads/writes each sample.
-		spectralFrameK(_): "p->spec%^_frame[%^]" fmt(ctx _frameChainSerial(n), cel);
+		spectralFrameK(_): `cgSymLoop ? ctx _symRef(n, "p->spec%^_frame" fmt(ctx _frameChainSerial(n)), cel)
+			: "p->spec%^_frame[%^]" fmt(ctx _frameChainSerial(n), cel);
 		-- An input port's gathered value (controls included). In SIMD a
 		-- width-matched port is a vector load, a mono one splats.
 		inletK(_, sn, _): {
@@ -2618,6 +2622,9 @@ fn _symKindOK(k NodeKind) Bool = match (k) {
 	delayInitK(_, _): true; delayFixReadK(_, _): true; delayVarReadK(_, _): true; delayWriteK(_): true; maxDelayK(_): true;
 	urandK(_): true; birandK(_): true; rand64K(_): true;
 	voicerK(_): true;    -- its count (see "Run-time voice count")
+	-- control flow: the node is a block around its branches' own loops
+	ifK: true; switchK(_): true; forK: true; phiK(_): true; varK(_): true;
+	spectralChainK(_, _): true; spectralFrameK(_): true;
 	_: false;
 };
 -- Reductions and the operations along an axis (_genVecSym).
@@ -3132,7 +3139,18 @@ fn _frameChainSerial(ctx Ctx, frameNode NIdx) Int {
 	c == NONE ? NONE : ctx.serial[c]
 }
 
+-- A chain in a voice: each voice has its own rings and positions (members
+-- of VoiceState); the FFT setup, the window, and the FFT buffer and frame
+-- (scratch within a hop) are the instance's.
+fn _specInVoice(ctx Ctx, sc NIdx) Bool = !`cgFlatVoice && ctx _isVoiceGraphDeep(ctx.graphOf[sc]);
+-- Its rings as one run each of channels x fftSize: a chain in a voice, or
+-- over a channel count that depends on an argument.
+fn _specBlock(ctx Ctx, sc NIdx) Bool = ctx.chans[sc] isSymbolic || ctx _specInVoice(sc);
+-- The members a voice has of its own.
+fn _specVoiceMembers() [String] = ["inbuf", "outbuf", "wrpos", "rdpos", "hopcount"];
+
 fn _genSpectral(ctx Ctx, root NIdx, fft Int, hop Int) String {
+	if (ctx _specBlock(root)) { return ctx _genSpectralSym(root, fft, hop); }
 	let cs = ctx.serial[root];
 	let ic = ctx _nchV(root);           -- input/output channel count
 	let mask = fft - 1;
@@ -3180,6 +3198,72 @@ fn _genSpectral(ctx Ctx, root NIdx, fft Int, hop Int) String {
 	s = s $ t2 $ "}\n";
 	s = s $ t1 $ "}\n";
 	s = s $ t $ "}\n";
+	s
+}
+
+-- The same over a channel count that depends on an argument, or in a voice:
+-- the rings are each one run of count x fftSize (channel c at c * fftSize),
+-- and the per-channel work is a loop.
+fn _genSpectralSym(ctx Ctx, root NIdx, fft Int, hop Int) String {
+	let cs = ctx.serial[root];
+	let C = ctx _csz(root);
+	let mask = fft - 1;
+	let bg = ctx.graphOf[ctx.subs[root][0]];
+	let cur = `cgIndent;
+	let t = _tabs(cur); let t1 = _tabs(cur + 1); let t2 = _tabs(cur + 2); let t3 = _tabs(cur + 3);
+	var s = t $ "// SpectralChain: write input to ring buffer, read the overlap-add output\n";
+	s = s $ t $ "for (usize i = 0; i < (usize)%^; ++i) {\n" fmt(C);
+	{
+		var `cgSimdW Int = 0;
+		s = s $ t1 $ "p->spec%^_inbuf[i * %^ + p->spec%^_wrpos] = %^;\n" fmt(cs, fft, cs, genExpr(ctx, ctx.ins[root][0], "i"));
+		s = s $ t1 $ "%^ = p->spec%^_outbuf[i * %^ + p->spec%^_rdpos];\n" fmt(_varRef(ctx, root, "i"), cs, fft, cs);
+	}
+	s = s $ t1 $ "p->spec%^_outbuf[i * %^ + p->spec%^_rdpos] = 0.f;\n" fmt(cs, fft, cs);
+	s = s $ t $ "}\n";
+	s = s $ t $ "p->spec%^_wrpos = (p->spec%^_wrpos + 1) & %^;\n" fmt(cs, cs, mask);
+	s = s $ t $ "p->spec%^_rdpos = (p->spec%^_rdpos + 1) & %^;\n" fmt(cs, cs, mask);
+	s = s $ t $ "if (++p->spec%^_hopcount >= %^) {\n" fmt(cs, hop);
+	s = s $ t1 $ "p->spec%^_hopcount = 0;\n" fmt(cs);
+	s = s $ t1 $ "for (int ch = 0; ch < %^; ++ch) {\n" fmt(C);
+	s = s $ t2 $ "for (int k = 0; k < %^; ++k) {\n" fmt(fft);
+	s = s $ t3 $ "int idx = (p->spec%^_wrpos + k) & %^;\n" fmt(cs, mask);
+	s = s $ t3 $ "p->spec%^_fftbuf[ch * %^ + k] = p->spec%^_inbuf[ch * %^ + idx] * p->spec%^_window[k];\n" fmt(cs, fft, cs, fft, cs);
+	s = s $ t2 $ "}\n";
+	s = s $ t2 $ "tzpl_fft_forward(p->spec%^_fftsetup, p->spec%^_fftbuf + ch * %^, p->spec%^_frame + ch * %^);\n" fmt(cs, cs, fft, cs, fft);
+	s = s $ t1 $ "}\n";
+	s = s $ t1 $ "// spectral subgraph\n";
+	s = s $ _genSpectralBody(ctx, bg, cur + 1);
+	s = s $ t1 $ "for (int ch = 0; ch < %^; ++ch) {\n" fmt(C);
+	s = s $ t2 $ "tzpl_fft_inverse(p->spec%^_fftsetup, p->spec%^_fftbuf + ch * %^, p->spec%^_frame + ch * %^);\n" fmt(cs, cs, fft, cs, fft);
+	s = s $ t2 $ "for (int k = 0; k < %^; ++k) {\n" fmt(fft);
+	s = s $ t3 $ "int idx = (p->spec%^_wrpos + k) & %^;\n" fmt(cs, mask);
+	s = s $ t3 $ "p->spec%^_outbuf[ch * %^ + idx] += p->spec%^_frame[ch * %^ + k] * (p->spec%^_window[k] * %^f);\n" fmt(cs, fft, cs, fft, cs, _olaGainLiteral(hop, fft));
+	s = s $ t2 $ "}\n";
+	s = s $ t1 $ "}\n";
+	s = s $ t $ "}\n";
+	if (ctx _specInVoice(root)) {
+		for (m : _specVoiceMembers()) { s = s replace("p->spec%^_%^" fmt(cs, m), "vs.spec%^_%^" fmt(cs, m)); }
+	}
+	s
+}
+
+-- A voice's members for the chains in its body (inside struct VoiceState).
+fn _genVoiceSpectralDecls(ctx Ctx) String {
+	var s = "";
+	for (sc : ctx _spectralChains) {
+		if (!(ctx _specInVoice(sc))) { continue; }
+		let cs = ctx.serial[sc];
+		match (ctx.kind[sc]) {
+			spectralChainK(fft, _): {
+				for (m : ["inbuf", "outbuf"]) {
+					s = s $ "\t\tf32* spec%^_%^; // %^ x %^\n" fmt(cs, m, ctx.chans[sc] toString, fft);
+					if (ctx.chans[sc] isSymbolic) { _symAllocVoice("spec%^_%^" fmt(cs, m), "(size_t)%^ * %^" fmt(fft, ctx _csz(sc))); }
+				}
+				s = s $ "\t\tint spec%^_wrpos, spec%^_rdpos, spec%^_hopcount;\n" fmt(cs, cs, cs);
+			}
+			_: {}
+		}
+	}
 	s
 }
 
@@ -3348,6 +3432,10 @@ fn genTree(ctx Ctx, treeIdx Int, cel String) String {
 			-- which the chain inverse-transforms after the body.
 			match (ctx.kind[target]) {
 				spectralChainK(_, _): {
+					if (`cgSymLoop && `cgSimdW > 0) {
+						return _tabs(`cgIndent) $ "*(%^*)&p->spec%^_fftbuf[%^] = %^;\n"
+							fmt(_simdType(FLOAT32, `cgSimdW), ctx.serial[target], cel, genExpr(ctx, ctx.ins[root][0], cel));
+					}
 					return _tabs(`cgIndent) $ "p->spec%^_fftbuf[%^] = %^;\n"
 						fmt(ctx.serial[target], cel, genExpr(ctx, ctx.ins[root][0], cel));
 				}
@@ -4247,15 +4335,28 @@ fn genSpectralDecls(ctx Ctx) String {
 	var s = "";
 	for (sc : ctx _spectralChains) {
 		let cs = ctx.serial[sc];
-		let ic = ctx _nchV(sc);
+		let ic = ctx.chans[sc] isSymbolic ? 0 : ctx _nchV(sc);
 		match (ctx.kind[sc]) {
 			spectralChainK(fft, hop): {
 				s = s $ "\t// SpectralChain %^ (fftSize=%^, hopSize=%^)\n" fmt(cs, fft, hop);
 				s = s $ "\tJscsFFTSetup* spec%^_fftsetup;\n" fmt(cs);
+				let inV = ctx _specInVoice(sc);
+				if (ctx.chans[sc] isSymbolic) {
+					-- each a run of channels x fftSize, made with the node
+					-- (a voice has its own rings: VoiceState)
+					for (m : inV ? ["fftbuf", "frame"] : ["inbuf", "outbuf", "fftbuf", "frame"]) {
+						s = s $ "\tf32* spec%^_%^;\n" fmt(cs, m);
+						_symAlloc("spec%^_%^" fmt(cs, m), "(size_t)%^ * %^" fmt(fft, ctx _csz(sc)));
+					}
+				} else {
+				if (!inV) {
 				s = s $ "\tf32* spec%^_inbuf[%^];\n" fmt(cs, ic);
 				s = s $ "\tf32* spec%^_outbuf[%^];\n" fmt(cs, ic);
+				}
 				s = s $ "\tf32 spec%^_fftbuf[%^];\n" fmt(cs, ic * fft);
 				s = s $ "\tf32 spec%^_frame[%^];\n" fmt(cs, ic * fft);
+				}
+				if (inV) { s = s $ "\tf32 spec%^_window[%^];\n" fmt(cs, fft); continue; }
 				s = s $ "\tf32 spec%^_window[%^];\n" fmt(cs, fft);
 				s = s $ "\tint spec%^_wrpos;\n" fmt(cs);
 				s = s $ "\tint spec%^_rdpos;\n" fmt(cs);
@@ -4334,6 +4435,7 @@ fn genVoicerDecls(ctx Ctx) String {
 				}
 			}
 			s = s $ ctx _genVoiceDelayDeclsAoS;
+			s = s $ ctx _genVoiceSpectralDecls;
 			for (lu : ctx _bankLookupNodes) {
 				if (ctx _isVoiceGraphDeep(ctx.graphOf[lu])) {
 					let u = ctx.serial[lu];
@@ -5098,7 +5200,8 @@ fn genVoicerNoteFuns(ctx Ctx, name String) String {
 			for (t : lp.trees) {
 				let root = ctx.trees[t].root;
 				if (ctx _isVoiceGraphDeep(ctx.graphOf[root]) && ctx _isInstVar(root) && ctx.nrate[root] != Rate.init) {
-					if (ctx.chans[root] == 1) {
+					-- (as the member is declared: a `for_` count has no channels and is one value)
+					if (!_multiD(ctx.chans[root])) {
 						s = s $ "\tp->voice_state[vi].v%^ = 0;\n" fmt(ctx.serial[root]);
 					} else {
 						s = s $ "\tfor (int c = 0; c < %^; ++c) p->voice_state[vi].v%^[c] = 0;\n"
@@ -5193,6 +5296,18 @@ fn genVoicerNoteFuns(ctx Ctx, name String) String {
 						}
 					}
 				}
+			}
+		}
+		-- a new note starts with empty spectral rings (the hop phase runs on)
+		for (sc : ctx _spectralChains) {
+			if (!(ctx _specInVoice(sc))) { continue; }
+			match (ctx.kind[sc]) {
+				spectralChainK(fft, _): {
+					for (m : ["inbuf", "outbuf"]) {
+						s = s $ "\tmemset(p->voice_state[vi].spec%^_%^, 0, sizeof(f32) * %^ * (size_t)%^);\n" fmt(ctx.serial[sc], m, fft, ctx _csz(sc));
+					}
+				}
+				_: {}
 			}
 		}
 		for (g : ctx _rngGraphs) {
@@ -5345,11 +5460,31 @@ fn genSpectralAlloc(ctx Ctx) String {
 	var s = "";
 	for (sc : ctx _spectralChains) {
 		let cs = ctx.serial[sc];
-		let ic = ctx _nchV(sc);
+		let ic = ctx.chans[sc] isSymbolic ? 0 : ctx _nchV(sc);
 		match (ctx.kind[sc]) {
 			spectralChainK(fft, _): {
 				s = s $ "\t// SpectralChain %^ alloc\n" fmt(cs);
 				s = s $ "\tp->spec%^_fftsetup = tzpl_fft_create(%^);\n" fmt(cs, fft);
+				if (ctx _specInVoice(sc)) {
+					-- a voice's rings: its own memory when their size depends
+					-- on an argument (cleared with the voice's state), else
+					-- made here
+					if (!(ctx.chans[sc] isSymbolic)) {
+						s = s $ "\tfor (int v = 0; v < %^; ++v) {\n" fmt(_va(ctx _voicerMaxVoices(ctx _voicerNodes[0]), 1));
+						for (m : ["inbuf", "outbuf"]) {
+							s = s $ "\t\tp->voice_state[v].spec%^_%^ = (f32*)calloc(%^, sizeof(f32));\n" fmt(cs, m, fft * ic);
+						}
+						s = s $ "\t}\n";
+					}
+					s = s $ "\ttzpl_window_sqrt_hann(p->spec%^_window, %^);\n" fmt(cs, fft);
+					continue;
+				}
+				if (ctx.chans[sc] isSymbolic) {
+					-- the rings are the node's memory: cleared here
+					for (m : ["inbuf", "outbuf"]) {
+						s = s $ "\tmemset(p->spec%^_%^, 0, sizeof(f32) * %^ * (size_t)%^);\n" fmt(cs, m, fft, ctx _csz(sc));
+					}
+				}
 				var c = 0;
 				while (c < ic) {
 					s = s $ "\tp->spec%^_inbuf[%^] = (f32*)calloc(%^, sizeof(f32));\n" fmt(cs, c, fft);
@@ -5372,9 +5507,19 @@ fn genSpectralFree(ctx Ctx) String {
 	var s = "";
 	for (sc : ctx _spectralChains) {
 		let cs = ctx.serial[sc];
-		let ic = ctx _nchV(sc);
+		let ic = ctx.chans[sc] isSymbolic ? 0 : ctx _nchV(sc);
 		s = s $ "\t// SpectralChain %^ dealloc\n" fmt(cs);
 		s = s $ "\ttzpl_fft_destroy(p->spec%^_fftsetup);\n" fmt(cs);
+		if (ctx _specInVoice(sc)) {
+			if (!(ctx.chans[sc] isSymbolic)) {
+				s = s $ "\tfor (int v = 0; v < %^; ++v) {\n" fmt(_va(ctx _voicerMaxVoices(ctx _voicerNodes[0]), 1));
+				for (m : ["inbuf", "outbuf"]) {
+					s = s $ "\t\tfree(p->voice_state[v].spec%^_%^); p->voice_state[v].spec%^_%^ = nullptr;\n" fmt(cs, m, cs, m);
+				}
+				s = s $ "\t}\n";
+			}
+			continue;
+		}
 		var c = 0;
 		while (c < ic) {
 			s = s $ "\tfree(p->spec%^_inbuf[%^]);\n" fmt(cs, c);
