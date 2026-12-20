@@ -777,15 +777,18 @@ broadcasts defSynth(<span class="hl-str">"broadcasts"</span>) <span class="hl-kw
                 <tr><td>&pi;-scaled trig</td><td><code>sinpi</code>, <code>cospi</code>, <code>tanpi</code> &mdash; <code>sinpi(x) = sin(&pi;x)</code>; cheaper and exact at integer arguments</td></tr>
                 <tr><td>Special</td><td><code>lgamma</code>, <code>tgamma</code>, <code>erf</code>, <code>erfc</code></td></tr>
                 <tr><td>Bit counting</td><td><code>clz</code>, <code>ctz</code>, <code>clo</code>, <code>cto</code>, <code>popCount</code>, <code>bitWidth</code>, <code>hasSingleBit</code></td></tr>
-                <tr><td>Bit shaping</td><td><code>rotr</code>, <code>rtol</code> (rotate left), <code>bitCeil</code>, <code>bitFloor</code></td></tr>
+                <tr><td>Bit shaping</td><td><code>bitCeil</code>, <code>bitFloor</code> &mdash; the nearest power of two at or above, at or below</td></tr>
             </table>
 
             <h3>Binary operators</h3>
             <table>
                 <tr><th>Group</th><th>Operations</th></tr>
                 <tr><td>Arithmetic</td><td><code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>//</code> (integer divide) <code>%</code> (mod)</td></tr>
-                <tr><td>Bitwise</td><td><code>&amp;</code> <code>|</code> <code>^</code> <code>&lt;&lt;</code> <code>&gt;&gt;</code> <code>&gt;&gt;&gt;</code> (unsigned shift right)</td></tr>
-                <tr><td>Named math</td><td><code>min</code>, <code>max</code>, <code>pow</code>, <code>atan2</code>, <code>hypot</code>, <code>copysign</code></td></tr>
+                <tr><td>Bitwise</td><td><code>&amp;</code> <code>|</code> <code>^</code> <code>&lt;&lt;</code> <code>&gt;&gt;</code> <code>&gt;&gt;&gt;</code> (unsigned shift right), <code>rotl</code>, <code>rotr</code> &mdash; <code>a rotl(b)</code> rotates the bits of <code>a</code> by <code>b</code> places</td></tr>
+                <tr><td>Integer</td><td><code>gcd</code>, <code>lcm</code></td></tr>
+                <tr><td>Named math</td><td><code>min</code>, <code>max</code>, <code>pow</code>, <code>atan2</code>, <code>hypot</code>, <code>copysign</code>,
+                    <code>bend</code> (<code>x bend(b)</code> bounces <code>x</code> back and forth between 0 and <code>b</code>),
+                    <code>cmp</code> (&minus;1, 0 or 1 as the first is less than, equal to or greater than the second)</td></tr>
                 <tr><td>Pipeline aliases</td><td><code>add</code>, <code>sub</code>, <code>mul</code>, <code>div</code>, <code>mod</code> &mdash; the arithmetic operators as named
                     functions, for space-pipeline style: <code>x mul(<span class="hl-num">0.5</span>) add(<span class="hl-num">1</span>)</code></td></tr>
             </table>
@@ -1108,7 +1111,7 @@ freqs fsinosc * (amps reshape([<span class="hl-num">4</span>, <span class="hl-nu
             <table>
                 <tr><th>Function</th><th>Description</th></tr>
                 <tr><td><code>delayVar()</code></td><td>Declare a delay line. Its length is inferred from the largest fixed read index.</td></tr>
-                <tr><td><code>delayVar(maxDelay)</code></td><td>Declare a delay line sized for variable reads: <code>maxDelay</code> is the maximum delay <em>in samples</em> (an <code>AsSignal</code>; usually <code>maxSeconds * fs()</code>).</td></tr>
+                <tr><td><code>delayVar(maxDelay)</code></td><td>Declare a delay line sized for variable reads: <code>maxDelay</code> is the maximum delay <em>in samples</em> (an <code>AsSignal</code>; usually <code>maxSeconds * fs()</code>). The line is sized once, when the node is made. If <code>maxDelay</code> depends on a control, it is sized for the most the control's range allows; if it depends on a signal with no known range, the def is refused: <code>clip</code> the signal, or give the maximum separately.</td></tr>
                 <tr><td><code>d &lt;- x</code> &nbsp;/&nbsp; <code>x -&gt; d</code> &nbsp;/&nbsp; <code>d write(x)</code></td><td>Write <code>x</code> into the line (once per sample). Returns <code>x</code>, so a write can sit inside an expression. Each delay has exactly one writer.</td></tr>
                 <tr><td><code>d read(n)</code> &nbsp;/&nbsp; <code>d at(n)</code> &nbsp;/&nbsp; <code>d(n)</code></td><td>Read the value written <code>n</code> samples ago (fixed integer <code>n</code>). <code>d(1)</code> is the previous sample's write &mdash; a unit delay. <code>d(0)</code> (or <code>d()</code>) reads the value written <em>this</em> sample.</td></tr>
                 <tr><td><code>d vread(index, interp = Interpolation.cubic)</code> &nbsp;/&nbsp; <code>d(indexSignal)</code></td><td>Variable (modulated) read at a signal-valued delay in samples, with interpolation. Requires <code>delayVar(maxDelay)</code>.</td></tr>
@@ -1250,8 +1253,8 @@ n stop;</code></pre>
                 <tr><th>Function</th><th>Description</th></tr>
                 <tr><td><code>bufferVar()</code></td><td>Declare a buffer slot. Slots are numbered in declaration order: the first <code>bufferVar()</code> is <code>bufID</code> 0, the next is 1, &hellip;</td></tr>
                 <tr><td><code>b read(index, chans = 1, startChan = 0)</code></td><td>Read <code>chans</code> channels starting at channel <code>startChan</code>, at fixed integer frame <code>index</code>.</td></tr>
-                <tr><td><code>b vread(index, interp = Interpolation.cubic, chans = 1, startChan = 0)</code></td><td>Interpolated read at a signal-valued frame index &mdash; the basis of sample playback and wavetable oscillators.</td></tr>
-                <tr><td><code>b write(value, index, chans = 0, startChan = 0)</code> &nbsp;/&nbsp; <code>value write(b, index, ...)</code></td><td>Write <code>value</code> at frame <code>index</code> (for recording / live-buffer effects).</td></tr>
+                <tr><td><code>b vread(index, interp = Interpolation.cubic, chans = 1, startChan = 0)</code></td><td>Interpolated read at a signal-valued frame index &mdash; the basis of sample playback and wavetable oscillators. Each channel of <code>index</code> is a read position of its own. With <code>chans</code> above 1 the index broadcasts against the buffer's channels: one position reads <code>chans</code> channels, <code>chans</code> positions read one channel each, and an <code>[n, 1]</code> index gives <code>[n, chans]</code>. <code>chans</code> may be an <code>arg</code>.</td></tr>
+                <tr><td><code>b write(value, index, chans = 0, startChan = 0)</code> &nbsp;/&nbsp; <code>value write(b, index, ...)</code></td><td>Write <code>value</code> at frame <code>index</code> (for recording / live-buffer effects). The result is the value written, as it is for a delay write.</td></tr>
                 <tr><td><code>b length</code></td><td>The buffer's content length in frames, as an init-rate signal.</td></tr>
             </table>
 
@@ -1307,7 +1310,7 @@ loadBuffer(<span class="hl-num">100</span>, <span class="hl-num">0</span>, <span
             <table>
                 <tr><th>Function</th><th>Description</th></tr>
                 <tr><td><code>sampleBankVar()</code></td><td>Declare a bank slot. Slots are numbered in declaration order (<code>bankID</code> 0, 1, &hellip;).</td></tr>
-                <tr><td><code>bank lookup(pitch, velocity)</code></td><td>Resolve (pitch, velocity) to one sample, once per note-on. Returns a <code>BankSample</code>.</td></tr>
+                <tr><td><code>bank lookup(pitch, velocity)</code></td><td>Resolve (pitch, velocity) to one sample, once per note-on. Returns a <code>BankSample</code>. With several channels of pitch or velocity each channel is a lookup of its own, and what is read from the result has a channel for each.</td></tr>
                 <tr><td><code>h read(index, chans = 1, startChan = 0)</code></td><td>Fixed-index read of the resolved sample.</td></tr>
                 <tr><td><code>h vread(index, interp = Interpolation.cubic, chans = 1, startChan = 0)</code></td><td>Interpolated read of the resolved sample &mdash; the sample-playback primitive.</td></tr>
                 <tr><td><code>h rootKey</code></td><td>The resolved sample's root key (MIDI note of unshifted playback).</td></tr>
@@ -1930,7 +1933,6 @@ newNode(<span class="hl-str">"poly"</span>, 100, [<span class="hl-str">"voices"<
             <table>
                 <tr><th>Function</th><th>Description</th></tr>
                 <tr><td><code>divz(numer, denom, otherwise)</code></td><td>Safe division: <code>otherwise</code> where <code>denom == 0</code>.</td></tr>
-                <tr><td><code>sign(x)</code> / <code>cmp(a, b)</code></td><td>-1/0/+1 sign of <code>x</code>; sign of <code>a - b</code>.</td></tr>
                 <tr><td><code>ustep(x)</code></td><td>Unit step: 1 where <code>x &gt; 0</code>, else 0.</td></tr>
                 <tr><td><code>cmpl(x)</code></td><td>Complement, <code>1 - x</code>.</td></tr>
                 <tr><td><code>frac(x)</code></td><td>Fractional part, <code>x - floor(x)</code> &mdash; also the unipolar wrap.</td></tr>

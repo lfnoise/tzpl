@@ -15,9 +15,8 @@ state (delays, recurrences, random draws), reductions and the operations along a
 around it specialised bodies for listed sizes, static plugin export, and graph defs that
 pass arguments through and size their inner nodes by arithmetic on them; voicers whose
 voice count, channel count or both are arguments; and control flow and `spectralChain`
-over such sizes, in a voice too. `stride` along a symbolic length, buffer and sample bank
-reads, and a note parameter of a symbolic number of columns are still refused for a size
-that depends on an argument. What is left is step 9 (performance) and the ugen library.
+over such sizes, in a voice too. `stride`, and buffer and sample bank reads, followed
+on 2026-12-20. A note parameter of a symbolic number of columns is still refused. What is left is step 9 (performance) and the ugen library.
 Everything still open, here and in the two earlier documents, is listed in
 `DYNAMIC_OPEN_ITEMS.md`.
 Second version. The first proposed inferring dimensions
@@ -78,7 +77,7 @@ two `Dim`s are the same size at every instantiation exactly when they are the sa
 
 | | |
 |---|---|
-| Atom | An argument (`arg`), or a least common multiple that could not be reduced (`lcm(chans, 2)`, below) |
+| Atom | An argument (`arg`), a least common multiple that could not be reduced (`lcm(chans, 2)`, below), or a quotient rounded up (`ceilDiv(chans, 2)`) |
 | Term | A rational coefficient and a sorted list of atoms |
 | `Dim` | A sorted list of terms. A plain number is a `Dim` with one term and no atoms |
 
@@ -120,7 +119,7 @@ Every shape rule in `types.x` is arithmetic on dimensions, so every one has a sy
 | `reduce`, `scan` along an axis | The axis goes away, or stays | None |
 | `at`, `put` along an axis | The axis goes away; the index wraps at the run-time size | None |
 | `take(k)`, `drop(k)`, `slice(off, len)` | `k`, `n - k`, `len` | `n >= k`, `n >= off + len` |
-| `stride(k)` | `n // k` | `k` divides `n` |
+| `stride(k)` | `ceilDiv(n, k)`: exact where `k` is known to divide `n`, else an atom | None |
 | `stutter(k)`, `ncyc(k)` | `n * k` | None |
 | `rotate`, `reverse`, `permute` | The same dimensions, reordered for `permute` | None |
 | `reshape(dims)` | `dims`; a `-1` entry is `chans // known` | The products are equal; decided symbolically, else a condition |
@@ -304,7 +303,7 @@ shaper at 9 measured 1.16, and 0.86 x 12 / 9 is 1.15).
   reaching code that has not been converted fails there, which is the mechanism step 2
   relies on.
 - **The graph carries** the def's arguments, in the order `arg` first named them, and its
-  conditions (`SignalGraph.dimArgs`, `dimLcms`, `dimConds`).
+  conditions (`SignalGraph.dimArgs`, `dimDerived`, `dimConds`).
 - **synthc refused a def with arguments** at import; step 2 moved that to code generation.
 - **Left for later steps:** the counts in channel operations (`take(n)`, `reshape`) are
   still numbers, with step 6; `n sig` needs a node and comes with step 3; `graphdef.x` has
@@ -332,7 +331,7 @@ shaper at 9 measured 1.16, and 0.86 x 12 / 9 is 1.15).
   | `reshape` to a full list of dims | Those dims | Their product `== c`, unless known |
   | `join` of `a` and `b` along an axis | `a + b` | The other dims equal, unless known |
   | `stack` of shapes | A new axis | The shapes equal, unless known |
-  | `stride(n)` | Not supported for a symbolic length | (the rounded-up quotient is not a polynomial; it needs its own atom, with step 6) |
+  | `stride(n)` | `ceilDiv(a, n)` | |
 
 - **Form choices that looked at a count** now have an answer for a symbolic one, the one
   that holds at every size: a recurrence runs channel-vector, never as a state space per
@@ -542,7 +541,7 @@ defGraph("wideG", fn() Void {
 ```
 
 - The engine holds a size as a small expression in postfix order
-  (`GraphDefDesc::ArgOp`: constant, argument, add, multiply, divide, lcm), checked for
+  (`GraphDefDesc::ArgOp`: constant, argument, add, multiply, divide, lcm, divide rounding up), checked for
   form when the graph is defined and evaluated for each node made. The earlier constant or
   argument index (`ArgRef::isRef`, `value`) still works.
 - A size that does not come to a whole number of at least 1 refuses the node
@@ -616,7 +615,7 @@ written in: the symbolic rule recorded "equal", so the general body refused a 1 
 input that the fixed def took. The lcm rule has no condition and includes the old cases;
 shapes that were an error (a matrix against one of its rows, 2 against 3) now broadcast.
 
-**`stride` along an axis of symbolic length is still refused**, in the analysis. Its
+**`stride` along an axis of symbolic length was still refused** (until 2026-12-20: `ceilDiv`), in the analysis. Its
 length is the quotient rounded up, which is not a polynomial of the arguments, and
 recording "k divides n" would refuse sizes the fixed def takes. It needs an atom of its
 own, as `lcm` has. A def that uses it can be given listed sizes (step 5).

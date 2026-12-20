@@ -18,11 +18,9 @@ close, not a reason to leave it out.
 
 ## Decided, not yet done
 
-1. **Buffers in precompiled ugens.** Required. Two parts:
-   - synthc: buffer and sample bank reads in a def whose channel count is an argument
-     (refused today; the read has a channel count of its own);
-   - engine: a graph def exposes its inner nodes' buffers and banks by name (milestone 4
-     of `SUBGRAPH_PLAN.md`).
+1. **Buffers in precompiled ugens.** Required. The compiler's part is done (2026-12-20). Left:
+   a graph def exposes its inner nodes' buffers and banks by name (milestone 4 of
+   `SUBGRAPH_PLAN.md`).
 2. **Interpolation kind is part of the ugen's name**, as in SuperCollider (`combn`, `combl`,
    `combc`). No def takes the kind as an argument.
    - Exists: `combn/l/c`, `alpasn/l/c`, `delayn`, `delayc`.
@@ -33,22 +31,15 @@ close, not a reason to leave it out.
 3. **`chain` needs nothing.** It calls a function that makes ugens, n times, in the host
    language. It composes ugens; no count is passed to any ugen. (An earlier note listed it
    with ugens whose node count depends on a size. That was wrong.)
-4. **`pink` rewritten over a matrix.** `pink(n)` makes one `_pink1` generator a channel and
-   joins them, so its node count depends on the size and it cannot take an argument. Rewrite
-   it as one generator whose dice are a `chans` by 16 matrix, with one draw a channel.
-   - Not checked: that `at` and `put` take an index a channel along the last axis of a
-     matrix (each channel rerolls a different die), in fixed code and in the general body.
-   - The output must stay the same per channel as today's for a given seed, or the
-     measured spectrum (`pink_spectra_analysis` in the project notes) needs remeasuring.
+4. **`pink` over one row of dice.** Done (2026-12-20).
 
 ## The compiler: still refused for a size that is an argument
 
 | What | Why | Needed by |
 |---|---|---|
-| Buffer and sample bank reads | The read has its own fixed channel count | Item 1 above; `osc`, the wavetable oscillators, the sample players |
-| `stride` along a symbolic length | The length is a quotient rounded up, not a polynomial; needs an atom of its own, as `lcm` has | 6 uses in `common_ugens.x`, 2 in `effects.x`, 5 in `wavetables.x`; which are along a symbolic axis is not checked |
 | A note parameter with a symbolic number of columns | The front end needs the number | Not known to be needed |
 | A `for_` count that is a size | The count is a number in the graph | Not known to be needed |
+| `debug` of such a signal | Not written | Not known to be needed |
 
 A def that uses one of these can still be given listed sizes (`defSynth(fn, name, sizes)`).
 
@@ -69,6 +60,18 @@ A def that uses one of these can still be given listed sizes (`defSynth(fn, name
   stash once nothing more is wanted from it.
 - **Bodies for 1 and 2 by default.** Nothing adds them; the author lists every size. The
   library needs a rule for which ugens get them (see performance, below).
+
+## Left by the census fixes
+
+Every fault the census found is fixed (`UGEN_CENSUS.md`). Three limits are left:
+
+- **A bank lookup takes a note parameter, a control or a value known at init**, not an
+  expression of them: `lookup(pitch + [0, 12], vel)` is refused.
+- **A bank swapped under a held note** changes the samples read at once, but what the def
+  computed from the old one (a playback rate from its root key) stays until the next note.
+- **A maximum delay that depends on a signal with no known range is refused.** Bounds are found
+  through arithmetic, `clip`, `select` and the common functions, not through a recurrence such
+  as a lagged control.
 
 ## Not verified (from the design)
 
@@ -121,12 +124,12 @@ repeated here. Two things to add:
   audio rate has not been checked.
 - **Feedback.** Between ugens in a graph def it runs a sample at a time, or a block late.
   A block late matches SuperCollider's `LocalIn`; neither matches the fused def exactly.
-- **A census.** Wrap every library ugen as a def with a `chans` argument, compile, and
-  record what is refused and why. Not done; the tables above are from reading and a grep.
+- **A census.** Done on 2026-12-19: `UGEN_CENSUS.md`, run by
+  `integration-tests/ugen_census/run.py`. 566 of 572 entries compile every way tried and match
+  the def with the size written in; the other 6 are not faults.
 
 ## Small checks left in the study (unverified side notes)
 
-- `_appendCastNode` (`synthc/passes.x`) pushes `ctx.chans` but not `ctx.shape`.
 - The flat-layout test exists twice (`flatVoiceLayout` in `paramgroups.x`, and in `genCpp`),
   and the second has an extra condition, so they can disagree.
 - `` `cgVoiceChans`` is set in three places in `codegen.x` and never read.

@@ -7,7 +7,31 @@ documentation site as the Changelog page.
 
 ## Unreleased
 
+### Added
+
+- Signal operators that were declared but did not compile now do: `sign`,
+  `//`, `clo`, `cto`, `bitCeil`, `bitFloor`, `hasSingleBit`, `lgamma` and
+  `tgamma`, and `erf` and `erfc` in vector loops. New for signals: `gcd`,
+  `lcm`, `bend`, `cmp`, `rotl` and `rotr`. A rotation takes the number of
+  places (`a rotl(b)`); the one-argument `rotr` and `rtol`, which never
+  compiled, are gone.
+- The channel count of a buffer or sample bank read, of `pink` and of
+  `stride` may be an instantiation argument (`arg`), and so may the sizes
+  given to `fill` and `reshape`.
+- A sample bank lookup with several channels of pitch or velocity makes a
+  lookup for each.
+
 ### Changed
+
+- A buffer read makes one read for each channel of its index. An index of
+  several channels used to read at the position in its first channel only,
+  so `osc` at 3 frequencies played one. A def that relied on that reads
+  more channels now.
+- A delay line whose maximum delay depends on a control is made long enough
+  for the control's whole range. A maximum that depends on a signal with no
+  known range is refused; clip it, or give the maximum separately.
+- The random numbers `pink(n)` draws for n above 1 come in another order;
+  its spectrum is the same.
 
 - `ksPluck` (instruments.x) plays about 10 dB louder, as loud as `wtLead`
   at the same amp; it was 11 dB quieter than `wtLead` and 17 dB quieter
@@ -23,6 +47,35 @@ documentation site as the Changelog page.
 
 ### Fixed
 
+- The garbage collector could free a value a program was still using, which
+  showed as corrupted strings, wrong results or a crash, at places that moved
+  with unrelated edits. Two causes: local variables of a loop body after an
+  `if` that ends in `continue` or `break`, and arguments passed for
+  parameters that have a default value.
+- `ustepz`, `ssqrt`, `spow`, `sigmoid0`, `sigmoid1`, `sigmoid5`, `bswarp`,
+  `swarp`, `warp_asin` and `warp_asin_r` (common_ugens.x) compile; they called functions that did not
+  exist or were not supported.
+- Integer signal expressions with literals keep integer arithmetic:
+  `(n + 12) >>> k` computed the sum in floating point, and `(n - 1) & 255`
+  was refused.
+- `isuni`, `isbi`, `zapgremlins`, `trDiv` and `pan` with a constant position
+  (common_ugens.x) compile, and a buffer write can be used as a signal.
+- `combn` and `alpasn` with a delay time from a control made a line of at
+  most 128 samples, whatever the control, and one for an audio-rate delay
+  time did not compile.
+- An initial value that depends on an input (`z1(x, i)`) is the input's
+  initial value. It was 0.
+- `fadeout` with times shared by several channels could crash.
+- A value found by a sample bank lookup outside a voicer follows the bank
+  when one is loaded. Anything computed from it stayed as it was when the
+  node was made, with no bank.
+- A buffer with fewer channels than a def reads repeats them in order when
+  their number is not a power of two.
+- In a voicer whose body has control flow or several channels of state, a
+  value computed once outside the voicer can be used inside it; the def did
+  not compile.
+- A comparison of two constants in a synthdef gives 1 when true, as one of
+  signals does. It gave -1.
 - Graph edits scheduled inside one block land at their exact sample in
   every case. The engine now runs the nodes up to each edit before applying
   it, instead of sorting the whole block once. Before, two edits in one block
