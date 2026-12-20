@@ -1249,6 +1249,10 @@ void CodeGen::genFnDecl(FnDeclNode* decl) {
                 + (u16)typeSlotWords(funcInfo.paramTypes[i]);
         }
         u16 totalParamWords = paramOffsets[totalParams];
+        // A defaulted parameter's slot holds nothing until it is passed or its
+        // default is stored there: while the defaults before it are evaluated
+        // it must not be a GC root.
+        for (int i = minArity; i < totalParams; ++i) setRegType(paramOffsets[i], nullptr);
 
         for (int arity = minArity; arity <= totalParams; ++arity) {
             currentBlock_->defaultEntryOffsets.push_back((u32)currentBlock_->code.size());
@@ -1262,6 +1266,9 @@ void CodeGen::genFnDecl(FnDeclNode* decl) {
                 if (defReg != paramSlot) {
                     emitMoveN(paramSlot, defReg, typeSlotWords(pt));
                 }
+                // The move gave the slot the type of the default's register (none,
+                // for a number); from here on it holds the parameter.
+                setRegType(paramSlot, pt);
                 nextReg_ = savedNextReg2;
                 // Clear stale scratch reg types the default expr set (see the
                 // monomorphized preamble below for the rationale).
@@ -1475,6 +1482,10 @@ void CodeGen::genMonoInstance(FuncInfo& monoInfo) {
                 + (u16)typeSlotWords(monoInfo.paramTypes[i]);
         }
         u16 totalParamWords = paramOffsets[totalParams];
+        // A defaulted parameter's slot holds nothing until it is passed or its
+        // default is stored there: while the defaults before it are evaluated
+        // it must not be a GC root.
+        for (int i = minArity; i < totalParams; ++i) setRegType(paramOffsets[i], nullptr);
 
         for (int arity = minArity; arity <= totalParams; ++arity) {
             currentBlock_->defaultEntryOffsets.push_back((u32)currentBlock_->code.size());
@@ -1488,6 +1499,9 @@ void CodeGen::genMonoInstance(FuncInfo& monoInfo) {
                 if (defReg != paramSlot) {
                     emitMoveN(paramSlot, defReg, typeSlotWords(pt));
                 }
+                // The move gave the slot the type of the default's register (none,
+                // for a number); from here on it holds the parameter.
+                setRegType(paramSlot, pt);
                 nextReg_ = savedNextReg2;
                 // The default expr wrote scratch regs >= nextReg_ and set their
                 // regTypes_ (e.g. an object-typed default like a String " ").
@@ -2198,10 +2212,13 @@ void CodeGen::genBreakStmt(BreakStmtNode* stmt) {
         error(stmt->loc, "'break' outside of loop");
         return;
     }
-    auto& loop = loopStack_.back();
-    if (enableRegReclaim) freeRegsTo(loop.savedReg);
+    // Leave the register state alone (here and in genContinueStmt): the code
+    // that follows `if (...) { break; }` still runs with every local of the
+    // loop body live. Freeing the body's registers here dropped their types,
+    // so later stack maps left those locals out and a collection could free
+    // an object they still held. The loop reclaims the registers at its end.
     u32 jumpPos = emitJump(op_jump);
-    loop.breakJumps.push_back(jumpPos);
+    loopStack_.back().breakJumps.push_back(jumpPos);
 }
 
 void CodeGen::genContinueStmt(ContinueStmtNode* stmt) {
@@ -2209,10 +2226,8 @@ void CodeGen::genContinueStmt(ContinueStmtNode* stmt) {
         error(stmt->loc, "'continue' outside of loop");
         return;
     }
-    auto& loop = loopStack_.back();
-    if (enableRegReclaim) freeRegsTo(loop.savedReg);
     u32 jumpPos = emitJump(op_jump);
-    loop.continueJumps.push_back(jumpPos);
+    loopStack_.back().continueJumps.push_back(jumpPos);
 }
 
 void CodeGen::genSwitchStmt(SwitchStmtNode* stmt) {

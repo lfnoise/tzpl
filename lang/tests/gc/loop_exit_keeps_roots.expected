@@ -1,0 +1,62 @@
+-- afterContinue  (17 regs, 2 args, type fn([String], Int) [String])
+     0  SAFEPOINT                 ; refs: [r0]
+     1  MAKE_ARRAY              r2, r2, r0  ;  [String]
+     4  ARRAY_LENGTH_OBJ        r3, r0  ;  [String]
+     7  LOAD_INT                r4  ;  0
+    10  LT_INT                  r5, r4, r3
+    12  JUMP_IF_FALSE           r5  -> 64
+    15  ARRAY_GET_DYN_OBJ       r6, r0, r4  ;  [String]
+    18  LOAD_OBJ                r7, r0
+    20  CONCAT_STR              r8, r6, r7
+    22  CONCAT_STR              r9, r8, r6
+    24  MOV                     r10, r6
+    26  CALL_PRIM               r11, r1, r10  ;  105
+    29  EQ_INT                  r12, r11, r1  ; refs: [r0, r2, r6, r7, r8, r9]
+    31  JUMP_IF_FALSE           r12  -> 36
+    34  JUMP                    -> 56
+    36  LOAD_INT                r10  ;  200
+    39  CALL                    r11, r1, r10  ;  228  (busy)
+    42  MOV                     r12, r2  ; refs: [r0, r2, r6, r7, r8, r9]
+    44  MOV                     r13, r11
+    46  CALL_PRIM               r14, r1, r13  ;  231
+    49  CONCAT_STR              r15, r9, r14  ; refs: [r0, r2, r6, r7, r8, r9, r12]
+    51  MOV                     r13, r15
+    53  CALL_PRIM               r16, r2, r12  ;  232
+    56  LOAD_INT                r7  ;  1  ; refs: [r0, r2, r6, r7, r8, r9]
+    59  ADD_INT                 r4, r4, r7
+    61  SAFEPOINT                 ; refs: [r0, r2]
+    62  JUMP                    -> 10
+    64  RETURN                  r2, r1
+-- afterBreak  (19 regs, 2 args, type fn([String], Int) [String])
+     0  SAFEPOINT                 ; refs: [r0]
+     1  MAKE_ARRAY              r2, r2, r0  ;  [String]
+     4  LOAD_INT                r3  ;  0
+     7  MOV                     r4, r0
+     9  CALL_PRIM               r5, r1, r4  ;  233
+    12  LT_INT                  r6, r3, r5  ; refs: [r0, r2]
+    14  JUMP_IF_FALSE           r6  -> 66
+    17  ARRAY_GET_DYN_OBJ       r7, r0, r3  ;  [String]
+    20  LOAD_OBJ                r8, r0
+    22  CONCAT_STR              r9, r7, r8
+    24  ARRAY_GET_DYN_OBJ       r10, r0, r3  ;  [String]
+    27  CONCAT_STR              r11, r9, r10
+    29  MOV                     r12, r11
+    31  CALL_PRIM               r13, r1, r12  ;  105
+    34  EQ_INT                  r14, r13, r1  ; refs: [r0, r2, r7, r8, r9, r10, r11]
+    36  JUMP_IF_FALSE           r14  -> 41
+    39  JUMP                    -> 66
+    41  LOAD_INT                r12  ;  200
+    44  CALL                    r13, r1, r12  ;  228  (busy)
+    47  MOV                     r14, r2  ; refs: [r0, r2, r7, r8, r9, r10, r11]
+    49  MOV                     r15, r13
+    51  CALL_PRIM               r16, r1, r15  ;  231
+    54  CONCAT_STR              r17, r11, r16  ; refs: [r0, r2, r7, r8, r9, r10, r11, r14]
+    56  MOV                     r15, r17
+    58  CALL_PRIM               r18, r2, r14  ;  232
+    61  ADDI_INT                r3, r3, 1  ; refs: [r0, r2, r7, r8, r9, r10, r11]
+    63  SAFEPOINT                 ; refs: [r0, r2]
+    64  JUMP                    -> 7
+    66  RETURN                  r2, r1
+[a-a690, ccc-ccc690, dddd-dddd690]
+[a+a690, bb+bb690, ccc+ccc690]
+0
