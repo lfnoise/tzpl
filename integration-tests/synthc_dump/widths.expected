@@ -731,7 +731,7 @@ GRAPH 0
 SYNTH brd_3
 -- PORTS
 IN 0 rate f32 3 continuous [0.1 1.0] init 0.3 lin
-OUT 0 out f64 1
+OUT 0 out f64 3
 -- SORTED EXPRS
       0    1 [                ]  0  1 Const    None      f32     1 0.0f
       1    3 [                ]  0  2 Audio    FanOut    f64     3 delay_fix_read(1)
@@ -750,8 +750,8 @@ OUT 0 out f64 1
      14   23 [22 13           ]  2  1 Audio    None      f32     3 *
      15   24 [                ]  0  1 Const    None      f32     1 -100.0f
      16   25 [23 24           ]  2  1 Audio    None      f32     3 +
-     17   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-     18   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+     17   26 [25              ]  1  1 Audio    None      f64     3 buf_var_read
+     18   27 [26              ]  1  0 Audio    Sink      f64     3 outlet
 -- TREES
     TREE 1    [] Audio  FanOut    f64     3
       0    3 [                ]  0  2 Audio    FanOut    f64     3 delay_fix_read(1)
@@ -772,14 +772,14 @@ OUT 0 out f64 1
       0    9 [8               ]  1  1 Audio    None      f64     3 floor
       1   10 [8 9             ]  2  1 Audio    None      f64     3 -
       2   11 [10              ]  1  0 Audio    Sink      f64     3 delay_write
-    TREE 8    [1] Audio  Sink      f64     1
+    TREE 8    [1] Audio  Sink      f64     3
       0   22 [                ]  0  1 Const    None      f32     1 200.0f
       1   13 [3               ]  1  1 Audio    None      f32     3 cast_f32
       2   23 [22 13           ]  2  1 Audio    None      f32     3 *
       3   24 [                ]  0  1 Const    None      f32     1 -100.0f
       4   25 [23 24           ]  2  1 Audio    None      f32     3 +
-      5   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-      6   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+      5   26 [25              ]  1  1 Audio    None      f64     3 buf_var_read
+      6   27 [26              ]  1  0 Audio    Sink      f64     3 outlet
 -- INIT
   LOOP  1 [] Init   0
     TREE 2    [] Init   Sink      f32     0
@@ -808,15 +808,14 @@ GRAPH 0
       0    9 [8               ]  1  1 Audio    None      f64     3 floor
       1   10 [8 9             ]  2  1 Audio    None      f64     3 -
       2   11 [10              ]  1  0 Audio    Sink      f64     3 delay_write
-  LOOP  4 [0] Audio  1
-    TREE 8    [1] Audio  Sink      f64     1
+    TREE 8    [1] Audio  Sink      f64     3
       0   22 [                ]  0  1 Const    None      f32     1 200.0f
       1   13 [3               ]  1  1 Audio    None      f32     3 cast_f32
       2   23 [22 13           ]  2  1 Audio    None      f32     3 *
       3   24 [                ]  0  1 Const    None      f32     1 -100.0f
       4   25 [23 24           ]  2  1 Audio    None      f32     3 +
-      5   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-      6   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+      5   26 [25              ]  1  1 Audio    None      f64     3 buf_var_read
+      6   27 [26              ]  1  0 Audio    Sink      f64     3 outlet
 -- PARAMETER GROUPS
 GROUP 0 sources [rate] nodes [0 4 7]
 -- CYCLES
@@ -1560,7 +1559,7 @@ GRAPH 0
 SYNTH brd_5
 -- PORTS
 IN 0 rate f32 5 continuous [0.1 1.0] init 0.3 lin
-OUT 0 out f64 1
+OUT 0 out f64 5
 -- SORTED EXPRS
       0    1 [                ]  0  1 Const    None      f32     1 0.0f
       1    3 [                ]  0  2 Audio    FanOut    f64     5 delay_fix_read(1)
@@ -1579,8 +1578,8 @@ OUT 0 out f64 1
      14   23 [22 13           ]  2  1 Audio    None      f32     5 *
      15   24 [                ]  0  1 Const    None      f32     1 -100.0f
      16   25 [23 24           ]  2  1 Audio    None      f32     5 +
-     17   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-     18   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+     17   26 [25              ]  1  1 Audio    None      f64     5 buf_var_read
+     18   27 [26              ]  1  0 Audio    Sink      f64     5 outlet
 -- TREES
     TREE 1    [] Audio  FanOut    f64     5
       0    3 [                ]  0  2 Audio    FanOut    f64     5 delay_fix_read(1)
@@ -1601,14 +1600,14 @@ OUT 0 out f64 1
       0    9 [8               ]  1  1 Audio    None      f64     5 floor
       1   10 [8 9             ]  2  1 Audio    None      f64     5 -
       2   11 [10              ]  1  0 Audio    Sink      f64     5 delay_write
-    TREE 8    [1] Audio  Sink      f64     1
+    TREE 8    [1] Audio  Sink      f64     5
       0   22 [                ]  0  1 Const    None      f32     1 200.0f
       1   13 [3               ]  1  1 Audio    None      f32     5 cast_f32
       2   23 [22 13           ]  2  1 Audio    None      f32     5 *
       3   24 [                ]  0  1 Const    None      f32     1 -100.0f
       4   25 [23 24           ]  2  1 Audio    None      f32     5 +
-      5   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-      6   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+      5   26 [25              ]  1  1 Audio    None      f64     5 buf_var_read
+      6   27 [26              ]  1  0 Audio    Sink      f64     5 outlet
 -- INIT
   LOOP  1 [] Init   0
     TREE 2    [] Init   Sink      f32     0
@@ -1637,15 +1636,14 @@ GRAPH 0
       0    9 [8               ]  1  1 Audio    None      f64     5 floor
       1   10 [8 9             ]  2  1 Audio    None      f64     5 -
       2   11 [10              ]  1  0 Audio    Sink      f64     5 delay_write
-  LOOP  4 [0] Audio  1
-    TREE 8    [1] Audio  Sink      f64     1
+    TREE 8    [1] Audio  Sink      f64     5
       0   22 [                ]  0  1 Const    None      f32     1 200.0f
       1   13 [3               ]  1  1 Audio    None      f32     5 cast_f32
       2   23 [22 13           ]  2  1 Audio    None      f32     5 *
       3   24 [                ]  0  1 Const    None      f32     1 -100.0f
       4   25 [23 24           ]  2  1 Audio    None      f32     5 +
-      5   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-      6   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+      5   26 [25              ]  1  1 Audio    None      f64     5 buf_var_read
+      6   27 [26              ]  1  0 Audio    Sink      f64     5 outlet
 -- PARAMETER GROUPS
 GROUP 0 sources [rate] nodes [0 4 7]
 -- CYCLES
@@ -2389,7 +2387,7 @@ GRAPH 0
 SYNTH brd_6
 -- PORTS
 IN 0 rate f32 6 continuous [0.1 1.0] init 0.3 lin
-OUT 0 out f64 1
+OUT 0 out f64 6
 -- SORTED EXPRS
       0    1 [                ]  0  1 Const    None      f32     1 0.0f
       1    3 [                ]  0  2 Audio    FanOut    f64     6 delay_fix_read(1)
@@ -2408,8 +2406,8 @@ OUT 0 out f64 1
      14   23 [22 13           ]  2  1 Audio    None      f32     6 *
      15   24 [                ]  0  1 Const    None      f32     1 -100.0f
      16   25 [23 24           ]  2  1 Audio    None      f32     6 +
-     17   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-     18   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+     17   26 [25              ]  1  1 Audio    None      f64     6 buf_var_read
+     18   27 [26              ]  1  0 Audio    Sink      f64     6 outlet
 -- TREES
     TREE 1    [] Audio  FanOut    f64     6
       0    3 [                ]  0  2 Audio    FanOut    f64     6 delay_fix_read(1)
@@ -2430,14 +2428,14 @@ OUT 0 out f64 1
       0    9 [8               ]  1  1 Audio    None      f64     6 floor
       1   10 [8 9             ]  2  1 Audio    None      f64     6 -
       2   11 [10              ]  1  0 Audio    Sink      f64     6 delay_write
-    TREE 8    [1] Audio  Sink      f64     1
+    TREE 8    [1] Audio  Sink      f64     6
       0   22 [                ]  0  1 Const    None      f32     1 200.0f
       1   13 [3               ]  1  1 Audio    None      f32     6 cast_f32
       2   23 [22 13           ]  2  1 Audio    None      f32     6 *
       3   24 [                ]  0  1 Const    None      f32     1 -100.0f
       4   25 [23 24           ]  2  1 Audio    None      f32     6 +
-      5   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-      6   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+      5   26 [25              ]  1  1 Audio    None      f64     6 buf_var_read
+      6   27 [26              ]  1  0 Audio    Sink      f64     6 outlet
 -- INIT
   LOOP  1 [] Init   0
     TREE 2    [] Init   Sink      f32     0
@@ -2466,15 +2464,14 @@ GRAPH 0
       0    9 [8               ]  1  1 Audio    None      f64     6 floor
       1   10 [8 9             ]  2  1 Audio    None      f64     6 -
       2   11 [10              ]  1  0 Audio    Sink      f64     6 delay_write
-  LOOP  4 [0] Audio  1
-    TREE 8    [1] Audio  Sink      f64     1
+    TREE 8    [1] Audio  Sink      f64     6
       0   22 [                ]  0  1 Const    None      f32     1 200.0f
       1   13 [3               ]  1  1 Audio    None      f32     6 cast_f32
       2   23 [22 13           ]  2  1 Audio    None      f32     6 *
       3   24 [                ]  0  1 Const    None      f32     1 -100.0f
       4   25 [23 24           ]  2  1 Audio    None      f32     6 +
-      5   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-      6   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+      5   26 [25              ]  1  1 Audio    None      f64     6 buf_var_read
+      6   27 [26              ]  1  0 Audio    Sink      f64     6 outlet
 -- PARAMETER GROUPS
 GROUP 0 sources [rate] nodes [0 4 7]
 -- CYCLES
@@ -3218,7 +3215,7 @@ GRAPH 0
 SYNTH brd_11
 -- PORTS
 IN 0 rate f32 11 continuous [0.1 1.0] init 0.3 lin
-OUT 0 out f64 1
+OUT 0 out f64 11
 -- SORTED EXPRS
       0    1 [                ]  0  1 Const    None      f32     1 0.0f
       1    3 [                ]  0  2 Audio    FanOut    f64    11 delay_fix_read(1)
@@ -3237,8 +3234,8 @@ OUT 0 out f64 1
      14   23 [22 13           ]  2  1 Audio    None      f32    11 *
      15   24 [                ]  0  1 Const    None      f32     1 -100.0f
      16   25 [23 24           ]  2  1 Audio    None      f32    11 +
-     17   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-     18   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+     17   26 [25              ]  1  1 Audio    None      f64    11 buf_var_read
+     18   27 [26              ]  1  0 Audio    Sink      f64    11 outlet
 -- TREES
     TREE 1    [] Audio  FanOut    f64    11
       0    3 [                ]  0  2 Audio    FanOut    f64    11 delay_fix_read(1)
@@ -3259,14 +3256,14 @@ OUT 0 out f64 1
       0    9 [8               ]  1  1 Audio    None      f64    11 floor
       1   10 [8 9             ]  2  1 Audio    None      f64    11 -
       2   11 [10              ]  1  0 Audio    Sink      f64    11 delay_write
-    TREE 8    [1] Audio  Sink      f64     1
+    TREE 8    [1] Audio  Sink      f64    11
       0   22 [                ]  0  1 Const    None      f32     1 200.0f
       1   13 [3               ]  1  1 Audio    None      f32    11 cast_f32
       2   23 [22 13           ]  2  1 Audio    None      f32    11 *
       3   24 [                ]  0  1 Const    None      f32     1 -100.0f
       4   25 [23 24           ]  2  1 Audio    None      f32    11 +
-      5   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-      6   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+      5   26 [25              ]  1  1 Audio    None      f64    11 buf_var_read
+      6   27 [26              ]  1  0 Audio    Sink      f64    11 outlet
 -- INIT
   LOOP  1 [] Init   0
     TREE 2    [] Init   Sink      f32     0
@@ -3295,15 +3292,14 @@ GRAPH 0
       0    9 [8               ]  1  1 Audio    None      f64    11 floor
       1   10 [8 9             ]  2  1 Audio    None      f64    11 -
       2   11 [10              ]  1  0 Audio    Sink      f64    11 delay_write
-  LOOP  4 [0] Audio  1
-    TREE 8    [1] Audio  Sink      f64     1
+    TREE 8    [1] Audio  Sink      f64    11
       0   22 [                ]  0  1 Const    None      f32     1 200.0f
       1   13 [3               ]  1  1 Audio    None      f32    11 cast_f32
       2   23 [22 13           ]  2  1 Audio    None      f32    11 *
       3   24 [                ]  0  1 Const    None      f32     1 -100.0f
       4   25 [23 24           ]  2  1 Audio    None      f32    11 +
-      5   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-      6   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+      5   26 [25              ]  1  1 Audio    None      f64    11 buf_var_read
+      6   27 [26              ]  1  0 Audio    Sink      f64    11 outlet
 -- PARAMETER GROUPS
 GROUP 0 sources [rate] nodes [0 4 7]
 -- CYCLES
@@ -4047,7 +4043,7 @@ GRAPH 0
 SYNTH brd_12
 -- PORTS
 IN 0 rate f32 12 continuous [0.1 1.0] init 0.3 lin
-OUT 0 out f64 1
+OUT 0 out f64 12
 -- SORTED EXPRS
       0    1 [                ]  0  1 Const    None      f32     1 0.0f
       1    3 [                ]  0  2 Audio    FanOut    f64    12 delay_fix_read(1)
@@ -4066,8 +4062,8 @@ OUT 0 out f64 1
      14   23 [22 13           ]  2  1 Audio    None      f32    12 *
      15   24 [                ]  0  1 Const    None      f32     1 -100.0f
      16   25 [23 24           ]  2  1 Audio    None      f32    12 +
-     17   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-     18   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+     17   26 [25              ]  1  1 Audio    None      f64    12 buf_var_read
+     18   27 [26              ]  1  0 Audio    Sink      f64    12 outlet
 -- TREES
     TREE 1    [] Audio  FanOut    f64    12
       0    3 [                ]  0  2 Audio    FanOut    f64    12 delay_fix_read(1)
@@ -4088,14 +4084,14 @@ OUT 0 out f64 1
       0    9 [8               ]  1  1 Audio    None      f64    12 floor
       1   10 [8 9             ]  2  1 Audio    None      f64    12 -
       2   11 [10              ]  1  0 Audio    Sink      f64    12 delay_write
-    TREE 8    [1] Audio  Sink      f64     1
+    TREE 8    [1] Audio  Sink      f64    12
       0   22 [                ]  0  1 Const    None      f32     1 200.0f
       1   13 [3               ]  1  1 Audio    None      f32    12 cast_f32
       2   23 [22 13           ]  2  1 Audio    None      f32    12 *
       3   24 [                ]  0  1 Const    None      f32     1 -100.0f
       4   25 [23 24           ]  2  1 Audio    None      f32    12 +
-      5   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-      6   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+      5   26 [25              ]  1  1 Audio    None      f64    12 buf_var_read
+      6   27 [26              ]  1  0 Audio    Sink      f64    12 outlet
 -- INIT
   LOOP  1 [] Init   0
     TREE 2    [] Init   Sink      f32     0
@@ -4124,15 +4120,14 @@ GRAPH 0
       0    9 [8               ]  1  1 Audio    None      f64    12 floor
       1   10 [8 9             ]  2  1 Audio    None      f64    12 -
       2   11 [10              ]  1  0 Audio    Sink      f64    12 delay_write
-  LOOP  4 [0] Audio  1
-    TREE 8    [1] Audio  Sink      f64     1
+    TREE 8    [1] Audio  Sink      f64    12
       0   22 [                ]  0  1 Const    None      f32     1 200.0f
       1   13 [3               ]  1  1 Audio    None      f32    12 cast_f32
       2   23 [22 13           ]  2  1 Audio    None      f32    12 *
       3   24 [                ]  0  1 Const    None      f32     1 -100.0f
       4   25 [23 24           ]  2  1 Audio    None      f32    12 +
-      5   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-      6   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+      5   26 [25              ]  1  1 Audio    None      f64    12 buf_var_read
+      6   27 [26              ]  1  0 Audio    Sink      f64    12 outlet
 -- PARAMETER GROUPS
 GROUP 0 sources [rate] nodes [0 4 7]
 -- CYCLES

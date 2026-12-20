@@ -197,16 +197,16 @@ enum NodeKind {
 	delayVarReadK(Int, Interpolation),   -- delay index, interpolation
 	delayWriteK(Int),                    -- delay index
 
-	bufFixReadK(Int, Int, Int, Int),         -- buf index, index, readChans, startChan
-	bufVarReadK(Int, Interpolation, Int, Int), -- buf index, interp, readChans, startChan
-	bufWriteK(Int, Int, Int),                -- buf index, writeChans, startChan
+	bufFixReadK(Int, Int, Dim, Int),         -- buf index, index, readChans, startChan
+	bufVarReadK(Int, Interpolation, Dim, Int), -- buf index, interp, readChans, startChan
+	bufWriteK(Int, Dim, Int),                -- buf index, writeChans, startChan
 	bufLengthK(Int),                         -- buf index
 
 	-- Sample banks: the lookup latches (pitch, velocity) per note-on and
 	-- resolves one sample; reads/accessors reference it via ins[0].
 	bankLookupK(Int),                        -- bank index
-	bankFixReadK(Int, Int, Int),             -- index, readChans, startChan
-	bankVarReadK(Interpolation, Int, Int),   -- interp, readChans, startChan (ins = [lookup, index])
+	bankFixReadK(Int, Dim, Int),             -- index, readChans, startChan
+	bankVarReadK(Interpolation, Dim, Int),   -- interp, readChans, startChan (ins = [lookup, index])
 	bankRootKeyK,
 	bankSampleRateK,
 	bankLengthK,
@@ -255,7 +255,7 @@ fn _vecStr(vop VecOp) String = match (vop) {
 	slicev(l, ax):    "vec_slice(*, %^%^)" fmt(l, _vecAx(ax));
 	reverse(ax):      ax == -1 ? "vec_reverse" : "vec_reverse(axis %^)" fmt(ax);
 	permute(p):       "vec_permute(%^)" fmt(p);
-	reshape(d):       "vec_reshape(%^)" fmt(d);
+	reshape(d):       "vec_reshape(%^)" fmt(dimsString(d));
 	rotate(ax):       ax == -1 ? "vec_rotate" : "vec_rotate(axis %^)" fmt(ax);
 	at(ax):           ax == -1 ? "vec_at" : "vec_at(axis %^)" fmt(ax);
 	put(ax):          ax == -1 ? "vec_put" : "vec_put(axis %^)" fmt(ax);
@@ -552,7 +552,7 @@ struct Ctx {
 	-- them (dims.x): the graph's lists, which the passes add to. Every pass
 	-- entry binds the dims.x dynamic variables to them.
 	dimArgs [DimArg],
-	dimLcms [[Dim]],
+	dimDerived [DimDerived],
 	dimConds [DimCond],
 	errors [String],          -- import/pass errors (no exceptions in the
 	                          -- language; callers must check)
@@ -606,7 +606,7 @@ fn newCtx(name String) Ctx {
 		widening: [false],
 		nextSerial: [0],
 		dimArgs: [DimArg](),
-		dimLcms: [[Dim]](),
+		dimDerived: [DimDerived](),
 		dimConds: [DimCond](),
 		errors: [String](),
 	}
@@ -678,7 +678,8 @@ fn _graphHasSideEffect(ctx Ctx, g Int) Bool {
 -- Number formatting (mirrors synthdef_str_util.cpp ftos)
 
 fn ftosI32(x Int) String = x toString;
-fn ftosI64(x Int) String = x toString $ "LL";
+-- (C++ has no literal for the least i64)
+fn ftosI64(x Int) String = x == 1 << 63 ? "(-9223372036854775807LL-1)" : x toString $ "LL";
 
 -- Format an f64 the way the C++ ftos() does:
 --   * 0.0 / -0.0 special-cased
@@ -740,8 +741,7 @@ fn _constElemStr(v ConstVal, i Int, typ NumType) String {
 -- Op spellings for the dump (mirror to_string(UnaryOp/BinaryOp/CompareOp))
 
 fn unopStr(op UnaryOp) String = match (op) {
-	neg: "-";  not: "!";  bitNot: "~";  abs: "abs";
-	sign: "unknown";          -- C++ has no Sign unary op; lowered elsewhere
+	neg: "-";  not: "!";  bitNot: "~";  abs: "abs";  sign: "sign";
 	floor: "floor";  ceil: "ceil";  trunc: "trunc";  round: "round";
 	sqrt: "sqrt";  cbrt: "cbrt";
 	log: "log";  log2: "log2";  log10: "log10";  log1p: "log1p";
@@ -751,22 +751,20 @@ fn unopStr(op UnaryOp) String = match (op) {
 	sinh: "sinh";  cosh: "cosh";  tanh: "tanh";
 	asinh: "asinh";  acosh: "acosh";  atanh: "atanh";
 	sinpi: "sinpi";  cospi: "cospi";  tanpi: "tanpi";
-	lgamma: "unknown";  tgamma: "unknown";
+	lgamma: "lgamma";  tgamma: "tgamma";
 	erf: "erf";  erfc: "erfc";
-	clz: "clz";  ctz: "ctz";  clo: "unknown";  cto: "unknown";
-	rotr: "unknown";  rotl: "unknown";
-	bitCeil: "unknown";  bitFloor: "unknown";
-	bitWidth: "numbits";  popCount: "popcount";  hasSingleBit: "unknown";
+	clz: "clz";  ctz: "ctz";  clo: "clo";  cto: "cto";
+	bitCeil: "bitceil";  bitFloor: "bitfloor";
+	bitWidth: "numbits";  popCount: "popcount";  hasSingleBit: "onebit";
 };
 
 fn binopStr(op BinaryOp) String = match (op) {
-	add: "+";  sub: "-";  mul: "*";  div: "/";  idiv: "unknown";
-	mod: "mod";  bend: "unknown";
-	lt: "unknown";  le: "unknown";  eq: "unknown";
-	ne: "unknown";  gt: "unknown";  ge: "unknown";
+	add: "+";  sub: "-";  mul: "*";  div: "/";  idiv: "//";
+	mod: "mod";  bend: "bend";
 	bitAnd: "&";  bitOr: "|";  bitXor: "^";
 	shiftLeft: "<<";  shiftRight: ">>";  unsignedShiftRight: ">>>";
-	gcd: "unknown";  lcm: "unknown";  cmp: "unknown";
+	rotl: "rotl";  rotr: "rotr";
+	gcd: "gcd";  lcm: "lcm";  cmp: "cmp";
 	min: "min";  max: "max";
 	pow: "pow";  atan2: "atan2";  hypot: "hypot";  copysign: "copysign";
 };
@@ -786,14 +784,15 @@ fn isFloatUnop(op UnaryOp) Bool = match (op) {
 	asin: true;  acos: true;  atan: true;
 	sinh: true;  cosh: true;  tanh: true;
 	asinh: true;  acosh: true;  atanh: true;
-	erf: true;  erfc: true;
+	erf: true;  erfc: true;  lgamma: true;  tgamma: true;
 	_: false;
 };
 
 -- Is the unary op integer-only? (mirrors is_integer_unary_op)
 fn isIntUnop(op UnaryOp) Bool = match (op) {
 	not: true;  bitNot: true;
-	clz: true;  ctz: true;  popCount: true;  bitWidth: true;
+	clz: true;  ctz: true;  clo: true;  cto: true;  popCount: true;  bitWidth: true;
+	bitCeil: true;  bitFloor: true;  hasSingleBit: true;
 	_: false;
 };
 
@@ -806,7 +805,8 @@ fn isFloatBinop(op BinaryOp) Bool = match (op) {
 -- (mirrors is_integer_binary_op)
 fn isIntBinop(op BinaryOp) Bool = match (op) {
 	bitAnd: true;  bitOr: true;  bitXor: true;
-	shiftLeft: true;  shiftRight: true;  unsignedShiftRight: true;
+	shiftLeft: true;  shiftRight: true;  unsignedShiftRight: true;  rotl: true;  rotr: true;
+	idiv: true;  gcd: true;  lcm: true;
 	_: false;
 };
 
@@ -985,7 +985,7 @@ fn _printPorts(ctx Ctx, out [String]) Void {
 
 fn dumpToString(ctx Ctx) String {
 	var `dimArgs [DimArg] = ctx.dimArgs;
-	var `dimLcms [[Dim]] = ctx.dimLcms;
+	var `dimDerived [DimDerived] = ctx.dimDerived;
 	var `dimConds [DimCond] = ctx.dimConds;
 	var out [String] = [];
 	out push!("SYNTH " $ ctx.name $ "\n");

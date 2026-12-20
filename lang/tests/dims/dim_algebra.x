@@ -10,7 +10,7 @@ fn check(vals [Int]) String = match (brokenCondition(vals)) { some(m): "refused:
 
 fn algebra() Void {
 	var `dimArgs [DimArg] = [];
-	var `dimLcms [[Dim]] = [];
+	var `dimDerived [DimDerived] = [];
 	var `dimConds [DimCond] = [];
 	let n = arg("chans", 2);
 	let m = arg("outs", 3);
@@ -44,7 +44,7 @@ fn algebra() Void {
 
 fn numbers() Void {
 	var `dimArgs [DimArg] = [];
-	var `dimLcms [[Dim]] = [];
+	var `dimDerived [DimDerived] = [];
 	var `dimConds [DimCond] = [];
 	let a = 6 asDim;
 	let b = 4 asDim;
@@ -69,7 +69,7 @@ fn numbers() Void {
 
 fn broadcasting() Void {
 	var `dimArgs [DimArg] = [];
-	var `dimLcms [[Dim]] = [];
+	var `dimDerived [DimDerived] = [];
 	var `dimConds [DimCond] = [];
 	let n = arg("n", 2);
 	let m = arg("m", 2);
@@ -99,7 +99,7 @@ fn broadcasting() Void {
 
 fn declared() Void {
 	var `dimArgs [DimArg] = [];
-	var `dimLcms [[Dim]] = [];
+	var `dimDerived [DimDerived] = [];
 	var `dimConds [DimCond] = [];
 	let n = arg("n", 2) multipleOf(2);
 	show("n // 2", n // 2);
@@ -115,6 +115,23 @@ fn declared() Void {
 	println("[4, 2]: " $ check([4, 2]));
 }
 
+-- a / k rounded up: an atom, unless k is known to divide a
+fn roundedUp() Void {
+	var `dimArgs [DimArg] = [];
+	var `dimDerived [DimDerived] = [];
+	var `dimConds [DimCond] = [];
+	let n = arg("n", 2);
+	show("ceilDiv(7, 2)", ceilDiv(7 asDim, 2));
+	show("ceilDiv(n, 2)", ceilDiv(n, 2));
+	show("ceilDiv(2n, 2)", ceilDiv(n * 2, 2));
+	show("ceilDiv(n + 1, 2) * 2", ceilDiv(n + 1, 2) * 2);
+	show("ceilDiv(n, 2), 3", lcm(ceilDiv(n, 2), 3));
+	println("the same: %^, not the same: %^" fmt(ceilDiv(n, 2) == ceilDiv(n, 2), ceilDiv(n, 2) == ceilDiv(n, 3)));
+	println("eval at n = 1, 2, 3, 4: %^ %^ %^ %^" fmt(eval(ceilDiv(n, 2), [1]), eval(ceilDiv(n, 2), [2]), eval(ceilDiv(n, 2), [3]), eval(ceilDiv(n, 2), [4])));
+	println("conditions: " $ `dimConds length toString);
+}
+
+roundedUp();
 algebra();
 numbers();
 broadcasting();

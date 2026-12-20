@@ -178,7 +178,7 @@ fn _varName(ctx Ctx, n NIdx) String = match (ctx.kind[n]) {
 	                   (`cgVoiceCount > 0 && ctx.graphOf[n] == `cgVoiceGraph)
 	                       ? ((ctx _isInstVar(n)) ? "p->voice_v%^" fmt(ctx.serial[n]) : "v%^" fmt(ctx.serial[n]))
 	                       : ((ctx _isInstVar(n))
-	                           ? (`cgInVoiceLoop ? "vs.v%^" fmt(ctx.serial[n]) : "p->v%^" fmt(ctx.serial[n]))
+	                           ? (`cgInVoiceLoop && ctx _isVoiceGraphDeep(ctx.graphOf[n]) ? "vs.v%^" fmt(ctx.serial[n]) : "p->v%^" fmt(ctx.serial[n]))
 	                           : "v%^" fmt(ctx.serial[n]));
 };
 
@@ -598,13 +598,32 @@ fn _isF32(t NumType) Bool = t.0 == 4;
 -- `haveT` but is stored/used as `wantT`. A no-op when they agree (the usual case)
 -- or in scalar mode, so existing output is byte-for-byte unchanged.
 fn _simdWiden(wantT NumType, haveT NumType, e String) String =
-	(`cgSimdW > 0 && wantT != haveT) ? "convert<%^>(%^)" fmt(cppType(wantT), e) : e;
+	(`cgSimdW > 0 && wantT != haveT) ? "convert<%^>(%^)" fmt(_laneType(wantT), e) : e;
+-- The element type by its name in simd::convert: Apple's knows 64-bit
+-- integers as long, not as the long long that i64 is there.
+fn _laneType(t NumType) String = t == INT64 ? "long" : cppType(t);
 
 -- Inline a node's value expression at channel `cel`.
 fn genExpr(ctx Ctx, n NIdx, cel String) String {
 	-- A loop variable (VarExpr) always emits as the bare C++ loop-var name,
 	-- never as `p->vN` -- even though it is cut Graph (cross-graph reference).
 	match (ctx.kind[n]) { varK(name): { return name; } _: {} }
+	if (`cgInitValue && !(ctx.notesInlets contains(n))) {
+		match (ctx.kind[n]) {
+			inletK(_, _, sp): {
+				-- no port has a sample yet: an input is what it is when
+				-- nothing is connected or set, its spec's init (else 0)
+				let v = match (sp) { some(x): x.spec.init; none: 0.0; };
+				return "%^(%^)" fmt(cppType(ctx.typ[n]), constStr(ConstVal.floats([v]), FLOAT64));
+			}
+			_: {}
+		}
+		-- what is computed later than init has no stored value yet
+		if (Rate.reset < ctx.nrate[n] && ctx _isRootNode(n) && n != `cgRoot) {
+			var `cgDstShape Shape = ctx _shV(n);
+			return _inlineExpr(ctx, n, cel);
+		}
+	}
 	let inInit Bool = `cgInInit;
 	-- In reset loops, NoteParam/Control roots bypass root factoring: their
 	-- materialized per-sample copies are zeroed/stale at note-on, so read the
@@ -660,6 +679,12 @@ fn _rngDraw(ctx Ctx, n NIdx, cel String, form String) String {
 	while (j < `cgSimdW) {
 		let lane = cel == "0" ? j toString : (j == 0 ? cel : "(%^ + %^)" fmt(cel, j));
 		let draw = form fmt(_rngStateRef(ctx, n, lane));
+		if (`cgSymLoop) {
+			-- lanes past the count are padding (the first lane never is)
+			parts push!(j == 0 ? draw : "(%^ < (usize)%^ ? %^ : %^(0))" fmt(lane, _sz(`cgLoopDim), draw, cppType(ctx.typ[n])));
+			j = j + 1;
+			continue;
+		}
 		let pf = `cgPadFrom;
 		parts push!((pf == 0 || j < pf % `cgSimdW) ? draw
 			: (cel == "0" ? "%^(0)" fmt(cppType(ctx.typ[n]))
@@ -735,7 +760,7 @@ fn _inlineExpr(ctx Ctx, n NIdx, cel String) String {
 			if (`cgSimdW > 0) {
 				-- lanes of all ones or 0, as 1 or 0 of the node's type
 				let ct = commonType(ctx.typ[ins[0]], ctx.typ[ins[1]]);
-				"cmp01<%^>%^" fmt(cppType(ctx.typ[n]),
+				"cmp01<%^>%^" fmt(_laneType(ctx.typ[n]),
 					genCompareStr(op, _simdWiden(ct, ctx.typ[ins[0]], genExpr(ctx, ins[0], cel)),
 					                  _simdWiden(ct, ctx.typ[ins[1]], genExpr(ctx, ins[1], cel))))
 			} else {
@@ -743,7 +768,7 @@ fn _inlineExpr(ctx Ctx, n NIdx, cel String) String {
 			}
 		}
 		castopK(ct):    (`cgSimdW > 0)
-			? "convert<%^>(%^)" fmt(cppType(ct), genExpr(ctx, ins[0], cel))
+			? "convert<%^>(%^)" fmt(_laneType(ct), genExpr(ctx, ins[0], cel))
 			: "%^(%^)" fmt(cppType(ct), genExpr(ctx, ins[0], cel));
 		selectK:        _inlineSelect(ctx, n, cel);
 		reduceK(op, cols): _genReduce(ctx, n, op, cols, cel);
@@ -1061,6 +1086,10 @@ fn _genVecSym(ctx Ctx, n NIdx, vop VecOp, cel String) String {
 			let alen = ins.dims[d];
 			let sp = _symSplit(cel, ins withDim(d, ctx.chans[ix]), d, ctx.chans[ix]);
 			let wrapped = "(usize)synthdef::mod(isize(%^), isize(%^))" fmt(ctx _symElem(ix, sp.a), _dz(alen));
+			if (ctx.suppressed[inp]) {
+				-- an in-place delay element read (inplaceDelayOps)
+				match (ctx.kind[inp]) { delayFixReadK(dl, _): { return "p->d%^[%^]" fmt(ctx.delays[dl].serial, wrapped); } _: {} }
+			}
 			return ctx _symElem(inp, _symJoin(sp, wrapped, alen));
 		}
 		permute(perm): {
@@ -2154,7 +2183,7 @@ fn _delayWriteStmt(ctx Ctx, n NIdx, d Int, cel String, treeSerial Int) String {
 	let vin = ctx.ins[n][0];
 	if (ctx.suppressed[vin]) {
 		return "p->d%^[synthdef::mod(isize(%^), isize(%^))] = %^; // %^ DelayWrite (in-place put)\n"
-			fmt(info.serial, genExpr(ctx, ctx.ins[vin][1], cel), info nchans,
+			fmt(info.serial, genExpr(ctx, ctx.ins[vin][1], cel), info.chans isSymbolic ? _sz(info.chans) : info nchans toString,
 			    genExpr(ctx, ctx.ins[vin][2], cel), treeSerial);
 	}
 	let value = genExpr(ctx, ctx.ins[n][0], cel);
@@ -2239,41 +2268,39 @@ fn _bufInterpFunc(i Interpolation) String = match (i) {
 	sinc:     "tzpl_buf_sinc";
 };
 
--- Channel index: single-channel reads/writes use startChan directly;
--- multichannel wrap (startChan + cel) & (buf->chans - 1).
-fn _bufChanExpr(chans Int, startChan Int, cel String, bufPtr String) String =
-	chans == 1 ? startChan toString
-	: "(%^ + %^) & (%^->chans - 1)" fmt(startChan, cel, bufPtr);
-
--- The per-lane channel subscript for a SIMD buffer gather: single-channel reads use
--- startChan directly; multichannel wrap (startChan + laneChan) & (bufRef->chans-1).
--- bufRef is the buffer-pointer expression visible at the gather site (`p->bufN` for
--- fixed reads, the lambda-cached `_b` for var reads).
-fn _bufSimdChanExpr(readChans Int, startChan Int, ci String, bufRef String) String =
-	readChans == 1 ? startChan toString
-	: "(%^ + %^) & (%^->chans - 1)" fmt(startChan, ci, bufRef);
+-- The buffer channel that lane j of loop channel `cel` reads or writes, of a
+-- read or write of `chans` channels from startChan. The channels are the
+-- last axis of the node's shape, so a loop channel is one of them by a
+-- wrap, whatever the index or the loop adds in front. `bref` is the buffer
+-- pointer visible at the access.
+fn _bufChan(chans Dim, startChan Int, cel String, j Int, bref String) String {
+	if (chans == 1) { return startChan == 0 ? "0" : "tzpl_buf_chan(%^, %^->chans)" fmt(startChan, bref); }
+	let lane = cel == "0" ? j toString : (j == 0 ? cel : "(%^ + %^)" fmt(cel, j));
+	let full = `cgSymLoop ? chans == `cgLoopDim : (chans isNumber && chans value == `cgLoopChans && `cgVoiceCount == 0);
+	let c = full ? lane : "%^ %% %^" fmt(lane, _sz(chans));
+	"tzpl_buf_chan(%^, %^->chans)" fmt(startChan == 0 ? c : "%^ + %^" fmt(startChan, c), bref)
+}
 
 -- BufFixRead (M5.4 SIMD): a 1-chan read splats the guarded scalar; a multichannel
 -- read gathers per lane. Mirrors the C++ BufFixRead visitor.
-fn _bufFixReadExpr(ctx Ctx, n NIdx, bi Int, index Int, readChans Int, startChan Int, cel String) String {
+fn _bufFixReadExpr(ctx Ctx, n NIdx, bi Int, index Int, readChans Dim, startChan Int, cel String) String {
 	let bp = ctx _bufPtr(bi);
 	if (`cgSimdW > 0) {
 		let w = `cgSimdW;
 		let t = ctx.typ[n];
-		let lc = `cgLoopChans;
 		if (readChans == 1) {
-			return _simdSplat(t, w, "(%^ ? %^->data[%^][tzpl_buf_tap(%^, %^->length)] : 0.0)" fmt(bp, bp, startChan, index, bp));
+			return _simdSplat(t, w, "(%^ ? %^->data[%^][tzpl_buf_tap(%^, %^->length)] : 0.0)" fmt(bp, bp, _bufChan(readChans, startChan, cel, 0, bp), index, bp));
 		}
 		var parts [String] = [];
 		var j = 0;
 		while (j < w) {
-			let chan = _bufSimdChanExpr(readChans, startChan, _simdLaneChanIdx(ctx, n, cel, j, readChans, lc), bp);
+			let chan = _bufChan(readChans, startChan, cel, j, bp);
 			parts push!("(%^ ? %^->data[%^][tzpl_buf_tap(%^, %^->length)] : 0.0)" fmt(bp, bp, chan, index, bp));
 			j = j + 1;
 		}
 		return "%^{%^}" fmt(_simdType(t, w), parts join(", "));
 	}
-	let chan = _bufChanExpr(readChans, startChan, cel, bp);
+	let chan = _bufChan(readChans, startChan, cel, 0, bp);
 	"(%^ ? %^->data[%^][tzpl_buf_tap(%^, %^->length)] : 0.0)" fmt(bp, bp, chan, index, bp)
 }
 
@@ -2288,30 +2315,29 @@ fn _bufGenRead(interp Interpolation, bref String, chan String, off String) Strin
 -- BufVarRead (M5.4 SIMD): a scalar-offset single-channel read splats; otherwise a
 -- per-lane gather wrapped in a lambda that caches the buffer pointer (`_b`). Mirrors
 -- the C++ BufVarRead visitor.
-fn _bufVarReadExpr(ctx Ctx, n NIdx, bi Int, interp Interpolation, readChans Int, startChan Int, cel String) String {
+fn _bufVarReadExpr(ctx Ctx, n NIdx, bi Int, interp Interpolation, readChans Dim, startChan Int, cel String) String {
 	let bp = ctx _bufPtr(bi);
 	if (`cgSimdW > 0) {
 		let w = `cgSimdW;
 		let t = ctx.typ[n];
-		let lc = `cgLoopChans;
 		let offNode = ctx.ins[n][0];
 		-- a mono voice value is per lane in a flat voice loop, not scalar
 		let scalarOff = ctx.chans[offNode] == 1 && !(`cgVoiceCount > 0 && ctx.graphOf[offNode] == `cgVoiceGraph);
 		let offExpr = scalarOff ? _genDelayOffScalar(ctx, offNode) : genExpr(ctx, offNode, cel);
 		if (readChans == 1 && scalarOff) {
-			return _simdSplat(t, w, _bufGenRead(interp, bp, startChan toString, offExpr));
+			return _simdSplat(t, w, _bufGenRead(interp, bp, _bufChan(readChans, startChan, cel, 0, bp), offExpr));
 		}
 		var parts [String] = [];
 		var j = 0;
 		while (j < w) {
-			let chan = _bufSimdChanExpr(readChans, startChan, _simdLaneChanIdx(ctx, n, cel, j, readChans, lc), "_b");
+			let chan = _bufChan(readChans, startChan, cel, j, "_b");
 			let off = scalarOff ? offExpr : "(%^)[%^]" fmt(offExpr, j);
 			parts push!(_bufGenRead(interp, "_b", chan, off));
 			j = j + 1;
 		}
 		return "[&]() -> %^ { auto _b = %^; return %^{%^}; }()" fmt(_simdType(t, w), bp, _simdType(t, w), parts join(", "));
 	}
-	let chan = _bufChanExpr(readChans, startChan, cel, bp);
+	let chan = _bufChan(readChans, startChan, cel, 0, bp);
 	let idx = genExpr(ctx, ctx.ins[n][0], cel);
 	match (interp) {
 		none: "(%^ ? %^->data[%^][tzpl_buf_tap(i64(%^), %^->length)] : 0.0)" fmt(bp, bp, chan, idx, bp);
@@ -2326,13 +2352,13 @@ fn _bufLengthExpr(ctx Ctx, n NIdx, bi Int) String {
 }
 
 -- BufWrite is a sink: a guarded multi-line store, like _delayWriteStmt.
-fn _bufWriteStmt(ctx Ctx, n NIdx, bi Int, writeChans Int, startChan Int, cel String, treeSerial Int) String {
+fn _bufWriteStmt(ctx Ctx, n NIdx, bi Int, writeChans Dim, startChan Int, cel String, treeSerial Int) String {
 	let bp = ctx _bufPtr(bi);
 	let index = genExpr(ctx, ctx.ins[n][1], cel);
 	let value = genExpr(ctx, ctx.ins[n][0], cel);
-	-- writeChans 0 = auto: match the input channel count (BufWrite::calcShape).
-	let wc = writeChans == 0 ? ctx _nchV(n) : writeChans;
-	let chan = _bufChanExpr(wc, startChan, cel, bp);
+	-- writeChans 0: a buffer channel for each channel written.
+	let wc = writeChans == 0 ? ctx.chans[n] : writeChans;
+	let chan = _bufChan(wc, startChan, cel, 0, bp);
 	let i1 = _tabs(`cgIndent + 1);
 	let i0 = _tabs(`cgIndent);
 	"if (%^) {\n" fmt(bp)
@@ -2361,28 +2387,64 @@ fn _bankLookupNodes(ctx Ctx) [Int] {
 -- synthc voicers are always flat (SoA), so a voicer-body lookup is a
 -- per-voice array indexed by the voice derived from cel.
 fn _bankSlot(ctx Ctx, lu NIdx, field String, cel String) String {
+	-- several lookups: the one that loop channel `cel` broadcasts from
+	let multi = _multiD(ctx.chans[lu]);
+	let ix = !multi ? "" : (`cgSymLoop ? "[%^]" fmt(ctx _symIdx(lu, cel, 0))
+		: _indexWrapShape(ctx.shape[lu], `cgDstShape, `cgLoopChans, cel));
 	if (ctx _isVoiceGraphDeep(ctx.graphOf[lu])) {
 		-- AoS: a VoiceState member (vs. inside a per-voice block, else
 		-- indexed by the loop's voice name). Mirrors the C++ bankSlot.
 		if (!`cgFlatVoice) {
-			if (`cgInVoiceLoop) { return "vs.lu%^_%^" fmt(ctx.serial[lu], field); }
-			return "p->voice_state[%^].lu%^_%^" fmt(`cgVoiceIdx, ctx.serial[lu], field);
+			if (`cgInVoiceLoop) { return "vs.lu%^_%^%^" fmt(ctx.serial[lu], field, ix); }
+			return "p->voice_state[%^].lu%^_%^%^" fmt(`cgVoiceIdx, ctx.serial[lu], field, ix);
 		}
 		let vi = `cgFlatChanShift == 0 ? cel : "(%^ >> %^)" fmt(cel, `cgFlatChanShift);
 		return "p->voice_lu%^_%^[%^]" fmt(ctx.serial[lu], field, vi);
 	}
-	"p->lu%^_%^" fmt(ctx.serial[lu], field)
+	"p->lu%^_%^%^" fmt(ctx.serial[lu], field, ix)
 }
 
-fn _bankFixReadExpr(ctx Ctx, n NIdx, index Int, readChans Int, startChan Int, cel String) String {
+-- What a lookup latches (pitch and velocity) and what it finds: a slot's
+-- type and name, and its value where the bank has no sample and has one.
+struct BankSlot { ty String, f String, unmapped String, found String }
+let BANK_SLOTS [BankSlot] = [
+	BankSlot { "i32", "p", "", "" },
+	BankSlot { "i32", "v", "", "" },
+	BankSlot { "tzpl_Buffer*", "buf", "nullptr", "e->buf" },
+	BankSlot { "f32", "rootKey", "0.0f", "e->rootKey" },
+	BankSlot { "f64", "sr", "0.0", "e->sampleRate" },
+	BankSlot { "f64", "len", "0.0", "e->buf ? (f64)e->buf->length : 0.0" },
+	BankSlot { "f64", "loopStart", "0.0", "e->loopStart" },
+	BankSlot { "f64", "loopEnd", "0.0", "e->loopEnd" },
+	BankSlot { "i32", "hasLoop", "0", "e->hasLoop" },
+];
+
+-- The slots of lookup lu as struct members, one for each of its channels: an
+-- array, or memory of the node (or of the voice) when their number depends
+-- on an argument.
+fn _bankSlotDecls(ctx Ctx, lu NIdx, ind String, voice Bool) String {
+	var s = "";
+	for (f : BANK_SLOTS) {
+		let nm = "lu%^_%^" fmt(ctx.serial[lu], f.f);
+		if (ctx.chans[lu] isSymbolic) {
+			s = s $ ind $ "%^* %^;\n" fmt(f.ty, nm);
+			if (voice) { _symAllocVoice(nm, ctx _csz(lu)); } else { _symAlloc(nm, ctx _csz(lu)); }
+		} else {
+			s = s $ ind $ "%^ %^%^;\n" fmt(f.ty, nm, _shape(ctx _nchV(lu)));
+		}
+	}
+	s
+}
+
+fn _bankFixReadExpr(ctx Ctx, n NIdx, index Int, readChans Dim, startChan Int, cel String) String {
 	let bp = _bankSlot(ctx, ctx.ins[n][0], "buf", cel);
-	let chan = _bufChanExpr(readChans, startChan, cel, bp);
+	let chan = _bufChan(readChans, startChan, cel, 0, bp);
 	"(%^ ? %^->data[%^][tzpl_buf_tap(%^, %^->length)] : 0.0)" fmt(bp, bp, chan, index, bp)
 }
 
-fn _bankVarReadExpr(ctx Ctx, n NIdx, interp Interpolation, readChans Int, startChan Int, cel String) String {
+fn _bankVarReadExpr(ctx Ctx, n NIdx, interp Interpolation, readChans Dim, startChan Int, cel String) String {
 	let bp = _bankSlot(ctx, ctx.ins[n][0], "buf", cel);
-	let chan = _bufChanExpr(readChans, startChan, cel, bp);
+	let chan = _bufChan(readChans, startChan, cel, 0, bp);
 	let idx = genExpr(ctx, ctx.ins[n][1], cel);
 	match (interp) {
 		none: "(%^ ? %^->data[%^][tzpl_buf_tap(i64(%^), %^->length)] : 0.0)" fmt(bp, bp, chan, idx, bp);
@@ -2399,6 +2461,7 @@ fn _bankLookupStmt(ctx Ctx, n NIdx, cel String, treeSerial Int) String {
 	let pSlot = _bankSlot(ctx, n, "p", cel);
 	let vSlot = _bankSlot(ctx, n, "v", cel);
 	let i0 = _tabs(`cgIndent);
+	let multi = _multiD(ctx.chans[n]);
 	var s = "%^ = std::min(std::max((i32)(%^ + 0.5f), 0), 127); // %^ BankLookup\n" fmt(pSlot, pitch, treeSerial);
 	s = s $ i0 $ "%^ = std::min(std::max((i32)(%^ + 0.5f), 0), 127);\n" fmt(vSlot, vel);
 	if (ctx _isVoiceGraphDeep(ctx.graphOf[n])) {
@@ -2406,9 +2469,9 @@ fn _bankLookupStmt(ctx Ctx, n NIdx, cel String, treeSerial Int) String {
 		-- the voice from cel. Mirrors the C++ BankLookup visitor.
 		let vi = !`cgFlatVoice ? `cgVoiceIdx
 			: (`cgFlatChanShift == 0 ? cel : "(%^ >> %^)" fmt(cel, `cgFlatChanShift));
-		s = s $ i0 $ "%^_lu%^_resolve(p, %^);\n" fmt(ctx.name, ctx.serial[n], vi);
+		s = s $ i0 $ "%^_lu%^_resolve(p, %^%^);\n" fmt(ctx.name, ctx.serial[n], vi, multi ? ", (int)(%^)" fmt(cel) : "");
 	} else {
-		s = s $ i0 $ "%^_lu%^_resolve(p);\n" fmt(ctx.name, ctx.serial[n]);
+		s = s $ i0 $ "%^_lu%^_resolve(p%^);\n" fmt(ctx.name, ctx.serial[n], multi ? ", (int)(%^)" fmt(cel) : "");
 	}
 	s
 }
@@ -2551,10 +2614,15 @@ fn _dimC(d Dim) String {
 		let c = t.num * (den // t.den);
 		if (c != 1 || t.atoms isEmpty) { fs push!("%^" fmt(c)); }
 		for (at : t.atoms) {
-			if (at >= DIM_LCM_BASE) {
-				var e = "";
-				for (x : `dimLcms[at - DIM_LCM_BASE]) { e = e length == 0 ? _dimC(x) : "dim_lcm(%^, %^)" fmt(e, _dimC(x)); }
-				fs push!(e);
+			if (at >= DIM_DERIVED_BASE) {
+				match (`dimDerived[at - DIM_DERIVED_BASE]) {
+					lcm(sizes): {
+						var e = "";
+						for (x : sizes) { e = e length == 0 ? _dimC(x) : "dim_lcm(%^, %^)" fmt(e, _dimC(x)); }
+						fs push!(e);
+					}
+					ceilDiv(s, n): { fs push!("((%^ + %^) / %^)" fmt(_dimC(s), n - 1, n)); }
+				}
 			} else {
 				fs push!("a[%^]" fmt(at));
 			}
@@ -2625,6 +2693,10 @@ fn _symKindOK(k NodeKind) Bool = match (k) {
 	-- control flow: the node is a block around its branches' own loops
 	ifK: true; switchK(_): true; forK: true; phiK(_): true; varK(_): true;
 	spectralChainK(_, _): true; spectralFrameK(_): true;
+	bufFixReadK(_, _, _, _): true; bufVarReadK(_, _, _, _): true; bufWriteK(_, _, _): true; bufLengthK(_): true;
+	bankLookupK(_): true; bankFixReadK(_, _, _): true; bankVarReadK(_, _, _): true;
+	bankRootKeyK: true; bankSampleRateK: true; bankLengthK: true;
+	bankLoopStartK: true; bankLoopEndK: true; bankHasLoopK: true;
 	_: false;
 };
 -- Reductions and the operations along an axis (_genVecSym).
@@ -3715,7 +3787,7 @@ fn _exprSimdDisqualified(ctx Ctx, e NIdx) Bool = match (ctx.kind[e]) {
 	voiceDoneK:           false;
 	delayFixReadK(_, _):  false;                           -- 1-sample + ring (M5.2)
 	delayVarReadK(_, _):  false;                           -- interpolation (M5.2)
-	delayWriteK(_):       false;                           -- 1-sample + ring (M5.2)
+	delayWriteK(_):       ctx.suppressed[ctx.ins[e][0]];   -- 1-sample + ring (M5.2); indexed stores are serial
 	bufFixReadK(_, _, _, _): false;                        -- gather (M5.4)
 	bufVarReadK(_, _, _, _): false;                        -- gather (M5.4)
 	bufWriteK(_, _, _):   true;                            -- a store per channel, serial only
@@ -3750,7 +3822,8 @@ fn _loopVecWorth(ctx Ctx, loop Loop) Bool {
 			let w = match (ctx.kind[e]) {
 				unopK(op): match (op) {
 					abs: false; neg: false; not: false; bitNot: false; sign: false; floor: false;
-					ceil: false; trunc: false; round: false; sqrt: false; _: true;
+					ceil: false; trunc: false; round: false; sqrt: false;
+					clo: false; cto: false; bitCeil: false; bitFloor: false; hasSingleBit: false; _: true;
 				};
 				binopK(op): match (op) { pow: true; atan2: true; hypot: true; mod: true; _: false; };
 				delayVarReadK(_, ip): _interpTaps(ip) length >= 2;
@@ -4438,16 +4511,7 @@ fn genVoicerDecls(ctx Ctx) String {
 			s = s $ ctx _genVoiceSpectralDecls;
 			for (lu : ctx _bankLookupNodes) {
 				if (ctx _isVoiceGraphDeep(ctx.graphOf[lu])) {
-					let u = ctx.serial[lu];
-					s = s $ "\t\ti32 lu%^_p;\n" fmt(u);
-					s = s $ "\t\ti32 lu%^_v;\n" fmt(u);
-					s = s $ "\t\ttzpl_Buffer* lu%^_buf;\n" fmt(u);
-					s = s $ "\t\tf32 lu%^_rootKey;\n" fmt(u);
-					s = s $ "\t\tf64 lu%^_sr;\n" fmt(u);
-					s = s $ "\t\tf64 lu%^_len;\n" fmt(u);
-					s = s $ "\t\tf64 lu%^_loopStart;\n" fmt(u);
-					s = s $ "\t\tf64 lu%^_loopEnd;\n" fmt(u);
-					s = s $ "\t\ti32 lu%^_hasLoop;\n" fmt(u);
+					s = s $ ctx _bankSlotDecls(lu, "\t\t", true);
 				}
 			}
 			s = s $ "\t};\n\n";
@@ -4476,15 +4540,7 @@ fn genVoicerDecls(ctx Ctx) String {
 		for (lu : ctx _bankLookupNodes) {
 			if (ctx.graphOf[lu] == bg) {
 				let u = ctx.serial[lu];
-				s = s $ _vDecl("i32", "voice_lu%^_p" fmt(u), mv, 1);
-				s = s $ _vDecl("i32", "voice_lu%^_v" fmt(u), mv, 1);
-				s = s $ _vDecl("tzpl_Buffer*", "voice_lu%^_buf" fmt(u), mv, 1);
-				s = s $ _vDecl("f32", "voice_lu%^_rootKey" fmt(u), mv, 1);
-				s = s $ _vDecl("f64", "voice_lu%^_sr" fmt(u), mv, 1);
-				s = s $ _vDecl("f64", "voice_lu%^_len" fmt(u), mv, 1);
-				s = s $ _vDecl("f64", "voice_lu%^_loopStart" fmt(u), mv, 1);
-				s = s $ _vDecl("f64", "voice_lu%^_loopEnd" fmt(u), mv, 1);
-				s = s $ _vDecl("i32", "voice_lu%^_hasLoop" fmt(u), mv, 1);
+				for (f : BANK_SLOTS) { s = s $ _vDecl(f.ty, "voice_lu%^_%^" fmt(u, f.f), mv, 1); }
 			}
 		}
 	}
@@ -4513,16 +4569,7 @@ fn genBankSlotDeclsScalar(ctx Ctx) String {
 	var s = "";
 	for (lu : ctx _bankLookupNodes) {
 		if (!(ctx _isVoiceGraph(ctx.graphOf[lu]))) {
-			let u = ctx.serial[lu];
-			s = s $ "\ti32 lu%^_p;\n" fmt(u);
-			s = s $ "\ti32 lu%^_v;\n" fmt(u);
-			s = s $ "\ttzpl_Buffer* lu%^_buf;\n" fmt(u);
-			s = s $ "\tf32 lu%^_rootKey;\n" fmt(u);
-			s = s $ "\tf64 lu%^_sr;\n" fmt(u);
-			s = s $ "\tf64 lu%^_len;\n" fmt(u);
-			s = s $ "\tf64 lu%^_loopStart;\n" fmt(u);
-			s = s $ "\tf64 lu%^_loopEnd;\n" fmt(u);
-			s = s $ "\ti32 lu%^_hasLoop;\n" fmt(u);
+			s = s $ ctx _bankSlotDecls(lu, "\t", false);
 		}
 	}
 	s
@@ -4696,7 +4743,7 @@ fn _genVoicerDelayInitValue(ctx Ctx, in0 NIdx, chans Int) String {
 	let bg = ctx _voicerBodyGraph(ctx _voicerNodes[0]);
 	var `cgVoiceCount Int = ctx _voicerMaxForGraph(bg);
 	var `cgVoiceGraph Int = bg;
-	if (ctx.cut[in0] isInstVarCut || ctx.cut[in0] isTempVarCut) {
+	if (ctx.nrate[in0] <= Rate.reset && (ctx.cut[in0] isInstVarCut || ctx.cut[in0] isTempVarCut)) {
 		let name = _varName(ctx, in0);
 		if (ctx.graphOf[in0] != bg) {
 			if (ctx.chans[in0] == 1) { return name; }
@@ -4768,8 +4815,8 @@ fn _genVoicerDelayInitAoS(ctx Ctx) String {
 		for (n : d.initters) {
 			match (ctx.kind[n]) {
 				delayInitK(_, offset): {
-					let value = genExpr(ctx, ctx.ins[n][0], "0");
 					if (d.chans == 1) {
+						let value = genExpr(ctx, ctx.ins[n][0], "0");
 						if (d.allocSize == 1) {
 							s = s $ "\t\tvs.d%^ = %^;\n" fmt(d.serial, value);
 						} else if (d.allocSize > 1) {
@@ -4850,8 +4897,8 @@ fn genDelayInit(ctx Ctx) String {
 		for (n : d.initters) {
 			match (ctx.kind[n]) {
 				delayInitK(_, offset): {
-					let value = genExpr(ctx, ctx.ins[n][0], "0");
 					if (d.chans == 1) {
+						let value = genExpr(ctx, ctx.ins[n][0], "0");
 						if (d.allocSize == 1) {
 							s = s $ "\tp->d%^ = %^;\n" fmt(d.serial, value);
 						} else if (d.allocSize > 1) {
@@ -4896,6 +4943,115 @@ fn genDelayInit(ctx Ctx) String {
 	s
 }
 
+-- The most a maximum delay can be. A value known at init is itself; one
+-- that depends on inputs is bounded by their ranges (Iv,
+-- tzpl_matrix_transform.hpp), since the line is sized once, when the node is
+-- made. `lo` and `hi` say whether each end is bounded.
+struct IvText { s String, lo Bool, hi Bool }
+fn _ivFn(f String, a IvText, b IvText, lo Bool, hi Bool) IvText =
+	IvText { s: "%^(%^, %^)" fmt(f, a.s, b.s), lo: lo, hi: hi };
+
+fn _ivText(ctx Ctx, n NIdx, cel String) IvText {
+	let ins = ctx.ins[n];
+	if (ctx.nrate[n] <= Rate.init) { return IvText { s: "iv(f64(%^))" fmt(genExpr(ctx, n, cel)), lo: true, hi: true }; }
+	let unknown = IvText { s: "Iv{-1e300, 1e300}", lo: false, hi: false };
+	fn spec(lo Float, hi Float) IvText = IvText { s: "Iv{%^, %^}" fmt(min(lo, hi), max(lo, hi)), lo: true, hi: true };
+	match (ctx.kind[n]) {
+		inletK(_, _, sp):     match (sp) { some(x): spec(x.spec.lo, x.spec.hi); none: unknown; };
+		noteParamK(sp, _, _): spec(sp.lo, sp.hi);
+		castopK(_):           ctx _ivText(ins[0], cel);
+		compareopK(_):        IvText { s: "Iv{0., 1.}", lo: true, hi: true };
+		selectK: {
+			var r = ctx _ivText(ins[1], cel);
+			var i = 2;
+			while (i < ins length) {
+				let x = ctx _ivText(ins[i], cel);
+				r = _ivFn("iv_union", r, x, r.lo && x.lo, r.hi && x.hi);
+				i = i + 1;
+			}
+			r
+		}
+		unopK(op): {
+			let unit = match (op) { sin: true; cos: true; sinpi: true; cospi: true; tanh: true; _: false; };
+			if (unit) { return IvText { s: "Iv{-1., 1.}", lo: true, hi: true }; }
+			let a = ctx _ivText(ins[0], cel);
+			match (op) {
+				neg: IvText { s: "iv_neg(%^)" fmt(a.s), lo: a.hi, hi: a.lo };
+				abs: IvText { s: "iv_abs(%^)" fmt(a.s), lo: true, hi: a.lo && a.hi };
+				_: {
+					-- increasing functions
+					let up = match (op) { floor: true; ceil: true; trunc: true; round: true; sqrt: true; exp: true; exp2: true; _: false; };
+					if (!up || !(a.lo && a.hi)) { return unknown; }
+					IvText { s: "[&]{ Iv a = %^; return Iv{f64(%^), f64(%^)}; }()"
+						fmt(a.s, genUnopStr(op, false, "a.lo"), genUnopStr(op, false, "a.hi")), lo: true, hi: true }
+				}
+			}
+		}
+		binopK(op): {
+			let a = ctx _ivText(ins[0], cel);
+			let b = ctx _ivText(ins[1], cel);
+			let all = a.lo && a.hi && b.lo && b.hi;
+			match (op) {
+				add: _ivFn("iv_add", a, b, a.lo && b.lo, a.hi && b.hi);
+				sub: _ivFn("iv_sub", a, b, a.lo && b.hi, a.hi && b.lo);
+				min: _ivFn("iv_min", a, b, a.lo && b.lo, a.hi || b.hi);
+				max: _ivFn("iv_max", a, b, a.lo || b.lo, a.hi && b.hi);
+				mul: all ? _ivFn("iv_mul", a, b, true, true) : unknown;
+				div: {
+					let r = ctx valueRange(ins[1]);
+					all && (r.0 > 0.0 || r.1 < 0.0) ? _ivFn("iv_div", a, b, true, true) : unknown
+				}
+				_: unknown;
+			}
+		}
+		_: unknown;
+	}
+}
+
+-- Run-time delay lines whose maximum delay has no bound, as messages.
+fn _unboundedDelays(ctx Ctx) [String] {
+	var out [String] = [];
+	var `cgInInit Bool = true;
+	for (d : ctx.delays) {
+		if (d.allocSize != 0 || d.maxDelay == NONE) { continue; }
+		let v = ctx.ins[d.maxDelay][0];
+		var `cgSymLoop Bool = ctx.chans[v] isSymbolic;
+		var `cgLoopDim Dim = ctx.chans[v];
+		if (!((ctx _ivText(v, "0")).hi)) {
+			let m = "the maximum delay of a delayVar depends on a signal of no known range (clip it, or give the maximum separately)";
+			if (!(out contains(m))) { out push!(m); }
+		}
+	}
+	out
+}
+
+-- The maximum delay of d in samples: statements to run first (indented by
+-- `ind`), and the expression. The largest of its channels: they share a
+-- write head and a mask.
+fn _maxDelayC(ctx Ctx, d DelayInfo, ind String) (String, String) {
+	let v = ctx.ins[d.maxDelay][0];
+	fn one(cel String) String = ctx.nrate[v] <= Rate.init ? genExpr(ctx, v, cel) : "%^.hi" fmt((ctx _ivText(v, cel)).s);
+	if (ctx.chans[v] == 1) { return ("", one("0")); }
+	let nm = "d%^_max" fmt(d.serial);
+	var `cgDstShape Shape = ctx.shape[v];
+	var s = ind $ "f64 %^ = 0;\n" fmt(nm);
+	if (ctx.chans[v] isSymbolic) {
+		var `cgSymLoop Bool = true;
+		var `cgLoopDim Dim = ctx.chans[v];
+		var `cgLoopChans Int = NONE;
+		var `cgSimdW Int = 0;
+		s = s $ ind $ "for (usize c = 0; c < (usize)%^; ++c) %^ = std::max(%^, f64(%^));\n" fmt(ctx _csz(v), nm, nm, one("c"));
+		return (s, nm);
+	}
+	var `cgLoopChans Int = ctx _nchV(v);
+	var c = 0;
+	while (c < ctx _nchV(v)) {
+		s = s $ ind $ "%^ = std::max(%^, f64(%^));\n" fmt(nm, nm, one(c toString));
+		c = c + 1;
+	}
+	(s, nm)
+}
+
 -- Per-delay buffer setup at init: write position, mask, and (for runtime-sized
 -- delays) the calloc'd ring buffer. Mirrors C++ CppCodeGen::genDelayAlloc.
 --   allocSize == 1 : scalar delay, nothing to set up here.
@@ -4920,7 +5076,8 @@ fn genDelayAlloc(ctx Ctx) String {
 			if (d.allocSize > 1) { s = s $ "\tp->d%^_mask = %^;\n" fmt(d.serial, d.allocSize - 1); }
 		} else if (d.maxDelay != NONE) {
 			let headroom = max(4, d.maxOverread);
-			let maxExpr = genExpr(ctx, ctx.ins[d.maxDelay][0], "0");
+			let (maxPre, maxExpr) = ctx _maxDelayC(d, "\t");
+			s = s $ maxPre;
 			let ty = cppType(d.typ);
 			-- + maxBlock: a block-wise delay writes the whole block before its
 			-- reads (plan 4.4), so the ring must hold max delay + a block
@@ -4973,7 +5130,8 @@ fn genVoiceDelayAlloc(ctx Ctx) String {
 				s = s $ "\t\tvs.d%^_mask = %^;\n" fmt(d.serial, d.allocSize - 1);
 			} else if (d.maxDelay != NONE) {
 				let headroom = max(4, d.maxOverread);
-				let maxExpr = genExpr(ctx, ctx.ins[d.maxDelay][0], "0");
+				let (maxPre, maxExpr) = ctx _maxDelayC(d, "\t\t");
+				s = s $ maxPre;
 				let ty = cppType(d.typ);
 				s = s $ "\t\tu64 d%^_size = nextPowerOfTwo(%^+u64(ceil(%^)));\n" fmt(d.serial, headroom, maxExpr);
 				s = s $ "\t\tvs.d%^_mask = d%^_size - 1;\n" fmt(d.serial, d.serial);
@@ -5007,9 +5165,9 @@ fn genVoiceDelayAlloc(ctx Ctx) String {
 			s = s $ "\tfor (int v = 0; v < %^; ++v) p->voice_d%^_mask[v] = %^;\n" fmt(_vl(mv), d.serial, d.allocSize - 1);
 		} else if (d.maxDelay != NONE) {
 			let headroom = max(4, d.maxOverread);
-			let maxExpr = genExpr(ctx, ctx.ins[d.maxDelay][0], "0");
+			let (maxPre, maxExpr) = ctx _maxDelayC(d, "\t\t");
 			let ty = cppType(d.typ);
-			s = s $ "\t{\n";
+			s = s $ "\t{\n" $ maxPre;
 			s = s $ "\t\tu64 d%^_size = nextPowerOfTwo(%^+u64(ceil(%^)));\n" fmt(d.serial, headroom, maxExpr);
 			s = s $ "\t\tfor (int v = 0; v < %^; ++v) {\n" fmt(_vl(mv));
 			s = s $ "\t\t\tp->voice_d%^_mask[v] = d%^_size - 1;\n" fmt(d.serial, d.serial);
@@ -5029,6 +5187,7 @@ fn genVoiceDelayAlloc(ctx Ctx) String {
 }
 
 fn genInitFun(ctx Ctx, name String) String {
+	var `cgInitValue Bool = true;
 	var s = "tzpl_SErr %^_init(%^* p) {\n\tf64 fs = p->fs;\n\tp->sd = 1./fs;\n" fmt(name, name);
 	-- Init code that names an input port (an AoS voice row) sees row 0.
 	for (x : ctx.inlets) {
@@ -5610,6 +5769,13 @@ fn genResetFun(ctx Ctx, name String) String {
 	s = s $ "\t%^_init(p);\n" fmt(name);
 	for (ser : ctx.bufSerials) { s = s $ "\tp->buf%^ = save_buf%^;\n" fmt(ser, ser); }
 	for (ser : ctx.bankSerials) { s = s $ "\tp->bank%^ = save_bank%^;\n" fmt(ser, ser); }
+	-- a lookup outside a voice is made once, at init, which had no bank
+	for (lu : ctx _bankLookupNodes) {
+		if (ctx _isVoiceGraphDeep(ctx.graphOf[lu])) { continue; }
+		let multi = _multiD(ctx.chans[lu]);
+		s = s $ "\t%^%^_lu%^_resolve(p%^);\n" fmt(multi ? "for (int c = 0; c < %^; ++c) " fmt(ctx _csz(lu)) : "",
+			name, ctx.serial[lu], multi ? ", c" : "");
+	}
 	s = s $ "\treturn tzpl_errNone;\n}\n\n";
 	s
 }
@@ -6967,14 +7133,19 @@ fn _feedbackBlockGuard(ctx Ctx, d Int, region [Int]) (Bool, String, String) {
 			var `cgIndent Int = 2;
 			var `cgRoot Int = NONE;
 			var `cgSimdW Int = 0;
-			var `cgLoopChans Int = ctx _nchV(t) max(1);
+			var `cgLoopChans Int = ctx.chans[t] isSymbolic ? NONE : ctx _nchV(t) max(1);
 			var `cgDstShape Shape = ctx.shape[t];
 			var code = "";
-			var c = 0;
-			while (c < ctx _nchV(t) max(1)) {
-				let e = ctx _isRootNode(t) ? _varRef(ctx, t, c toString) : genExpr(ctx, t, c toString);
-				code = code $ "\t\t%^ = std::min(%^, double(%^));\n" fmt(nm, nm, e);
-				c = c + 1;
+			if (ctx.chans[t] isSymbolic) {
+				let e = ctx _symElem(t, "c");
+				code = "\t\tfor (usize c = 0; c < (usize)%^; ++c) %^ = std::min(%^, double(%^));\n" fmt(ctx _csz(t), nm, nm, e);
+			} else {
+				var c = 0;
+				while (c < ctx _nchV(t) max(1)) {
+					let e = ctx _isRootNode(t) ? _varRef(ctx, t, c toString) : genExpr(ctx, t, c toString);
+					code = code $ "\t\t%^ = std::min(%^, double(%^));\n" fmt(nm, nm, e);
+					c = c + 1;
+				}
 			}
 			let rl = ctx _rowLocalsFor("bi", code);
 			chk = chk $ "\tdouble %^ = 1e300;\n\t{\n" fmt(nm) $ rl.bases
@@ -7469,6 +7640,7 @@ fn _regionVecOK(ctx Ctx, region [Int], subRead NIdx) Bool {
 				match (ctx.kind[e]) {
 					unopK(op): { match (op) {
 						abs: {} neg: {} not: {} bitNot: {} sign: {} floor: {} ceil: {} trunc: {} round: {} sqrt: {}
+						clo: {} cto: {} bitCeil: {} bitFloor: {} hasSingleBit: {}
 						_: { worth = true; }
 					} }
 					binopK(op): { match (op) { pow: { worth = true; } atan2: { worth = true; } hypot: { worth = true; } mod: { worth = true; } _: {} } }
@@ -7668,86 +7840,28 @@ fn genSwapBufferFun(ctx Ctx, name String) String {
 
 -- One resolver per bank lookup: maps the latched (pitch, velocity) through
 -- the bank's cell table to a buffer pointer + metadata. Called from the
--- reset loops (noteOn/init) and from swapSampleBank. Mirrors
--- genSampleBankResolvers byte-for-byte (synthc voicers are flat-only).
+-- reset loops (noteOn/init) and from swapSampleBank, with the voice in a
+-- voicer, and the channel where the lookup has several.
 fn genSampleBankResolvers(ctx Ctx, name String) String {
 	var s = "";
 	for (lu : ctx _bankLookupNodes) {
 		let bser = match (ctx.kind[lu]) { bankLookupK(bi): ctx.bankSerials[bi]; _: 0; };
 		let u = ctx.serial[lu];
-		if (!`cgFlatVoice && ctx _isVoiceGraphDeep(ctx.graphOf[lu])) {
-			-- AoS: the voice's slots are VoiceState members (mirrors the C++
-			-- genSampleBankResolvers AoS branch).
-			s = s $ "static void %^_lu%^_resolve(%^* p, int v) {\n" fmt(name, u, name);
-			s = s $ "\tauto& vs = p->voice_state[v];\n";
-			s = s $ "\ttzpl_SampleBank* bk = p->bank%^;\n" fmt(bser);
-			s = s $ "\tint idx = bk ? bk->map[vs.lu%^_p * 128 + vs.lu%^_v] : TZPL_SAMPLEBANK_UNMAPPED;\n" fmt(u, u);
-			s = s $ "\tif (idx == TZPL_SAMPLEBANK_UNMAPPED) {\n";
-			s = s $ "\t\tvs.lu%^_buf = nullptr;\n" fmt(u);
-			s = s $ "\t\tvs.lu%^_rootKey = 0.0f;\n" fmt(u);
-			s = s $ "\t\tvs.lu%^_sr = 0.0;\n" fmt(u);
-			s = s $ "\t\tvs.lu%^_len = 0.0;\n" fmt(u);
-			s = s $ "\t\tvs.lu%^_loopStart = 0.0;\n" fmt(u);
-			s = s $ "\t\tvs.lu%^_loopEnd = 0.0;\n" fmt(u);
-			s = s $ "\t\tvs.lu%^_hasLoop = 0;\n" fmt(u);
-			s = s $ "\t} else {\n";
-			s = s $ "\t\ttzpl_SampleBankEntry* e = &bk->samples[idx];\n";
-			s = s $ "\t\tvs.lu%^_buf = e->buf;\n" fmt(u);
-			s = s $ "\t\tvs.lu%^_rootKey = e->rootKey;\n" fmt(u);
-			s = s $ "\t\tvs.lu%^_sr = e->sampleRate;\n" fmt(u);
-			s = s $ "\t\tvs.lu%^_len = e->buf ? (f64)e->buf->length : 0.0;\n" fmt(u);
-			s = s $ "\t\tvs.lu%^_loopStart = e->loopStart;\n" fmt(u);
-			s = s $ "\t\tvs.lu%^_loopEnd = e->loopEnd;\n" fmt(u);
-			s = s $ "\t\tvs.lu%^_hasLoop = e->hasLoop;\n" fmt(u);
-			s = s $ "\t}\n";
-			s = s $ "}\n\n";
-		} else if (ctx _isVoiceGraph(ctx.graphOf[lu])) {
-			s = s $ "static void %^_lu%^_resolve(%^* p, int v) {\n" fmt(name, u, name);
-			s = s $ "\ttzpl_SampleBank* bk = p->bank%^;\n" fmt(bser);
-			s = s $ "\tint idx = bk ? bk->map[p->voice_lu%^_p[v] * 128 + p->voice_lu%^_v[v]] : TZPL_SAMPLEBANK_UNMAPPED;\n" fmt(u, u);
-			s = s $ "\tif (idx == TZPL_SAMPLEBANK_UNMAPPED) {\n";
-			s = s $ "\t\tp->voice_lu%^_buf[v] = nullptr;\n" fmt(u);
-			s = s $ "\t\tp->voice_lu%^_rootKey[v] = 0.0f;\n" fmt(u);
-			s = s $ "\t\tp->voice_lu%^_sr[v] = 0.0;\n" fmt(u);
-			s = s $ "\t\tp->voice_lu%^_len[v] = 0.0;\n" fmt(u);
-			s = s $ "\t\tp->voice_lu%^_loopStart[v] = 0.0;\n" fmt(u);
-			s = s $ "\t\tp->voice_lu%^_loopEnd[v] = 0.0;\n" fmt(u);
-			s = s $ "\t\tp->voice_lu%^_hasLoop[v] = 0;\n" fmt(u);
-			s = s $ "\t} else {\n";
-			s = s $ "\t\ttzpl_SampleBankEntry* e = &bk->samples[idx];\n";
-			s = s $ "\t\tp->voice_lu%^_buf[v] = e->buf;\n" fmt(u);
-			s = s $ "\t\tp->voice_lu%^_rootKey[v] = e->rootKey;\n" fmt(u);
-			s = s $ "\t\tp->voice_lu%^_sr[v] = e->sampleRate;\n" fmt(u);
-			s = s $ "\t\tp->voice_lu%^_len[v] = e->buf ? (f64)e->buf->length : 0.0;\n" fmt(u);
-			s = s $ "\t\tp->voice_lu%^_loopStart[v] = e->loopStart;\n" fmt(u);
-			s = s $ "\t\tp->voice_lu%^_loopEnd[v] = e->loopEnd;\n" fmt(u);
-			s = s $ "\t\tp->voice_lu%^_hasLoop[v] = e->hasLoop;\n" fmt(u);
-			s = s $ "\t}\n";
-			s = s $ "}\n\n";
-		} else {
-			s = s $ "static void %^_lu%^_resolve(%^* p) {\n" fmt(name, u, name);
-			s = s $ "\ttzpl_SampleBank* bk = p->bank%^;\n" fmt(bser);
-			s = s $ "\tint idx = bk ? bk->map[p->lu%^_p * 128 + p->lu%^_v] : TZPL_SAMPLEBANK_UNMAPPED;\n" fmt(u, u);
-			s = s $ "\tif (idx == TZPL_SAMPLEBANK_UNMAPPED) {\n";
-			s = s $ "\t\tp->lu%^_buf = nullptr;\n" fmt(u);
-			s = s $ "\t\tp->lu%^_rootKey = 0.0f;\n" fmt(u);
-			s = s $ "\t\tp->lu%^_sr = 0.0;\n" fmt(u);
-			s = s $ "\t\tp->lu%^_len = 0.0;\n" fmt(u);
-			s = s $ "\t\tp->lu%^_loopStart = 0.0;\n" fmt(u);
-			s = s $ "\t\tp->lu%^_loopEnd = 0.0;\n" fmt(u);
-			s = s $ "\t\tp->lu%^_hasLoop = 0;\n" fmt(u);
-			s = s $ "\t} else {\n";
-			s = s $ "\t\ttzpl_SampleBankEntry* e = &bk->samples[idx];\n";
-			s = s $ "\t\tp->lu%^_buf = e->buf;\n" fmt(u);
-			s = s $ "\t\tp->lu%^_rootKey = e->rootKey;\n" fmt(u);
-			s = s $ "\t\tp->lu%^_sr = e->sampleRate;\n" fmt(u);
-			s = s $ "\t\tp->lu%^_len = e->buf ? (f64)e->buf->length : 0.0;\n" fmt(u);
-			s = s $ "\t\tp->lu%^_loopStart = e->loopStart;\n" fmt(u);
-			s = s $ "\t\tp->lu%^_loopEnd = e->loopEnd;\n" fmt(u);
-			s = s $ "\t\tp->lu%^_hasLoop = e->hasLoop;\n" fmt(u);
-			s = s $ "\t}\n";
-			s = s $ "}\n\n";
-		}
+		let voice = ctx _isVoiceGraphDeep(ctx.graphOf[lu]);
+		let flat = voice && `cgFlatVoice;
+		let multi = _multiD(ctx.chans[lu]);
+		let pre = flat ? "p->voice_lu" : (voice ? "vs.lu" : "p->lu");
+		let ix = flat ? "[v]" : (multi ? "[c]" : "");
+		s = s $ "static void %^_lu%^_resolve(%^* p%^%^) {\n" fmt(name, u, name, voice ? ", int v" : "", multi ? ", int c" : "");
+		if (voice && !flat) { s = s $ "\tauto& vs = p->voice_state[v];\n"; }
+		s = s $ "\ttzpl_SampleBank* bk = p->bank%^;\n" fmt(bser);
+		s = s $ "\tint idx = bk ? bk->map[%^%^_p%^ * 128 + %^%^_v%^] : TZPL_SAMPLEBANK_UNMAPPED;\n" fmt(pre, u, ix, pre, u, ix);
+		s = s $ "\tif (idx == TZPL_SAMPLEBANK_UNMAPPED) {\n";
+		for (f : BANK_SLOTS) { if (f.unmapped length > 0) { s = s $ "\t\t%^%^_%^%^ = %^;\n" fmt(pre, u, f.f, ix, f.unmapped); } }
+		s = s $ "\t} else {\n";
+		s = s $ "\t\ttzpl_SampleBankEntry* e = &bk->samples[idx];\n";
+		for (f : BANK_SLOTS) { if (f.found length > 0) { s = s $ "\t\t%^%^_%^%^ = %^;\n" fmt(pre, u, f.f, ix, f.found); } }
+		s = s $ "\t}\n}\n\n";
 	}
 	s
 }
@@ -7767,14 +7881,17 @@ fn genSwapSampleBankFun(ctx Ctx, name String) String {
 		for (lu : lookups) {
 			let lubi = match (ctx.kind[lu]) { bankLookupK(b): b; _: NONE; };
 			if (lubi == bi) {
+				let multi = _multiD(ctx.chans[lu]);
+				let each = multi ? "for (int c = 0; c < %^; ++c) " fmt(ctx _csz(lu)) : "";
+				let arg = multi ? ", c" : "";
 				-- Deep: a lookup nested in a control-flow subgraph of the
 				-- voice body is still per-voice (mirrors the C++, which
 				-- checks isVoicerSubgraph transitively).
 				if (ctx _isVoiceGraphDeep(ctx.graphOf[lu])) {
 					let mv = ctx _voicerMaxVoices(ctx _voicerNodes[0]);
-					s = s $ "\t\t\tfor (int v = 0; v < %^; ++v) %^_lu%^_resolve(p, v);\n" fmt(_vl(mv), name, ctx.serial[lu]);
+					s = s $ "\t\t\tfor (int v = 0; v < %^; ++v) %^%^_lu%^_resolve(p, v%^);\n" fmt(_vl(mv), each, name, ctx.serial[lu], arg);
 				} else {
-					s = s $ "\t\t\t%^_lu%^_resolve(p);\n" fmt(name, ctx.serial[lu]);
+					s = s $ "\t\t\t%^%^_lu%^_resolve(p%^);\n" fmt(each, name, ctx.serial[lu], arg);
 				}
 			}
 		}
@@ -7892,14 +8009,16 @@ fn genLoadBufferDefs(ctx Ctx) String {
 	if (ctx.bufSerials length == 0) { return ""; }
 	var spans = [Int]();
 	for (ser : ctx.bufSerials) { spans push!(1); }
+	var defaults [Int] = [];
+	for (a : ctx.dimArgs) { defaults push!(a.init); }
 	var n = 0;
 	for (k : ctx.kind) {
 		match (k) {
-			bufFixReadK(bi, _, rc, sc): { if (sc + rc > spans[bi]) { spans[bi] = sc + rc; } }
-			bufVarReadK(bi, _, rc, sc): { if (sc + rc > spans[bi]) { spans[bi] = sc + rc; } }
+			bufFixReadK(bi, _, rc, sc): { spans[bi] = max(spans[bi], sc + eval(rc, defaults)); }
+			bufVarReadK(bi, _, rc, sc): { spans[bi] = max(spans[bi], sc + eval(rc, defaults)); }
 			bufWriteK(bi, wc, sc): {
 				-- writeChans 0 = auto: match the input channel count (BufWrite::calcShape).
-				let w = wc == 0 ? ctx _nchV(n) : wc;
+				let w = eval(wc == 0 ? ctx.chans[n] : wc, defaults);
 				if (sc + w > spans[bi]) { spans[bi] = sc + w; }
 			}
 			_: {}
@@ -8004,7 +8123,7 @@ fn hasOpenVoices(ctx Ctx) Bool {
 fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false,
           variant Bool = false) String {
 	var `dimArgs [DimArg] = ctx.dimArgs;
-	var `dimLcms [[Dim]] = ctx.dimLcms;
+	var `dimDerived [DimDerived] = ctx.dimDerived;
 	var `dimConds [DimCond] = ctx.dimConds;
 	-- A def with instantiation arguments: the general body (see _sz).
 	var `cgSym Bool = !(ctx.dimArgs isEmpty);
@@ -8043,6 +8162,9 @@ fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false,
 	var `cgVariant Bool = variant;
 	var `cgIndent Int = 1;
 	var `cgInInit Bool = false;
+	-- True while emitting the init function: an input reads as its initial
+	-- value (see genExpr).
+	var `cgInitValue Bool = false;
 	var `cgRoot Int = 0;
 	var `cgLoopChans Int = 1;
 	-- Target SIMD width (0 = scalar; M5 enables 2/4). Threaded for the SIMD port;
@@ -8110,6 +8232,7 @@ fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false,
 	for (n : ctx.sorted) {
 		if (flatV && ctx _isVoiceGraphDeep(ctx.graphOf[n]) && _multiD(ctx.chans[n]) && !(ctx _nchV(n) hasSingleBit)) { flatV = false; }
 	}
+	for (lu : ctx _bankLookupNodes) { if (ctx _isVoiceGraphDeep(ctx.graphOf[lu]) && _multiD(ctx.chans[lu])) { flatV = false; } }
 	var `cgFlatVoice Bool = flatV;
 	-- The voicer's `notes` input: its port serial and row width.
 	var `cgNotesSn Int = 0;
@@ -8140,6 +8263,9 @@ fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false,
 	-- True while emitting a voicer region one group of 4 voices at a time
 	-- (G, the group's first voice, is in scope; M9).
 	var `cgVoiceGroup Bool = false;
+
+	let unbounded = ctx _unboundedDelays;
+	if (!(unbounded isEmpty)) { return "error: %^:\n  %^" fmt(name, unbounded join("\n  ")); }
 
 	var s = "\n";
 	s = s $ "#include \"tzpl_plugin_abi.h\"\n";
@@ -8246,6 +8372,10 @@ struct VariantCode {
 }
 
 fn genVariant(ctx Ctx, vname String, simdWidth Int) VariantCode {
+	-- (the port signature evaluates sizes, before genCpp sets these)
+	var `dimArgs [DimArg] = ctx.dimArgs;
+	var `dimDerived [DimDerived] = ctx.dimDerived;
+	var `dimConds [DimCond] = ctx.dimConds;
 	var sig = "";
 	for (n : ctx.inlets) { sig = sig $ _portDef(ctx, n, "in", _portSerial(ctx, n), false); }
 	sig = sig $ "--\n";

@@ -456,6 +456,7 @@ fn typeInference(ctx Ctx) Void {
 	let wl = newWorkList(ctx numNodes);
 	for (n : ctx.sorted) { wl wlPush(n); }
 	ctx drainTypes(wl);
+	ctx constrainIndexes(wl);
 }
 
 ---------------------------------------------------------------------------
@@ -555,6 +556,7 @@ fn _appendCastNode(ctx Ctx, inp NIdx, t NumType, g Int, serial Int) Int {
 	ctx.serial push!(serial);
 	ctx.nrate push!(ctx.nrate[inp]);
 	ctx.typ push!(t);
+	ctx.shape push!(ctx.shape[inp]);
 	ctx.chans push!(ctx.chans[inp]);
 	ctx.graphOf push!(g);
 	ctx.cut push!(GraphCut.none);
@@ -933,6 +935,21 @@ fn _treeAddAntecedent(ctx Ctx, treeIdx Int, anteTreeIdx Int, sep Bool) Void {
 -- too and the VecAts load the state directly (appended to fixReaders). The
 -- block code generator (M4) must order those loads before the store.
 
+-- Is r among the nodes that n is computed from in this sample?
+fn _dependsOn(ctx Ctx, n NIdx, r NIdx) Bool {
+	var seen = Set(NONE);
+	var work [Int] = [n];
+	while (work length > 0) {
+		let x = work pop!;
+		if (x == r) { return true; }
+		if (seen contains(x)) { continue; }
+		seen insert!(x);
+		work append!(ctx.ins[x]);
+		work append!(ctx.subs[x]);
+	}
+	false
+}
+
 fn _inplaceForWrite(ctx Ctx, n NIdx, d Int) Void {
 	let info = ctx.delays[d];
 	if (info.allocSize != 1) { return; }
@@ -954,10 +971,19 @@ fn _inplaceForWrite(ctx Ctx, n NIdx, d Int) Void {
 	};
 	if (!readsSame) { return; }
 	if (ctx.graphOf[r] != 0) { return; }
-	if (ctx.chans[ctx.ins[p][1]] != 1 || ctx.chans[ctx.ins[p][2]] != 1) { return; }
+	let m = ctx.chans[ctx.ins[p][1]];
+	if (ctx.chans[ctx.ins[p][2]] != m) { return; }
+	if (m != 1) {
+		-- A row of elements: m indexed stores, in order. What they store and
+		-- where must not read the state back through one of the reads below,
+		-- which would see the stores before it (addDelayOrdering keeps the
+		-- reads in loops before this one).
+		if (ctx.shape[r].rank > 1 || ctx _dependsOn(ctx.ins[p][1], r) || ctx _dependsOn(ctx.ins[p][2], r)) { return; }
+		ctx.shape[n] = ctx.shape[ctx.ins[p][1]];
+	}
 
 	ctx.suppressed[p] = true;
-	ctx.chans[n] = 1 asDim;
+	ctx.chans[n] = m;
 
 	-- iterate r's consumers distinct in first-occurrence order (the C++
 	-- consumer bag is distinct; synthc's array carries one entry per edge)
@@ -969,7 +995,7 @@ fn _inplaceForWrite(ctx Ctx, n NIdx, d Int) Void {
 		seen insert!(c);
 		let ok = match (ctx.kind[c]) {
 			vecK(vop): match (vop) {
-				at(_): ctx.chans[c] == 1 && ctx.chans[ctx.ins[c][1]] == 1;
+				at(_): m == 1 ? ctx.chans[c] == 1 && ctx.chans[ctx.ins[c][1]] == 1 : ctx.ins[c][0] == r;
 				_: false;
 			};
 			_: false;
@@ -1283,7 +1309,7 @@ fn splitRates(ctx Ctx) Void {
 -- passes only.
 fn analyzeM0(ctx Ctx) Ctx {
 	var `dimArgs [DimArg] = ctx.dimArgs;
-	var `dimLcms [[Dim]] = ctx.dimLcms;
+	var `dimDerived [DimDerived] = ctx.dimDerived;
 	var `dimConds [DimCond] = ctx.dimConds;
 	ctx mergeDelays;
 	ctx topologicalSortExprs;
@@ -1314,7 +1340,7 @@ fn checkSpectralBodies(ctx Ctx) Void {
 -- Analysis up to (and including) type inference and rates.
 fn analyzeTypes(ctx Ctx) Ctx {
 	var `dimArgs [DimArg] = ctx.dimArgs;
-	var `dimLcms [[Dim]] = ctx.dimLcms;
+	var `dimDerived [DimDerived] = ctx.dimDerived;
 	var `dimConds [DimCond] = ctx.dimConds;
 	ctx mergeDelays;
 	ctx topologicalSortExprs;
@@ -1331,7 +1357,7 @@ fn analyzeTypes(ctx Ctx) Ctx {
 -- Analysis through tree construction (no loops yet).
 fn analyzeTrees(ctx Ctx) Ctx {
 	var `dimArgs [DimArg] = ctx.dimArgs;
-	var `dimLcms [[Dim]] = ctx.dimLcms;
+	var `dimDerived [DimDerived] = ctx.dimDerived;
 	var `dimConds [DimCond] = ctx.dimConds;
 	ctx analyzeTypes;
 	ctx cutGraphToTrees;
@@ -1360,8 +1386,10 @@ fn addDelayOrdering(ctx Ctx) Void {
 		match (ctx.kind[n]) {
 			delayWriteK(d): {
 				let wtree = ctx.treeOf[n];
+				-- several in-place stores: the reads go in loops before
+				let sep = ctx.suppressed[ctx.ins[n][0]] && ctx.chans[n] != 1;
 				for (rd : ctx.delays[d].fixReaders) {
-					if (ctx.treeOf[rd] != wtree) { _treeAddAntecedent(ctx, wtree, ctx.treeOf[rd], false); }
+					if (ctx.treeOf[rd] != wtree) { _treeAddAntecedent(ctx, wtree, ctx.treeOf[rd], sep); }
 				}
 				for (rd : ctx.delays[d].varReaders) {
 					if (ctx.treeOf[rd] != wtree) { _treeAddAntecedent(ctx, wtree, ctx.treeOf[rd], false); }
@@ -1377,7 +1405,7 @@ fn addDelayOrdering(ctx Ctx) Void {
 -- groups are found before loops form, since a block loop holds one group.
 fn analyzeForCodegen(ctx Ctx) Ctx {
 	var `dimArgs [DimArg] = ctx.dimArgs;
-	var `dimLcms [[Dim]] = ctx.dimLcms;
+	var `dimDerived [DimDerived] = ctx.dimDerived;
 	var `dimConds [DimCond] = ctx.dimConds;
 	ctx mergeDelays;
 	ctx topologicalSortExprs;
@@ -1480,7 +1508,7 @@ fn hoistBlockLoops(ctx Ctx) Void {
 -- The full analysis pipeline.
 fn analyze(ctx Ctx) Ctx {
 	var `dimArgs [DimArg] = ctx.dimArgs;
-	var `dimLcms [[Dim]] = ctx.dimLcms;
+	var `dimDerived [DimDerived] = ctx.dimDerived;
 	var `dimConds [DimCond] = ctx.dimConds;
 	ctx analyzeTrees;
 	ctx findCycles;

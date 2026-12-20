@@ -47,7 +47,7 @@ else
 fi
 
 "$PY" "$SCRIPTS/pink_spectrum_check.py" \
-    /tmp/tzpl_pink_reg.wav /tmp/tzpl_pinkf_reg.wav /tmp/tzpl_pinkfe_reg.wav \
+    /tmp/tzpl_pink_reg.wav /tmp/tzpl_pinkf_reg.wav /tmp/tzpl_pinkfe_reg.wav /tmp/tzpl_pink5_reg.wav \
     || { echo "FAIL: pink spectral regression"; exit 1; }
 
 echo "PASS: pink noise family regression"

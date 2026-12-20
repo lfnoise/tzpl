@@ -28,6 +28,7 @@
 #include <cstdlib>
 #include "tzpl_simd.hpp"
 #include <bit>
+#include <numeric>
 #include <type_traits>
 
 namespace synthdef {
@@ -70,7 +71,7 @@ constexpr T fold(T a, T b) {
 }
 
 // Bit-manipulation ops. The plugin codegen emits these as plain function
-// calls (clz, ctz, popcount, numbits, ushr) for integer-typed signals.
+// calls (clz, ctz, popcount, numbits, ushr, ...) for integer-typed signals.
 
 template <typename T>
     requires std::is_integral_v<T>
@@ -92,7 +93,148 @@ template <typename T, typename U>
     requires (std::is_integral_v<T> && std::is_integral_v<U>)
 inline T ushr(T a, U b) { return T(std::make_unsigned_t<T>(a) >> b); }
 
+template <typename T>
+    requires std::is_integral_v<T>
+inline T clo(T x) { return T(std::countl_one(std::make_unsigned_t<T>(x))); }
+
+template <typename T>
+    requires std::is_integral_v<T>
+inline T cto(T x) { return T(std::countr_one(std::make_unsigned_t<T>(x))); }
+
+// The power of two at or above x, as unsigned; 0 where it does not fit
+// (std::bit_ceil is undefined there).
+template <typename T>
+    requires std::is_integral_v<T>
+inline T bitceil(T x) {
+    using U = std::make_unsigned_t<T>;
+    constexpr U top = U(1) << (sizeof(T) * 8 - 1);
+    return U(x) > top ? T(0) : T(std::bit_ceil(U(x)));
+}
+
+template <typename T>
+    requires std::is_integral_v<T>
+inline T bitfloor(T x) { return T(std::bit_floor(std::make_unsigned_t<T>(x))); }
+
+template <typename T>
+    requires std::is_integral_v<T>
+inline T onebit(T x) { return T(std::has_single_bit(std::make_unsigned_t<T>(x))); }
+
+// Rotations by b places, modulo the width.
+template <typename T, typename U>
+    requires (std::is_integral_v<T> && std::is_integral_v<U>)
+inline T rol(T a, U b) { return T(std::rotl(std::make_unsigned_t<T>(a), int(b))); }
+
+template <typename T, typename U>
+    requires (std::is_integral_v<T> && std::is_integral_v<U>)
+inline T ror(T a, U b) { return T(std::rotr(std::make_unsigned_t<T>(a), int(b))); }
+
+// Integer division, truncating. Division by 0 gives 0 (as arm64 divides; on
+// x86 it would trap, also in a vector's unused lanes), and the least integer
+// divided by -1 wraps.
+template <typename T, typename U>
+    requires (std::is_integral_v<T> && std::is_integral_v<U>)
+inline auto idiv(T aa, U bb) {
+    using C = std::common_type_t<T, U>;
+    C a = C(aa), b = C(bb);
+    if (b == 0) { return C(0); }
+    if constexpr (std::is_signed_v<C>) {
+        if (b == C(-1)) { return C(C(0) - std::make_unsigned_t<C>(a)); }
+    }
+    return C(a / b);
+}
+
+template <typename T, typename U>
+    requires (std::is_integral_v<T> && std::is_integral_v<U>)
+inline auto gcd(T a, U b) { return std::gcd(a, b); }
+
+template <typename T, typename U>
+    requires (std::is_integral_v<T> && std::is_integral_v<U>)
+inline auto lcm(T a, U b) { return std::lcm(a, b); }
+
+// a bounced back and forth between 0 and b.
+template <typename T, typename U>
+    requires (std::is_arithmetic_v<T> && std::is_arithmetic_v<U>)
+inline auto bend(T aa, U bb) {
+    using C = std::common_type_t<T, U>;
+    C a = C(aa), b = C(bb);
+    if constexpr (std::is_integral_v<C>) { if (b == 0) { return C(0); } }
+    return fold(a, b);
+}
+#define TZPL_BEND_VEC(VT) \
+    inline VT bend(VT a, VT b) { return b - simd::abs(b - mod(a, b + b)); }
+TZPL_BEND_VEC(f32x2)
+TZPL_BEND_VEC(f32x4)
+TZPL_BEND_VEC(f64x2)
+TZPL_BEND_VEC(f64x4)
+#undef TZPL_BEND_VEC
+
+// A range of values. A delay line is sized when its node is made by the most
+// its maximum delay can be, from the ranges of the inputs it depends on.
+struct Iv { f64 lo, hi; };
+inline Iv iv(f64 x) { return {x, x}; }
+inline Iv iv_add(Iv a, Iv b) { return {a.lo + b.lo, a.hi + b.hi}; }
+inline Iv iv_sub(Iv a, Iv b) { return {a.lo - b.hi, a.hi - b.lo}; }
+inline Iv iv_mul(Iv a, Iv b) {
+    f64 p = a.lo * b.lo, q = a.lo * b.hi, r = a.hi * b.lo, s = a.hi * b.hi;
+    return {std::min(std::min(p, q), std::min(r, s)), std::max(std::max(p, q), std::max(r, s))};
+}
+inline Iv iv_div(Iv a, Iv b) { return iv_mul(a, {1. / b.hi, 1. / b.lo}); }
+inline Iv iv_min(Iv a, Iv b) { return {std::min(a.lo, b.lo), std::min(a.hi, b.hi)}; }
+inline Iv iv_max(Iv a, Iv b) { return {std::max(a.lo, b.lo), std::max(a.hi, b.hi)}; }
+inline Iv iv_union(Iv a, Iv b) { return {std::min(a.lo, b.lo), std::max(a.hi, b.hi)}; }
+inline Iv iv_neg(Iv a) { return {-a.hi, -a.lo}; }
+inline Iv iv_abs(Iv a) {
+    return {a.lo > 0 ? a.lo : a.hi < 0 ? -a.hi : 0., std::max(std::fabs(a.lo), std::fabs(a.hi))};
+}
+
+// The sign of x, and of a - b: -1, 0 or 1. A select is faster than the
+// difference of two compares in a recurrence and for doubles.
+template <typename T>
+    requires std::is_arithmetic_v<T>
+inline T sgn(T x) { return x > T(0) ? T(1) : x < T(0) ? T(-1) : T(0); }
+inline f32x2 sgn(f32x2 x) { return simd::sign(x); }
+inline f32x4 sgn(f32x4 x) { return simd::sign(x); }
+inline f64x2 sgn(f64x2 x) { return simd::sign(x); }
+inline f64x4 sgn(f64x4 x) { return simd::sign(x); }
+
+template <typename T, typename U>
+    requires (std::is_arithmetic_v<T> && std::is_arithmetic_v<U>)
+inline auto cmp3(T a, U b) {
+    using C = std::common_type_t<T, U>;
+    return C(a) > C(b) ? C(1) : C(a) < C(b) ? C(-1) : C(0);
+}
+#define TZPL_CMP3_VEC(VT, ET) \
+    inline VT cmp3(VT a, VT b) { return simd::convert<ET>((a < b) - (a > b)); }
+TZPL_CMP3_VEC(f32x2, f32)
+TZPL_CMP3_VEC(f32x4, f32)
+TZPL_CMP3_VEC(f64x2, f64)
+TZPL_CMP3_VEC(f64x4, f64)
+#undef TZPL_CMP3_VEC
+
+// Signed integer vectors: a lane mask is already an integer 0 or -1. There
+// are no vector instructions for division, so those go lane by lane.
+#define TZPL_INTOPS_VEC(VT, N) \
+    inline VT sgn(VT x) { return (x < 0) - (x > 0); } \
+    inline VT cmp3(VT a, VT b) { return (a < b) - (a > b); } \
+    inline VT mod(VT a, VT b) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = b[i_] == 0 ? 0 : mod(a[i_], b[i_]); return r; } \
+    inline VT idiv(VT a, VT b) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = idiv(a[i_], b[i_]); return r; } \
+    inline VT bend(VT a, VT b) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = bend(a[i_], b[i_]); return r; } \
+    inline VT gcd(VT a, VT b) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = gcd(a[i_], b[i_]); return r; } \
+    inline VT lcm(VT a, VT b) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = lcm(a[i_], b[i_]); return r; }
+TZPL_INTOPS_VEC(i32x2, 2)
+TZPL_INTOPS_VEC(i32x4, 4)
+TZPL_INTOPS_VEC(i64x2, 2)
+TZPL_INTOPS_VEC(i64x4, 4)
+#undef TZPL_INTOPS_VEC
+
 #define TZPL_BITOPS_VEC(VT, N) \
+    inline VT clo(VT x) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = clo(x[i_]); return r; } \
+    inline VT cto(VT x) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = cto(x[i_]); return r; } \
+    inline VT bitceil(VT x) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = bitceil(x[i_]); return r; } \
+    inline VT bitfloor(VT x) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = bitfloor(x[i_]); return r; } \
+    inline VT onebit(VT x) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = onebit(x[i_]); return r; } \
+    inline VT rol(VT a, VT b) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = rol(a[i_], b[i_]); return r; } \
+    inline VT ror(VT a, VT b) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = ror(a[i_], b[i_]); return r; } \
     inline VT clz(VT x) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = clz(x[i_]); return r; } \
     inline VT ctz(VT x) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = ctz(x[i_]); return r; } \
     inline VT popcount(VT x) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = popcount(x[i_]); return r; } \

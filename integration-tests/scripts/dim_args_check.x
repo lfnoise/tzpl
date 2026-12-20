@@ -77,6 +77,11 @@ check("define halfG", gd.defGraph("halfG", fn() Void {
     gd.outlet(gd.ugenN("gainD", [gd.arg("chans", 4) // 2], [gd.inlet("in")]));
 }));
 check("halfG is 3 wide for [6], and has no ports for [5]", defOutputs("halfG", [6])[0].shape == [3] && defOutputs("halfG", [5]) isEmpty);
+-- half the size rounded up: whole for every size
+check("define ceilG", gd.defGraph("ceilG", fn() Void {
+    gd.outlet(gd.ugenN("gainD", [gd.arg("chans", 4) ceilDiv(2)], [gd.inlet("in")]));
+}));
+check("ceilG is 3 wide for [6] and for [5]", defOutputs("ceilG", [6])[0].shape == [3] && defOutputs("ceilG", [5])[0].shape == [3]);
 
 safetyLimiter(false);
 begin();

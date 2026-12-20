@@ -364,7 +364,7 @@ struct SignalGraph {
 	-- and what it recorded about them (dims.x). All of a def's graphs share
 	-- the root's lists.
 	dimArgs [DimArg],
-	dimLcms [[Dim]],
+	dimDerived [DimDerived],
 	dimConds [DimCond],
 	dimErrors [String],   -- conditions broken by sizes written as numbers
 }
@@ -479,17 +479,21 @@ fn fill(chans Int, x Int) S = fill(chansShape(chans max(1)), x);
 fn fill(chans Int, x Fraction) S = fill(chansShape(chans max(1)), x);
 fn fill(chans Int, x Float) S = fill(chansShape(chans max(1)), x);
 
+-- How many values a constant of shape sh holds when they are all the same:
+-- one when the number of channels depends on an argument.
+fn _fillCount(sh Shape) Int = sh isSymbolic ? 1 : sh chans;
+
 fn fill(a AsShape, x Int) S {
 	let sh = a asShape;
-	SignalExprKind.int(x repeat(sh chans), ANY_NUM, sh) _newSignalExpr
+	SignalExprKind.int(x repeat(sh _fillCount), ANY_NUM, sh) _newSignalExpr
 }
 fn fill(a AsShape, x Fraction) S {
 	let sh = a asShape;
-	SignalExprKind.float(x toFloat repeat(sh chans), ANY_NUM, sh) _newSignalExpr
+	SignalExprKind.float(x toFloat repeat(sh _fillCount), ANY_NUM, sh) _newSignalExpr
 }
 fn fill(a AsShape, x Float) S {
 	let sh = a asShape;
-	SignalExprKind.float(x repeat(sh chans), x numType, sh) _newSignalExpr
+	SignalExprKind.float(x repeat(sh _fillCount), x numType, sh) _newSignalExpr
 }
 
 fn vec(v [Bool]) S {
@@ -584,10 +588,10 @@ fn asSignal(x [Float]) S = x vec;
 
 enum UnaryOp {
 	-- prefix ops
-	abs, neg, not, bitNot,
+	neg, not, bitNot,
 
-	-- mixed
-	sign,
+	-- any type
+	abs, sign,
 
 	-- float
 	floor, ceil, trunc, round,
@@ -607,8 +611,6 @@ enum UnaryOp {
 
 	-- bit ops
 	clz, ctz, clo, cto,
-	rotr, rotl,
-
 	bitCeil, bitFloor,
 	bitWidth, popCount, hasSingleBit,
 
@@ -620,10 +622,9 @@ enum BinaryOp {
 	add, sub, mul, div, idiv,
 	mod, bend,
 
-	lt, le, eq, ne, gt, ge,
-
 	bitAnd, bitOr, bitXor,
 	shiftLeft, shiftRight, unsignedShiftRight,
+	rotl, rotr,
 
 	gcd, lcm,
 
@@ -670,7 +671,7 @@ enum VecOp {
 	rotate Int,              -- axis; the amount is input 1 (a signal)
 	reverse Int,             -- axis
 	permute [Int],           -- axes: output axis k is input axis perm[k]
-	reshape [Int],           -- dims (one may be -1); the flattening is unchanged
+	reshape [Dim],           -- dims (one may be -1); the flattening is unchanged
 	join(Int, Bool),         -- axis, whether it is a new axis (stack)
 	reduce BinaryOp,         -- every channel to one
 	reduceAxis(BinaryOp, Int),   -- along an axis, which goes away
@@ -732,9 +733,9 @@ struct BufferVar {
 }
 
 enum BufferOp {
-	fixRead(Int, Int, Int),         -- index, readChans, startChan
-	vread(Interpolation, Int, Int), -- interp, readChans, startChan
-	write(Int, Int),                -- writeChans, startChan
+	fixRead(Int, Dim, Int),         -- index, readChans, startChan
+	vread(Interpolation, Dim, Int), -- interp, readChans, startChan
+	write(Dim, Int),                -- writeChans (0: as many as are written), startChan
 	length,
 }
 
@@ -752,8 +753,8 @@ struct BankSample {
 }
 
 enum BankOp {
-	fixRead(Int, Int, Int),         -- index, readChans, startChan
-	vread(Interpolation, Int, Int), -- interp, readChans, startChan
+	fixRead(Int, Dim, Int),         -- index, readChans, startChan
+	vread(Interpolation, Dim, Int), -- interp, readChans, startChan
 	rootKey,
 	sampleRate,
 	length,
@@ -1039,7 +1040,7 @@ fn ~ (a S) S = UnaryOp.bitNot _newUnaryOp(a);
 
 fn abs (a S) S = UnaryOp.abs _newUnaryOp(a);
 
-fn sign (a S) S = UnaryOp.sign _newUnaryOp(a);
+fn sign (a S) S = UnaryOp.sign _newUnaryOp(a);  -- -1, 0 or 1
 fn floor (a S) S = UnaryOp.floor _newUnaryOp(a);
 fn ceil (a S) S = UnaryOp.ceil _newUnaryOp(a);
 fn trunc (a S) S = UnaryOp.trunc _newUnaryOp(a);
@@ -1086,8 +1087,6 @@ fn clz (a S) S = UnaryOp.clz _newUnaryOp(a);
 fn ctz (a S) S = UnaryOp.ctz _newUnaryOp(a);
 fn clo (a S) S = UnaryOp.clo _newUnaryOp(a);
 fn cto (a S) S = UnaryOp.cto _newUnaryOp(a);
-fn rotr (a S) S = UnaryOp.rotr _newUnaryOp(a);
-fn rtol (a S) S = UnaryOp.rotl _newUnaryOp(a);
 fn bitCeil (a S) S = UnaryOp.bitCeil _newUnaryOp(a);
 fn bitFloor (a S) S = UnaryOp.bitFloor _newUnaryOp(a);
 fn bitWidth (a S) S = UnaryOp.bitWidth _newUnaryOp(a);
@@ -1145,6 +1144,15 @@ fn >>> (a S, b S) S = BinaryOp.unsignedShiftRight _newBinaryOp(a, b);
 fn >>> (a S, b AsConstantSignal) S = BinaryOp.unsignedShiftRight _newBinaryOp(a, b asSignal);
 fn >>> (a AsConstantSignal, b S) S = BinaryOp.unsignedShiftRight _newBinaryOp(a asSignal, b);
 
+-- rotate the bits of a by b places (modulo the width of the type)
+fn rotl (a S, b S) S = BinaryOp.rotl _newBinaryOp(a, b);
+fn rotl (a S, b AsConstantSignal) S = BinaryOp.rotl _newBinaryOp(a, b asSignal);
+fn rotl (a AsConstantSignal, b S) S = BinaryOp.rotl _newBinaryOp(a asSignal, b);
+
+fn rotr (a S, b S) S = BinaryOp.rotr _newBinaryOp(a, b);
+fn rotr (a S, b AsConstantSignal) S = BinaryOp.rotr _newBinaryOp(a, b asSignal);
+fn rotr (a AsConstantSignal, b S) S = BinaryOp.rotr _newBinaryOp(a asSignal, b);
+
 fn min (a S, b S) S = BinaryOp.min _newBinaryOp(a, b);
 fn min (a S, b AsConstantSignal) S = BinaryOp.min _newBinaryOp(a, b asSignal);
 fn min (a AsConstantSignal, b S) S = BinaryOp.min _newBinaryOp(a asSignal, b);
@@ -1168,6 +1176,24 @@ fn hypot (a AsConstantSignal, b S) S = BinaryOp.hypot _newBinaryOp(a asSignal, b
 fn copysign (a S, b S) S = BinaryOp.copysign _newBinaryOp(a, b);
 fn copysign (a S, b AsConstantSignal) S = BinaryOp.copysign _newBinaryOp(a, b asSignal);
 fn copysign (a AsConstantSignal, b S) S = BinaryOp.copysign _newBinaryOp(a asSignal, b);
+
+-- a bounced back and forth between 0 and b
+fn bend (a S, b S) S = BinaryOp.bend _newBinaryOp(a, b);
+fn bend (a S, b AsConstantSignal) S = BinaryOp.bend _newBinaryOp(a, b asSignal);
+fn bend (a AsConstantSignal, b S) S = BinaryOp.bend _newBinaryOp(a asSignal, b);
+
+-- -1, 0 or 1 as a is less than, equal to or greater than b
+fn cmp (a S, b S) S = BinaryOp.cmp _newBinaryOp(a, b);
+fn cmp (a S, b AsConstantSignal) S = BinaryOp.cmp _newBinaryOp(a, b asSignal);
+fn cmp (a AsConstantSignal, b S) S = BinaryOp.cmp _newBinaryOp(a asSignal, b);
+
+fn gcd (a S, b S) S = BinaryOp.gcd _newBinaryOp(a, b);
+fn gcd (a S, b AsConstantSignal) S = BinaryOp.gcd _newBinaryOp(a, b asSignal);
+fn gcd (a AsConstantSignal, b S) S = BinaryOp.gcd _newBinaryOp(a asSignal, b);
+
+fn lcm (a S, b S) S = BinaryOp.lcm _newBinaryOp(a, b);
+fn lcm (a S, b AsConstantSignal) S = BinaryOp.lcm _newBinaryOp(a, b asSignal);
+fn lcm (a AsConstantSignal, b S) S = BinaryOp.lcm _newBinaryOp(a asSignal, b);
 
 
 -- functions for using binary operators in space separated pipeline syntax.
@@ -1276,21 +1302,29 @@ fn bufferVar() BufferVar {
 	BufferVar { id: _nextBufferVarId() } _addToGraph
 }
 
-fn read(b BufferVar, index Int, chans Int = 1, startChan Int = 0) S {
-	SignalExprKind.buffer(b, BufferOp.fixRead(index, chans, startChan)) _newSignalExpr
+-- A read is elementwise over its index: each channel of the index is a read
+-- position of its own. With `chans` above 1 the read spans that many buffer
+-- channels, and the index broadcasts against them: one position reads
+-- `chans` channels, `chans` positions read a channel each, and an [n, 1]
+-- index gives [n, chans].
+fn read(b BufferVar, index Int, chans AsDim = 1, startChan Int = 0) S {
+	SignalExprKind.buffer(b, BufferOp.fixRead(index, chans asDim, startChan)) _newSignalExpr
 }
 
 fn vread(b BufferVar, index AsSignal, interp Interpolation = Interpolation.cubic,
-         chans Int = 1, startChan Int = 0) S {
-	SignalExprKind.buffer(b, BufferOp.vread(interp, chans, startChan)) _newSignalExpr([index asSignal])
+         chans AsDim = 1, startChan Int = 0) S {
+	SignalExprKind.buffer(b, BufferOp.vread(interp, chans asDim, startChan)) _newSignalExpr([index asSignal])
 }
 
-fn write(b BufferVar, value AsSignal, index AsSignal, chans Int = 0, startChan Int = 0) S {
-	SignalExprKind.buffer(b, BufferOp.write(chans, startChan)) _newSignalExpr([value asSignal, index asSignal])
+-- Writes value at frame index; value and index broadcast against each other.
+-- Returns the value, as a delay write does.
+fn write(b BufferVar, value AsSignal, index AsSignal, chans AsDim = 0, startChan Int = 0) S {
+	let sig = value asSignal;
+	SignalExprKind.buffer(b, BufferOp.write(chans asDim, startChan)) _newSignalExpr([sig, index asSignal]);
+	sig
 }
-fn write(value AsSignal, b BufferVar, index AsSignal, chans Int = 0, startChan Int = 0) S {
-	SignalExprKind.buffer(b, BufferOp.write(chans, startChan)) _newSignalExpr([value asSignal, index asSignal])
-}
+fn write(value AsSignal, b BufferVar, index AsSignal, chans AsDim = 0, startChan Int = 0) S =
+	b write(value, index, chans, startChan);
 
 fn length(b BufferVar) S {
 	SignalExprKind.buffer(b, BufferOp.length) _newSignalExpr
@@ -1312,13 +1346,15 @@ fn lookup(b SampleBankVar, pitch AsSignal, velocity AsSignal) BankSample {
 		SignalExprKind.bankLookup(b) _newSignalExpr([pitch asSignal, velocity asSignal]) }
 }
 
-fn read(h BankSample, index Int, chans Int = 1, startChan Int = 0) S {
-	SignalExprKind.bank(BankOp.fixRead(index, chans, startChan)) _newSignalExpr([h.expr])
+-- With several channels of pitch or velocity each is a lookup of its own,
+-- and what is read from the result has a channel for each.
+fn read(h BankSample, index Int, chans AsDim = 1, startChan Int = 0) S {
+	SignalExprKind.bank(BankOp.fixRead(index, chans asDim, startChan)) _newSignalExpr([h.expr])
 }
 
 fn vread(h BankSample, index AsSignal, interp Interpolation = Interpolation.cubic,
-         chans Int = 1, startChan Int = 0) S {
-	SignalExprKind.bank(BankOp.vread(interp, chans, startChan)) _newSignalExpr([h.expr, index asSignal])
+         chans AsDim = 1, startChan Int = 0) S {
+	SignalExprKind.bank(BankOp.vread(interp, chans asDim, startChan)) _newSignalExpr([h.expr, index asSignal])
 }
 
 -- Metadata of the resolved sample (reset-rate signals): the MIDI note at
@@ -1430,11 +1466,21 @@ fn transpose(a S) S = SignalExprKind.vecop(VecOp.permute([Int]())) _newSignalExp
 fn transpose(a S, perm [Int]) S = SignalExprKind.vecop(VecOp.permute(perm)) _newSignalExpr([a]);
 
 -- The same channels in a new shape (one dim may be -1: whatever is left).
-fn reshape(a S, dims [Int]) S = SignalExprKind.vecop(VecOp.reshape(dims)) _newSignalExpr([a]);
-fn reshape(a S, sh Shape) S = a reshape(sh dimsInUse);
+fn reshape(a S, dims [Dim]) S = SignalExprKind.vecop(VecOp.reshape(dims)) _newSignalExpr([a]);
+fn reshape(a S, dims [Int]) S {
+	var d [Dim] = [];
+	for (x : dims) { d push!(x asDim); }
+	a reshape(d)
+}
+fn reshape(a S, sh Shape) S {
+	var d [Dim] = [];
+	var k = MAX_RANK - sh.rank;
+	while (k < MAX_RANK) { d push!(sh.dims[k]); k = k + 1; }
+	a reshape(d)
+}
 
 -- Concatenation along an axis; the other dims must agree.
-fn join(a [S], axis Int = -1) S = SignalExprKind.vecop(VecOp.join(axis, false)) _newSignalExpr(a);
+fn join(a [S], axis Int = -1) S = a length == 1 ? a[0] : SignalExprKind.vecop(VecOp.join(axis, false)) _newSignalExpr(a);
 -- The signals along a new axis, which is `axis` of the result: [l, r] stack
 -- is a 2 x n matrix of n-channel l and r. Signals of different shapes are
 -- broadcast against each other first, as the operands of + are.
@@ -1482,7 +1528,7 @@ fn _makeTopGraph(f GraphFn) SignalGraph {
 	var `delayWrites [Int: S] = [:];   -- delayVar id -> written signal (for d(0))
 	-- the def's instantiation arguments and their conditions
 	var `dimArgs [DimArg] = [];
-	var `dimLcms [[Dim]] = [];
+	var `dimDerived [DimDerived] = [];
 	var `dimConds [DimCond] = [];
 	var `dimFixedNames [String] = [];
 	var `dimErrors [String] = [];
@@ -1496,7 +1542,7 @@ fn _makeTopGraph(f GraphFn) SignalGraph {
 		sampleBanks: `curGraphSampleBanks,
 		root: root,
 		dimArgs: `dimArgs,
-		dimLcms: `dimLcms,
+		dimDerived: `dimDerived,
 		dimConds: `dimConds,
 		dimErrors: `dimErrors,
 	};
@@ -1520,7 +1566,7 @@ fn _makeSubGraph(f GraphFn) SignalGraph {
 		sampleBanks: `curGraphSampleBanks,
 		root: root,
 		dimArgs: `dimArgs,
-		dimLcms: `dimLcms,
+		dimDerived: `dimDerived,
 		dimConds: `dimConds,
 		dimErrors: `dimErrors,
 	};
@@ -1544,7 +1590,7 @@ fn _makeSubGraph1 (f GraphFn1, x S) SignalGraph {
 		sampleBanks: `curGraphSampleBanks,
 		root: root,
 		dimArgs: `dimArgs,
-		dimLcms: `dimLcms,
+		dimDerived: `dimDerived,
 		dimConds: `dimConds,
 		dimErrors: `dimErrors,
 	};

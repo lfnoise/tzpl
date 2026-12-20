@@ -982,7 +982,8 @@ static thread_local std::string tGraphError;
 //                                         -- per size: its length n, and n x (op, value),
 //                                         -- an expression in postfix order
 //                                         -- (GraphDefDesc::ArgOp: 0 constant, 1 argument
-//                                         -- by index, 2 add, 3 multiply, 4 divide, 5 lcm)
+//                                         -- by index, 2 add, 3 multiply, 4 divide, 5 lcm,
+//                                         -- 6 divide rounding up)
 // A GraphDefDesc, flattened (see engine::defineGraph). graphdef.x builds it.
 static void ffi_defineGraphRaw(ts::VM& vm, u16 dst, u16, u16 argBase) {
     engine::Engine* eng = getEngine(vm);

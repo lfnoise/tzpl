@@ -46,6 +46,8 @@ fn importGraph(g SignalGraph, name String, applyRewrites Bool = false,
 	-- Graph being imported into (0 = root). M3.2's subgraph import pushes/pops
 	-- this; for non-control-flow synths it stays 0.
 	var `scCurGraph Int = 0;
+	-- Inside a voicer body (or a subgraph of one).
+	var `scInVoice Bool = false;
 	-- Note parameter columns of the voicer body being imported: gate is
 	-- column 0, the others follow in declaration order.
 	var `scNoteCol Int = 1;
@@ -58,10 +60,10 @@ fn importGraph(g SignalGraph, name String, applyRewrites Bool = false,
 	-- lists, and sizes computed from here on add their conditions to them.
 	for (e : g.dimErrors) { _impError(e); }
 	`scCtx.dimArgs append!(g.dimArgs);
-	`scCtx.dimLcms append!(g.dimLcms);
+	`scCtx.dimDerived append!(g.dimDerived);
 	`scCtx.dimConds append!(g.dimConds);
 	var `dimArgs [DimArg] = `scCtx.dimArgs;
-	var `dimLcms [[Dim]] = `scCtx.dimLcms;
+	var `dimDerived [DimDerived] = `scCtx.dimDerived;
 	var `dimConds [DimCond] = `scCtx.dimConds;
 	for (e : g.exprs) {
 		_importExpr(e);
@@ -151,7 +153,7 @@ fn _vecOpKey(vop VecOp) String = match (vop) {
 	slicev(l, ax):    "L" $ l toString $ _axKey(ax);
 	reverse(ax):      "r" $ _axKey(ax);
 	permute(p):       "X" $ _intsKey(p);
-	reshape(d):       "h" $ _intsKey(d);
+	reshape(d):       "h" $ dimsString(d);
 	rotate(ax):       "o" $ _axKey(ax);
 	at(ax):           "@" $ _axKey(ax);
 	put(ax):          "P" $ _axKey(ax);
@@ -306,6 +308,12 @@ fn _addConstantNode(kind NodeKind, sh Shape) Int {
 -- type set to init_type (any_float for f64 results, any for i64, or the cast
 -- target type). Mirror that by reusing _addExprNode with a constant kind.
 fn _addFoldedConstant(v ConstVal, initType NumType, sh Shape) Int {
+	-- (a constant of a symbolic shape is not consed with the scalar of its value)
+	if (sh isSymbolic) {
+		let serial Int = `scExprSerials;
+		`scExprSerials = serial + 1;
+		return _appendNode(NodeKind.constant(v, initType), [Int](), serial, Rate.constant, initType, sh);
+	}
 	_addExprNode(NodeKind.constant(v, initType), [Int](), Rate.constant, initType, sh)
 }
 
@@ -322,7 +330,7 @@ fn _compatPad(v ConstVal) ConstVal {
 		floats(a): { var o = a copy; while (o length < m) { o push!(0.0); } ConstVal.floats(o) }
 	}
 }
-fn _compatShape(v ConstVal, sh Shape) Shape = (v constSize == sh chans) ? sh : chansShape(v constSize);
+fn _compatShape(v ConstVal, sh Shape) Shape = (sh isSymbolic || v constSize == sh chans) ? sh : chansShape(v constSize);
 
 -- A shape not known yet (0 channels): the identity of broadcast.
 fn noShape() Shape = shape([0]);
@@ -382,11 +390,16 @@ fn _constValOf(ctx Ctx, n NIdx) ConstVal = match (ctx.kind[n]) {
 };
 
 -- init_type for a non-cast fold result: f64 storage -> any_float, i64 -> any
--- (matching the Constant constructor defaults).
+-- (matching the Constant constructor defaults). Whole numbers may be of any
+-- type, as an Int literal may: `n - 1` is `n + (-1)` for an integer n too.
 fn _foldInitType(v ConstVal) NumType = match (v) {
 	ints(_):   ANY_NUM;
-	floats(_): ANY_FLOAT;
+	floats(a): a _allWhole ? ANY_NUM : ANY_FLOAT;
 };
+fn _allWhole(a [Float]) Bool {
+	for (x : a) { if (x != x floor || x abs >= 9007199254740992.0) { return false; } }
+	true
+}
 
 ---------------------------------------------------------------------------
 -- Rate helpers
@@ -413,35 +426,6 @@ fn _broadcastShape(ins [Int]) Shape {
 	}
 	sh
 }
-
----------------------------------------------------------------------------
--- Supported-op checks (mirror the C++ s-expression parser's op maps; ops
--- outside these sets are rejected by the reference compiler)
-
-fn _unopSupported(op UnaryOp) Bool = match (op) {
-	neg: true;  not: true;  bitNot: true;  abs: true;
-	floor: true;  ceil: true;  trunc: true;  round: true;
-	sqrt: true;  cbrt: true;
-	exp: true;  exp2: true;  exp10: true;  expm1: true;
-	log: true;  log2: true;  log10: true;  log1p: true;
-	sin: true;  cos: true;  tan: true;
-	asin: true;  acos: true;  atan: true;
-	sinh: true;  cosh: true;  tanh: true;
-	asinh: true;  acosh: true;  atanh: true;
-	sinpi: true;  cospi: true;  tanpi: true;
-	erf: true;  erfc: true;
-	clz: true;  ctz: true;  popCount: true;  bitWidth: true;
-	_: false;
-};
-
-fn _binopSupported(op BinaryOp) Bool = match (op) {
-	add: true;  sub: true;  mul: true;  div: true;  mod: true;
-	bitAnd: true;  bitOr: true;  bitXor: true;
-	shiftLeft: true;  shiftRight: true;  unsignedShiftRight: true;
-	min: true;  max: true;
-	pow: true;  hypot: true;  atan2: true;  copysign: true;
-	_: false;
-};
 
 ---------------------------------------------------------------------------
 -- Delay records
@@ -553,7 +537,7 @@ fn _foldUnopNode(ctx Ctx, op UnaryOp, ins [Int]) Int {
 	_addFoldedConstant(r, _foldedType1(_constInitOf(ctx, ins[0]), r), ctx.shape[ins[0]])
 }
 -- A binary fold works on both operands expanded to their broadcast shape.
-fn _gathered(ctx Ctx, n NIdx, out Shape) ConstVal =
+fn _gathered(ctx Ctx, n NIdx, out Shape) ConstVal = out isSymbolic ? _constValOf(ctx, n) :
 	gatherShape(_constValOf(ctx, n), ctx.shape[n], out);
 fn _foldBinopNode(ctx Ctx, op BinaryOp, ins [Int]) Int {
 	let sh = broadcast(ctx.shape[ins[0]], ctx.shape[ins[1]]);
@@ -565,10 +549,18 @@ fn _foldCmpNode(ctx Ctx, op CompareOp, ins [Int]) Int {
 	let r = foldCompare(_gathered(ctx, ins[0], sh), _gathered(ctx, ins[1], sh), op);
 	_addFoldedConstant(r, r _foldInitType, sh)
 }
-fn _foldOp(ctx Ctx, kind NodeKind, ins [Int]) Option<Int> = match (kind) {
-	unopK(op):      canFoldUnary(_constValOf(ctx, ins[0]), op)
+-- Constants whose channel count depends on an argument hold one value for
+-- all channels (synthdef.x `fill`): operations on those fold as scalars do.
+fn _canGather(ctx Ctx, ins [Int]) Bool {
+	if (!(_broadcastShape(ins) isSymbolic)) { return true; }
+	for (x : ins) { if (_constValOf(ctx, x) constSize != 1) { return false; } }
+	true
+}
+fn _foldOp(ctx Ctx, kind NodeKind, ins [Int]) Option<Int> = !(ctx _canGather(ins)) ? _noInt() : match (kind) {
+	unopK(op):      canFoldUnary(_constValOf(ctx, ins[0]), _constInitOf(ctx, ins[0]), op)
 	                    ? _someInt(_foldUnopNode(ctx, op, ins)) : _noInt();
-	binopK(op):     _someInt(_foldBinopNode(ctx, op, ins));
+	binopK(op):     canFoldBinary(_constValOf(ctx, ins[0]), _constValOf(ctx, ins[1]), _constInitOf(ctx, ins[0]), op)
+	                    ? _someInt(_foldBinopNode(ctx, op, ins)) : _noInt();
 	compareopK(op): _someInt(_foldCmpNode(ctx, op, ins));
 	_:              _noInt();
 };
@@ -641,7 +633,7 @@ fn _buildRHS(p Pat, subs [Int]) Int = match (p) {
 -- reduce(op, cols): C++ ReduceExpr(a->rate, {a}), chans=cols, type=in type. A
 -- constant input folds via reduce_int/reduce_float (addConstantExpr, no hash-cons).
 fn _makeReduce(ctx Ctx, ins [Int], op BinaryOp, cols Int) Int {
-	if (ctx.kind[ins[0]] isConstantKind) {
+	if (ctx.kind[ins[0]] isConstantKind && !(ctx.shape[ins[0]] isSymbolic)) {
 		let r = foldReduce(_constValOf(ctx, ins[0]), cols, op);
 		return _addConstantNode(NodeKind.constant(r, r _foldInitType), chansShape(r constSize));
 	}
@@ -745,18 +737,10 @@ fn _importExpr(e SignalExpr) Void {
 				Rate.audio, ANY_NUM, ctx.shape[ins[0]]));
 		}
 		unop(op): {
-			if (!(op _unopSupported)) {
-				_impError("Unknown unary operator: " $ op tag toString);
-				return;
-			}
 			-- _makeOp folds (if constant), rewrites (if enabled), then hash-conses.
 			_mapId(e.id, _makeOp(NodeKind.unopK(op), e _resolveIns));
 		}
 		binop(op): {
-			if (!(op _binopSupported)) {
-				_impError("Unknown binary operator: " $ op tag toString);
-				return;
-			}
 			_mapId(e.id, _makeOp(NodeKind.binopK(op), e _resolveIns));
 		}
 		compareop(op): {
@@ -865,13 +849,13 @@ fn _importExpr(e SignalExpr) Void {
 				vread(interp, readChans, startChan): {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bufVarReadK(bi, interp, readChans, startChan), ins,
-						Rate.audio, FLOAT64, chansShape(readChans)));
+						Rate.audio, FLOAT64, readShape(ctx.shape[ins[0]], readChans)));
 				}
 				write(writeChans, startChan): {
 					let ins = e _resolveIns;
-					-- BufWrite::calcShape sets chans = in0().chans.
+					-- value and index broadcast
 					_mapId(e.id, _addExprNode(NodeKind.bufWriteK(bi, writeChans, startChan), ins,
-						Rate.audio, FLOAT64, ctx.shape[ins[0]]));
+						Rate.audio, FLOAT64, broadcast(ctx.shape[ins[0]], ctx.shape[ins[1]])));
 				}
 				length: {
 					_mapId(e.id, _addExprNode(NodeKind.bufLengthK(bi), [Int](),
@@ -889,51 +873,57 @@ fn _importExpr(e SignalExpr) Void {
 					_impError("bank lookup pitch/velocity must be a note param, control, constant, or init-rate value (computable at note-on)");
 				}
 			}
-			-- BankLookup: rate FORCED to Reset (a latch), i32, chans 1, sink.
+			-- BankLookup: rate FORCED to Reset (a latch), i32, sink; one
+			-- lookup for each channel of pitch and velocity.
 			_mapId(e.id, _addExprNode(NodeKind.bankLookupK(bi), ins,
-				Rate.reset, INT32, scalarShape()));
+				Rate.reset, INT32, broadcast(ctx.shape[ins[0]], ctx.shape[ins[1]])));
 		}
 		bank(op): {
+			-- What a lookup found holds for a voice's whole note. Outside a
+			-- voice the lookup is made once, and what it finds changes when
+			-- a bank is loaded into the running synth, as a buffer's length
+			-- does: read every sample.
+			let found Rate = `scInVoice ? Rate.reset : Rate.audio;
 			match (op) {
 				fixRead(index, readChans, startChan): {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bankFixReadK(index, readChans, startChan), ins,
-						Rate.audio, FLOAT64, chansShape(readChans)));
+						Rate.audio, FLOAT64, readShape(ctx.shape[ins[0]], readChans)));
 				}
 				vread(interp, readChans, startChan): {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bankVarReadK(interp, readChans, startChan), ins,
-						Rate.audio, FLOAT64, chansShape(readChans)));
+						Rate.audio, FLOAT64, readShape(broadcast(ctx.shape[ins[0]], ctx.shape[ins[1]]), readChans)));
 				}
 				rootKey: {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bankRootKeyK, ins,
-						Rate.reset, FLOAT32, scalarShape()));
+						found, FLOAT32, ctx.shape[ins[0]]));
 				}
 				sampleRate: {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bankSampleRateK, ins,
-						Rate.reset, FLOAT64, scalarShape()));
+						found, FLOAT64, ctx.shape[ins[0]]));
 				}
 				length: {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bankLengthK, ins,
-						Rate.reset, FLOAT64, scalarShape()));
+						found, FLOAT64, ctx.shape[ins[0]]));
 				}
 				loopStart: {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bankLoopStartK, ins,
-						Rate.reset, FLOAT64, scalarShape()));
+						found, FLOAT64, ctx.shape[ins[0]]));
 				}
 				loopEnd: {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bankLoopEndK, ins,
-						Rate.reset, FLOAT64, scalarShape()));
+						found, FLOAT64, ctx.shape[ins[0]]));
 				}
 				hasLoop: {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bankHasLoopK, ins,
-						Rate.reset, INT32, scalarShape()));
+						found, INT32, ctx.shape[ins[0]]));
 				}
 			}
 		}
@@ -992,6 +982,7 @@ fn _importExpr(e SignalExpr) Void {
 			-- input, {maxVoices, 1 + params}, created here once the body has
 			-- declared them.
 			var `scNoteCol Int = 1;
+			var `scInVoice Bool = true;
 			let bodyPhi = _importSubgraph(bodySg);
 			let cols Int = `scNoteCol;
 			var ctx Ctx = `scCtx;

@@ -3,8 +3,10 @@
 -- A Dim is an integer that may depend on a def's instantiation arguments.
 -- It is a polynomial in atoms with rational coefficients, kept in a canonical
 -- form, so two Dims that print alike are the same size at every
--- instantiation. An atom is an argument (`arg`), or a least common multiple
--- that could not be reduced (`lcm(chans, 2)`, from broadcasting).
+-- instantiation. An atom is an argument (`arg`), or a size derived from
+-- others that is not a polynomial in them: a least common multiple that
+-- could not be reduced (`lcm(chans, 2)`, from broadcasting), or a quotient
+-- rounded up (`ceilDiv(chans, 2)`, from `stride`).
 --
 --     let n = arg("chans", 2);
 --     n * 2          -- twice as many
@@ -32,9 +34,14 @@ struct DimTerm { num Int, den Int, atoms [Int] }
 -- with the same atoms, none with coefficient 0. No terms is 0.
 struct Dim { terms [DimTerm] }
 
--- Atom ids: an argument's index, or DIM_LCM_BASE + the index of a recorded
--- least common multiple (a set of sizes, in canonical order).
-const DIM_LCM_BASE = 1000;
+-- Atom ids: an argument's index, or DIM_DERIVED_BASE + the index of a
+-- recorded derived size.
+const DIM_DERIVED_BASE = 1000;
+
+enum DimDerived {
+	lcm([Dim]),          -- a set of sizes, in canonical order
+	ceilDiv(Dim, Int),   -- a / k rounded up
+}
 
 struct DimArg { name String, init Int }
 
@@ -44,10 +51,10 @@ const DIM_AT_LEAST = 1;      -- a >= b
 const DIM_EQUAL = 2;         -- a == b
 struct DimCond { kind Int, a Dim, b Dim }
 
--- The def being built: its arguments, the recorded least common multiples,
--- its conditions.
+-- The def being built: its arguments, the recorded derived sizes, its
+-- conditions.
 var `dimArgs [DimArg] = [];
-var `dimLcms [[Dim]] = [];
+var `dimDerived [DimDerived] = [];
 var `dimConds [DimCond] = [];
 -- Conditions that numbers broke while the def was built (a def with its
 -- sizes written in): errors of the def, in words.
@@ -200,7 +207,7 @@ fn _wholeCoeffs(d Dim) Bool {
 }
 
 -- The least value d can take, where that is known: every argument and
--- recorded lcm is at least 1, so when no term but the constant is negative
+-- derived size is at least 1, so when no term but the constant is negative
 -- the least value is at all atoms 1, the sum of the coefficients.
 fn lowerBound(d Dim) Option<Int> {
 	var num = 0;
@@ -374,8 +381,11 @@ fn _cmpDim(a Dim, b Dim) Int {
 fn _lcmParts(d Dim) [Dim] {
 	if (d.terms length == 1) {
 		let t = d.terms[0];
-		if (t.num == 1 && t.den == 1 && t.atoms length == 1 && t.atoms[0] >= DIM_LCM_BASE) {
-			return `dimLcms[t.atoms[0] - DIM_LCM_BASE];
+		if (t.num == 1 && t.den == 1 && t.atoms length == 1 && t.atoms[0] >= DIM_DERIVED_BASE) {
+			match (`dimDerived[t.atoms[0] - DIM_DERIVED_BASE]) {
+				lcm(sizes): { return sizes; }
+				_: {}
+			}
 		}
 	}
 	[d]
@@ -432,19 +442,44 @@ fn lcm(a Dim, b Dim) Dim {
 		while (q < sorted length) { grown push!(sorted[q]); q = q + 1; }
 		sorted = grown;
 	}
-	var lcms [[Dim]] = `dimLcms;
+	_derivedDim(DimDerived.lcm(sorted))
+}
+
+fn _sameDerived(a DimDerived, b DimDerived) Bool {
+	match (a) {
+		lcm(xs): match (b) {
+			lcm(ys): {
+				if (xs length != ys length) { return false; }
+				var q = 0;
+				while (q < xs length) { if (xs[q] != ys[q]) { return false; } q = q + 1; }
+				true
+			}
+			_: false;
+		};
+		ceilDiv(x, k): match (b) { ceilDiv(y, j): k == j && x == y; _: false; };
+	}
+}
+
+-- The atom of a derived size: one atom for equal ones.
+fn _derivedDim(x DimDerived) Dim {
+	var table [DimDerived] = `dimDerived;
 	var id = 0;
-	while (id < lcms length) {
-		if (lcms[id] length == sorted length) {
-			var same = true;
-			var q = 0;
-			while (q < sorted length) { if (lcms[id][q] != sorted[q]) { same = false; } q = q + 1; }
-			if (same) { return _atomDim(DIM_LCM_BASE + id); }
-		}
+	while (id < table length) {
+		if (_sameDerived(table[id], x)) { return _atomDim(DIM_DERIVED_BASE + id); }
 		id = id + 1;
 	}
-	lcms push!(sorted);
-	_atomDim(DIM_LCM_BASE + lcms length - 1)
+	table push!(x);
+	_atomDim(DIM_DERIVED_BASE + table length - 1)
+}
+
+-- a / k rounded up: how many elements every k-th of a takes. The exact
+-- quotient where k is known to divide a; otherwise an atom, and no
+-- condition is recorded.
+fn ceilDiv(a Dim, k Int) Dim {
+	if (k < 1) { panic("a size divided by %^" fmt(k)); }
+	if (a isNumber) { return ((a value + k - 1) // k) asDim; }
+	if (_knownDivides(k asDim, a)) { return a // k; }
+	_derivedDim(DimDerived.ceilDiv(a, k))
 }
 fn lcm(a Dim, b Int) Dim = lcm(a, b asDim);
 fn lcm(a Int, b Dim) Dim = lcm(a asDim, b);
@@ -455,13 +490,17 @@ fn broadcastDim(a Dim, b Dim) Dim = lcm(a, b);
 -- Printing
 
 fn _atomName(id Int) String {
-	if (id >= DIM_LCM_BASE) {
-		let lcms = `dimLcms;
-		let k = id - DIM_LCM_BASE;
-		if (k >= lcms length) { return "lcm#%^" fmt(k); }
-		var parts [String] = [];
-		for (x : lcms[k]) { parts push!(x toString); }
-		return "lcm(%^)" fmt(parts join(", "));
+	if (id >= DIM_DERIVED_BASE) {
+		let k = id - DIM_DERIVED_BASE;
+		if (k >= `dimDerived length) { return "size#%^" fmt(k); }
+		return match (`dimDerived[k]) {
+			lcm(sizes): {
+				var parts [String] = [];
+				for (x : sizes) { parts push!(x toString); }
+				"lcm(%^)" fmt(parts join(", "))
+			}
+			ceilDiv(a, n): "ceil((%^)/%^)" fmt(a toString, n);
+		};
 	}
 	let args = `dimArgs;
 	id < args length ? args[id].name : "arg#%^" fmt(id)
@@ -493,6 +532,13 @@ fn toString(d Dim) String {
 	s
 }
 
+-- "[2, chans]"
+fn dimsString(ds [Dim]) String {
+	var parts [String] = [];
+	for (d : ds) { parts push!(d toString); }
+	"[" $ parts join(", ") $ "]"
+}
+
 fn toString(c DimCond) String {
 	if (c.kind == DIM_DIVIDES) { return "%^ divides %^" fmt(c.a toString, c.b toString); }
 	if (c.kind == DIM_AT_LEAST) { return "%^ >= %^" fmt(c.a toString, c.b toString); }
@@ -503,10 +549,15 @@ fn toString(c DimCond) String {
 -- Evaluation at given argument values (what a node's making does)
 
 fn _atomValue(id Int, vals [Int]) Int {
-	if (id >= DIM_LCM_BASE) {
-		var v = 1;
-		for (x : `dimLcms[id - DIM_LCM_BASE]) { v = _lcmI(v, eval(x, vals)); }
-		return v;
+	if (id >= DIM_DERIVED_BASE) {
+		return match (`dimDerived[id - DIM_DERIVED_BASE]) {
+			lcm(sizes): {
+				var v = 1;
+				for (x : sizes) { v = _lcmI(v, eval(x, vals)); }
+				v
+			}
+			ceilDiv(a, k): (eval(a, vals) + k - 1) // k;
+		};
 	}
 	vals[id]
 }

@@ -16,7 +16,7 @@ fn show(name String, f GraphFn) Void {
 	for (a : g.dimArgs) { names push!("%^ = %^" fmt(a.name, a.init)); }
 	println("args: " $ names join(", "));
 	var `dimArgs [DimArg] = g.dimArgs;
-	var `dimLcms [[Dim]] = g.dimLcms;
+	var `dimDerived [DimDerived] = g.dimDerived;
 	var `dimConds [DimCond] = g.dimConds;
 	for (e : g.exprs) {
 		match (e.kind) {

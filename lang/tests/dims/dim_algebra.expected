@@ -1,3 +1,11 @@
+ceilDiv(7, 2) = 4
+ceilDiv(n, 2) = ceil((n)/2)
+ceilDiv(2n, 2) = n
+ceilDiv(n + 1, 2) * 2 = 2*ceil((n + 1)/2)
+ceilDiv(n, 2), 3 = lcm(3, ceil((n)/2))
+the same: true, not the same: false
+eval at n = 1, 2, 3, 4: 1 1 2 2
+conditions: 0
 n = chans
 n + n = 2*chans
 n * 2 = 2*chans

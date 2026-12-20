@@ -238,9 +238,9 @@ struct GraphDefDesc {
     // An expression of the graph def's arguments, in postfix order: a size
     // such as twice an argument, or half of one. It must come to an integer
     // of at least 1 for the arguments a node is made with (a division that
-    // leaves a remainder refuses the node).
+    // leaves a remainder refuses the node; CeilDiv rounds up instead).
     struct ArgOp {
-        enum { Const, Arg, Add, Mul, Div, Lcm };
+        enum { Const, Arg, Add, Mul, Div, Lcm, CeilDiv };
         int op = Const;
         i64 v = 0;            // Const: the value; Arg: the index in `args`
     };

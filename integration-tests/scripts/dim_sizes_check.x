@@ -35,12 +35,23 @@ fn mixN() S {
     let x = control("in", lspec(-1.0, 1.0, 0.0), arg("chans", 2));
     if_(control("on", lspec(0.0, 1.0, 1.0)) > 0.5, fn() S { x }, fn() S { x * 0.5 }) sum outlet
 }
--- and one whose shape rule has no symbolic form yet (stride)
+-- and one the general body does not compile (debug)
+fn printed() S { control("in", lspec(-1.0, 1.0, 0.0), arg("chans", 4)) debug("in") outlet }
+let r5 = defSynthChecked(printed, "debugS", [[6]]) await;
+match (r5) { ok(cpp): { check("debugS built for 6 and its default", cpp contains("variant 0: debugS(6)") && cpp contains("variant 1: debugS(4)") && !(cpp contains("the general body"))); }
+             err(m): { println("FAIL define debugS: " $ m); } }
+check("debugS is 6 wide for [6], and has no size 5", defOutputs("debugS", [6])[0].shape == [6] && defOutputs("debugS", [5]) isEmpty);
+-- sizes derived from the argument that are not polynomials in it: a quotient
+-- rounded up, and a least common multiple
 fn everyOther() S { control("in", lspec(-1.0, 1.0, 0.0), arg("chans", 4)) stride(2) outlet }
-let r5 = defSynthChecked(everyOther, "strideS", [[6]]) await;
-match (r5) { ok(cpp): { check("strideS built for 6 and its default", cpp contains("variant 0: strideS(6)") && cpp contains("variant 1: strideS(4)") && !(cpp contains("the general body"))); }
+let r6 = defSynthChecked(everyOther, "strideS", [[6]]) await;
+match (r6) { ok(cpp): { check("strideS built for 6 and the general body", cpp contains("variant 0: strideS(6)") && cpp contains("the general body")); }
              err(m): { println("FAIL define strideS: " $ m); } }
-check("strideS is 3 wide for [6], and has no size 5", defOutputs("strideS", [6])[0].shape == [3] && defOutputs("strideS", [5]) isEmpty);
+check("strideS is 3, 3, 2 and 1 wide for 6, 5, 4 and 1", defOutputs("strideS", [6])[0].shape == [3] && defOutputs("strideS", [5])[0].shape == [3]
+      && defOutputs("strideS")[0].shape == [2] && defOutputs("strideS", [1])[0].shape == [1]);
+fn threes() S { control("in", lspec(-1.0, 1.0, 0.0), arg("chans", 2)) * [1.0, 2.0, 3.0] vec |> outlet }
+check("define lcmS", defSynthChecked(threes, "lcmS", [[3]]) await isOk);
+check("lcmS is 3, 6 and 12 wide for 3, 2 and 4", defOutputs("lcmS", [3])[0].shape == [3] && defOutputs("lcmS")[0].shape == [6] && defOutputs("lcmS", [4])[0].shape == [12]);
 let r2 = mixN defSynth("mixS", [[3]]) await;
 check("mixS built for 3 and the general body", r2 contains("variant 0: mixS(3)") && r2 contains("the general body"));
 check("bad tuple length is an error", defSynthChecked(gainN, "gainU", [[1, 2]]) await isErr);
@@ -56,5 +67,5 @@ newNode("mixS", 103, [3]);  setInput(103, "in", [0.001, 0.002, 0.003]); connect(
 newNode("gainT", 104);      setInput(104, "in", [0.1, 0.2]); connect(104, 0, 0, 0);
 check("the bundle is accepted", sched(0) == 0);
 begin();
-newNode("strideS", 110, [5]);
-check("strideS refuses 5", sched(0) != 0);
+newNode("debugS", 110, [5]);
+check("debugS refuses 5", sched(0) != 0);

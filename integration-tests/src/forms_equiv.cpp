@@ -18,6 +18,8 @@
 // with its parameters scaled by 1 + 0.07 r: voices are computed in groups,
 // and a group past the first must read its own voices. Not white noise: rounding differences in a delay
 // time are amplified by the input's slope, and noise's is the largest.
+// Every buffer slot and sample bank is given content (installBuffers): two
+// builds that both read nothing agree on silence.
 // Random draws are seeded (TZPL_RNG_SEED), so both builds draw alike.
 //
 // Usage: forms_equiv AUTO_BUILD_DIR SERIAL_BUILD_DIR [name-substring | =name]
@@ -165,10 +167,52 @@ struct Instance {
         p->fs = 48000;
         p->sd = 1. / 48000;
         if (def.funs.init(p) != tzpl_errNone) { err = "init failed"; return false; }
+        installBuffers();
         return true;
     }
+    // A buffer for every slot, of as many channels as the def uses, and a
+    // bank of 4 samples for every bank, each channel a signal of its own.
+    static tzpl_Buffer* makeBuffer(int chans, int64_t length, int seed) {
+        tzpl_Buffer* b = tzpl_createBuffer(chans, length);
+        for (int c = 0; c < chans; ++c)
+            for (int64_t i = 0; i < length; ++i)
+                b->data[c][i] = 0.4 * std::sin(2 * M_PI * double(i) / (97. + 31 * c + 13 * seed))
+                              + 0.05 * (c + 1) + 0.1 * std::sin(2 * M_PI * double(i) / 2500. + seed);
+        return b;
+    }
+    void installBuffers() {
+        if (auto load = (tzpl_LoadBufferDefsFun)dlsym(lib, "loadBufferDefs"); load && def.funs.swapBuffer) {
+            tzpl_BufferDefList l = load();
+            for (int k = 0; k < l.num_buffers; ++k) {
+                buffers.push_back(makeBuffer(tzpl_shapeChans(l.buffers[k].type.shape), 20000, k));
+                def.funs.swapBuffer(p, l.buffers[k].bufID, buffers.back());
+            }
+            std::free(l.buffers);
+        }
+        using SwapBank = tzpl_SampleBank* (*)(tzpl_SynthData*, int64_t, tzpl_SampleBank*);
+        auto loadBanks = (tzpl_SampleBankDefList (*)())dlsym(lib, "loadSampleBankDefs");
+        auto swapBank = (SwapBank)dlsym(lib, "swapSampleBank");
+        if (!loadBanks || !swapBank) return;
+        tzpl_SampleBankDefList l = loadBanks();
+        for (int k = 0; k < l.num_banks; ++k) {
+            tzpl_SampleBank* b = tzpl_createSampleBank(4);
+            for (int i = 0; i < 4; ++i) {
+                int64_t len = 3000 + 500 * i;
+                b->samples[i] = {makeBuffer(2, len, 10 * k + i), float(48 + 4 * i), 44100. + 1000 * i,
+                                 i & 1 ? 100. * i : 0., i & 1 ? 2000. + 100.25 * i : double(len), i & 1};
+            }
+            for (int i = 0; i < TZPL_SAMPLEBANK_MAP_SIZE; ++i) b->map[i] = uint16_t((i / 128 / 3) & 3);
+            banks.push_back(b);
+            swapBank(p, l.banks[k].bankID, b);
+        }
+        std::free(l.banks);
+    }
+    std::vector<tzpl_Buffer*> buffers;
+    std::vector<tzpl_SampleBank*> banks;
     ~Instance() {
         if (p) def.funs.free(p);
+        for (auto* b : buffers) tzpl_freeBuffer(b);
+        for (auto* b : banks) tzpl_freeSampleBank(b);
         // FORMS_NO_DLCLOSE: keep plugins loaded (AddressSanitizer mistracks
         // the globals of a library unloaded and loaded again)
         if (lib && !std::getenv("FORMS_NO_DLCLOSE")) dlclose(lib);

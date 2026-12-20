@@ -125,14 +125,12 @@ fn _axisOpShape(vop VecOp, s Shape) (Shape, String) {
 		return (s removeDim(d), "");
 	}
 	-- The length along the axis. With a symbolic length, `drop` records that
-	-- an element is left (a >= n + 1), and `stride` is not known (the
-	-- rounded-up quotient is not a polynomial).
+	-- an element is left (a >= n + 1).
 	let sym = a isSymbolic;
-	match (vop) { stride(_, _): { if (sym) { return (s, "stride along an axis whose length depends on an argument is not supported yet"); } } _: {} }
 	let len = match (vop) {
 		take(n, _):     n asDim;
 		drop(n, _):     sym ? (a - (n + 1)) + 1 : (a value - n) asDim;
-		stride(n, _):   ((a value + n - 1) // n) asDim;
+		stride(n, _):   a ceilDiv(n);
 		stutter(n, _):  a * n;
 		ncyc(n, _):     a * n;
 		slice(_, l, _): l asDim;
@@ -261,33 +259,38 @@ fn resolvePerm(s Shape, perm [Int]) [Int] {
 }
 
 -- The same channels in new dims; one dim may be -1 (inferred).
-fn _reshapeShape(s Shape, dims [Int]) (Shape, String) {
+fn _reshapeShape(s Shape, dims [Dim]) (Shape, String) {
 	if (s noChans) { return (s, ""); }
 	if (dims length > MAX_RANK) { return (s, "reshape: more than %^ dims" fmt(MAX_RANK)); }
 	let total = s chansDim;
-	var known = 1;
+	var known = 1 asDim;
 	var free = -1;
 	var k = 0;
 	for (x : dims) {
 		if (x == -1 && free < 0) { free = k; }
-		else if (x < 1) { return (s, "reshape: bad dim %^" fmt(x)); }
+		else if (x isNumber && x value < 1) { return (s, "reshape: bad dim %^" fmt(x toString)); }
 		else { known = known * x; }
 		k = k + 1;
 	}
 	-- With a symbolic channel count the inferred dim is an exact division
 	-- (it records that `known` divides the count), and a full list of dims
 	-- records that their product is the count.
-	var d [Dim] = [];
-	for (x : dims) { d push!(x asDim); }
+	var d [Dim] = dims copy;
 	if (free >= 0) {
-		if (total isNumber && total value % known != 0) { return (s, "reshape: %^ channels do not divide by %^" fmt(total toString, known)); }
+		if (total isNumber && known isNumber && total value % known value != 0) { return (s, "reshape: %^ channels do not divide by %^" fmt(total toString, known toString)); }
 		d[free] = total // known;
-	} else if (!requireEqual(total, known asDim)) {
-		return (s, "reshape: %^ is not %^ channels" fmt(dims, total toString));
+	} else if (!requireEqual(total, known)) {
+		return (s, "reshape: %^ is not %^ channels" fmt(dimsString(dims), total toString));
 	}
 	if (d length == 0) { return (scalarShape(), ""); }
 	(shape(d), "")
 }
+
+-- The shape of a buffer read of `readChans` channels at positions of shape
+-- `at`: elementwise over the positions, which broadcast against a row of
+-- the buffer's channels.
+fn readShape(at Shape, readChans Dim) Shape =
+	at oneChan ? chansShape(readChans) : (readChans == 1 ? at : broadcast(at, chansShape(readChans)));
 
 -- The recomputed shape of node n from its inputs. Elementwise ops broadcast
 -- (lcm per dimension); sources keep the shape they were declared with.
@@ -317,18 +320,19 @@ fn calcShapeOf(ctx Ctx, n NIdx) Shape {
 		delayVarReadK(d, _): ctx.delays[d].shape;
 		delayWriteK(_):      ctx.shape[ins[0]];
 		bufFixReadK(_, _, readChans, _): chansShape(readChans);
-		bufVarReadK(_, _, readChans, _): chansShape(readChans);
-		bufWriteK(_, _, _):  ctx.shape[ins[0]];
+		bufVarReadK(_, _, readChans, _): readShape(ctx.shape[ins[0]], readChans);
+		bufWriteK(_, _, _):  broadcast(ctx.shape[ins[0]], ctx.shape[ins[1]]);
 		bufLengthK(_):       scalarShape();
-		bankLookupK(_):      scalarShape();
-		bankFixReadK(_, readChans, _): chansShape(readChans);
-		bankVarReadK(_, readChans, _): chansShape(readChans);
-		bankRootKeyK:        scalarShape();
-		bankSampleRateK:     scalarShape();
-		bankLengthK:         scalarShape();
-		bankLoopStartK:      scalarShape();
-		bankLoopEndK:        scalarShape();
-		bankHasLoopK:        scalarShape();
+		bankLookupK(_):      broadcast(ctx.shape[ins[0]], ctx.shape[ins[1]]);
+		bankFixReadK(_, readChans, _): readShape(ctx.shape[ins[0]], readChans);
+		bankVarReadK(_, readChans, _): readShape(broadcast(ctx.shape[ins[0]], ctx.shape[ins[1]]), readChans);
+		-- what a lookup found: one for each of its channels
+		bankRootKeyK:        ctx.shape[ins[0]];
+		bankSampleRateK:     ctx.shape[ins[0]];
+		bankLengthK:         ctx.shape[ins[0]];
+		bankLoopStartK:      ctx.shape[ins[0]];
+		bankLoopEndK:        ctx.shape[ins[0]];
+		bankHasLoopK:        ctx.shape[ins[0]];
 		-- Control flow: a control-flow node broadcasts over its branch/body phis
 		-- (the test/selector/count input is scalar and doesn't contribute); a
 		-- phi broadcasts its (current, target, input) shapes.
@@ -432,6 +436,17 @@ fn inputConstraintOf(ctx Ctx, n NIdx, i Int) NumType = match (ctx.kind[n]) {
 	_:             ctx.typ[n];
 };
 
+-- Input i of n is an index, a count or a test: an integer, whatever the
+-- type of n. constrainIndexes applies that once the other types settled.
+fn isIndexInput(ctx Ctx, n NIdx, i Int) Bool = match (ctx.kind[n]) {
+	selectK:    i == 0;
+	vecK(vop):  match (vop) { put(_): i == 1; join(_, _): false; _: i > 0; };
+	ifK:        true;
+	switchK(_): true;
+	forK:       true;
+	_:          false;
+};
+
 -- propagate_input_type + propagate_output_type (Expr::propagate_types).
 fn _propagateTypes(ctx Ctx, n NIdx, wl WorkList) Void {
 	let ins = ctx.ins[n];
@@ -439,9 +454,10 @@ fn _propagateTypes(ctx Ctx, n NIdx, wl WorkList) Void {
 	while (i < ins length) {
 		let inp = ins[i];
 		let newt = inputConstraintOf(ctx, n, i) & ctx.typ[inp];
-		if (newt != ctx.typ[inp]) {
+		if (!isIndexInput(ctx, n, i) && newt != ctx.typ[inp]) {
 			ctx.typ[inp] = newt;
 			wl wlPush(inp);
+			for (c : ctx.consumers[inp]) { wl wlPush(c); }
 		}
 		i = i + 1;
 	}
@@ -453,6 +469,25 @@ fn _propagateDelayTypes(ctx Ctx, d Int, wl WorkList) Void {
 	for (u : ctx.delays[d].varReaders) { wl wlPush(u); }
 	for (u : ctx.delays[d].initters) { wl wlPush(u); }
 	if (ctx.delays[d].writer != NONE) { wl wlPush(ctx.delays[d].writer); }
+}
+
+-- An arithmetic node's inputs have its type, also when the node's type did
+-- not change on this visit: a consumer may have narrowed it already, or its
+-- kind may be narrower than its inputs (an integer op of an Int literal).
+-- An input with no type in common is left for its own visit to report.
+fn _narrowInputs(ctx Ctx, n NIdx, wl WorkList) Void {
+	let ins = ctx.ins[n];
+	var i = 0;
+	while (i < ins length) {
+		let inp = ins[i];
+		let newt = inputConstraintOf(ctx, n, i) & ctx.typ[inp];
+		if (newt notEmpty && newt != ctx.typ[inp]) {
+			ctx.typ[inp] = newt;
+			wl wlPush(inp);
+			for (c : ctx.consumers[inp]) { wl wlPush(c); }
+		}
+		i = i + 1;
+	}
 }
 
 -- Intersect ctx.typ[n] with `newt`; on change, store and propagate. Returns
@@ -472,12 +507,13 @@ fn updateTypeOf(ctx Ctx, n NIdx, wl WorkList) Void {
 		outletK(_, _):       { ctx.typ[n] = ctx.typ[ins[0]]; }
 		debugK(_, _, _, _):  { ctx.typ[n] = ctx.typ[ins[0]]; }
 		voiceDoneK:          { ctx.typ[n] = ctx.typ[ins[0]]; }
-		unopK(_):            { _narrow(ctx, n, ctx.typ[n] & ctx.typ[ins[0]], wl); }
+		unopK(_):            { _narrow(ctx, n, ctx.typ[n] & ctx.typ[ins[0]], wl); _narrowInputs(ctx, n, wl); }
 		binopK(_):           {
 			-- Widening: the result is no narrower than either operand.
 			_narrow(ctx, n, ctx.widening[0]
 				? ctx.typ[n] & numUp(ctx.typ[ins[0]]) & numUp(ctx.typ[ins[1]])
 				: ctx.typ[n] & ctx.typ[ins[0]] & ctx.typ[ins[1]], wl);
+			_narrowInputs(ctx, n, wl);
 		}
 		compareopK(_):       { _updateCompare(ctx, n, wl); }
 		castopK(_):          {}                  -- output is cast_type; input unconstrained
@@ -561,9 +597,10 @@ fn _propagateInputs(ctx Ctx, n NIdx, wl WorkList) Void {
 	while (i < ins length) {
 		let inp = ins[i];
 		let newt = inputConstraintOf(ctx, n, i) & ctx.typ[inp];
-		if (newt != ctx.typ[inp]) {
+		if (!isIndexInput(ctx, n, i) && newt != ctx.typ[inp]) {
 			ctx.typ[inp] = newt;
 			wl wlPush(inp);
+			for (c : ctx.consumers[inp]) { wl wlPush(c); }
 		}
 		i = i + 1;
 	}
@@ -580,22 +617,46 @@ fn drainTypes(ctx Ctx, wl WorkList) Void {
 	}
 }
 
+-- Index inputs, after every other type has settled, so that the result does
+-- not depend on the order of the visits: an index whose type is still open
+-- is an integer, and that reaches what it is computed from (an envelope's
+-- stage counter). A select index that settled as a float stays one: the
+-- generated code converts it. Elsewhere an integer is required: the result
+-- of arithmetic is converted to one, and any other float is an error.
+fn constrainIndexes(ctx Ctx, wl WorkList) Void {
+	for (n : ctx.sorted) {
+		var i = 0;
+		while (i < ctx.ins[n] length) {
+			let inp = ctx.ins[n][i];
+			let t = ctx.typ[inp] & ANY_INT;
+			if (isIndexInput(ctx, n, i) && t != ctx.typ[inp]) {
+				if (t notEmpty) {
+					ctx.typ[inp] = t;
+					wl wlPush(inp);
+					for (c : ctx.consumers[inp]) { wl wlPush(c); }
+					ctx drainTypes(wl);
+				} else if (ctx.kind[n] != NodeKind.selectK) {
+					let arith = match (ctx.kind[inp]) { binopK(op): !(op isFloatBinop); _: false; };
+					ctx.typ[inp] = arith ? INT32 : t;
+				}
+			}
+			i = i + 1;
+		}
+	}
+}
+
 -- Control-flow node (if/switch/for): type = type & each branch/body phi type
 -- (the subs). On change, propagate (constrains the test/selector/count input to
 -- any_int via inputConstraintOf, re-queues consumers) and push the merged type
 -- back to each branch phi. Mirrors IfElseExpr/SwitchExpr/ForLoopExpr::update_type.
 fn _updateCF(ctx Ctx, n NIdx, wl WorkList) Void {
-	-- Constrain the test/selector/count input(s) to any_int. This is an
-	-- invariant, so apply it on every visit, not only when the node's own type
-	-- narrows. (The C++ applies it inside the type-change branch, but its
-	-- worklist order runs the node from `any` before a consumer pins its type;
-	-- applying it unconditionally reaches the same fixpoint independent of order.)
+	-- (constrainIndexes makes the test/selector/count input an integer)
 	let ins = ctx.ins[n];
 	var i = 0;
 	while (i < ins length) {
 		let inp = ins[i];
 		let it = inputConstraintOf(ctx, n, i) & ctx.typ[inp];
-		if (it != ctx.typ[inp]) { ctx.typ[inp] = it; wl wlPush(inp); }
+		if (!isIndexInput(ctx, n, i) && it != ctx.typ[inp]) { ctx.typ[inp] = it; wl wlPush(inp); }
 		i = i + 1;
 	}
 	-- Narrow own type from the branch/body phis; on change re-queue consumers

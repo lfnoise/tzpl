@@ -8,12 +8,8 @@ const twopi = 2 * pi;
 -- safe division.
 fn divz(numer, denom, otherwise) = select2(denom == 0.0, otherwise, numer / denom);
 
-fn sign(x) = (x > 0) - (x < 0);
-
-fn cmp(a, b) = (a > b) - (a < b);
-
 fn ustep(x) = (x > 0);
-fn ustepz(x) = sgn(x) uni;
+fn ustepz(x) = sign(x) uni;
 
 fn cmpl(x) = 1 - x;  -- complement
 
@@ -31,9 +27,9 @@ fn cb(x) = x * x * x;
 fn qu(x) = x sq sq;
 
 fn ssq(x) = x * x abs;  -- signed square
-fn ssqrt(x) = x sgn * x abs sqrt;  -- signed real square root
+fn ssqrt(x) = x sign * x abs sqrt;  -- signed real square root
 
-fn spow(x, y) = x sgn * x abs pow(y);  -- signed pow
+fn spow(x, y) = x sign * x abs pow(y);  -- signed pow
 
 fn sin2pi(x) = sinpi(2 * x);
 fn cos2pi(x) = cospi(2 * x);
@@ -118,21 +114,21 @@ fn softclip(x) {
 	select2(ax < 0.5, x, (ax - 0.25) / x)
 }
 
-fn sigmoid0(x) = select2(abs(x)>1.5, sgn(x), x - (4/27)*cb(x));
+fn sigmoid0(x) = select2(abs(x)>1.5, sign(x), x - (4/27)*cb(x));
 fn sigmoid1(x) = erf(sqrt(pi)/2*x);
 fn sigmoid2(x) = 2*x/(abs(2*x)+3/(2+4*sq(x)));
 fn sigmoid3(x) = (27*x+cb(x))/(27+9*sq(x));
 fn sigmoid4(x) = tanh(x);
-fn sigmoid5(x) = sgn(x)*(1-1/(1+abs(x)+sq(x)+qu(x)));
+fn sigmoid5(x) = sign(x)*(1-1/(1+abs(x)+sq(x)+qu(x)));
 fn sigmoid6(x) = x / sqrt(x sq + 1);
 fn sigmoid7(x) = (2/pi)*atan(pi/2*x);
 fn sigmoid8(x) = x/(1+abs(x));
 
 --
 
-fn isuni(x) = 0 <= x && x <= 1;  -- is in unipolar range
+fn isuni(x) = (0 <= x) * (x <= 1);  -- is in unipolar range
 
-fn isbi(x) = -1 <= x && x <= 1;  -- is in bipolar range
+fn isbi(x) = (-1 <= x) * (x <= 1);  -- is in bipolar range
 
 fn isint(x) = x == x floor;
 
@@ -201,7 +197,7 @@ fn warp_pow(x, p) = pow(x, p);  -- reciprocal of p gives a curve inverted around
 
 fn warp_sin(x) = sinpi(0.5 * x);  -- warp_asin is the inverse about y = x.
 
-fn warp_asin(x) = (2 / pi) * arcsin(x);
+fn warp_asin(x) = (2 / pi) * asin(x);
 
 
 -- unipolar to unipolar warps, double reflection (i.e., rotated 180 about (.5, .5))
@@ -209,7 +205,7 @@ fn warp_pow_r(x, p) = 1 - pow(1 - x, p);  -- reciprocal of p gives a curve inver
 
 fn warp_sin_r(x) = 1 - sinpi(0.5 * (1 - x));  -- warp_asinR is the inverse about y = x.
 
-fn warp_asin_r(x) = 1 - (2 / pi) * arcsin(1 - x);
+fn warp_asin_r(x) = 1 - (2 / pi) * asin(1 - x);
 
 
 -- unipolar to unipolar S warps
@@ -237,7 +233,7 @@ fn bwarp(x, w) {  -- bipolar to bipolar warping
 fn bswarp(x, w) {  -- bipolar to bipolar S warping
     select2(x == 0, 0, {
     	let wx = w * x;
-    	let sx = x sgn;
+	let sx = x sign;
     	sx * (wx - x) / (2 * wx - sx * w - x)
 	})
 }
@@ -358,7 +354,7 @@ fn absbelow(x, a) = select2(x abs < a, x, 0);
 
 fn zapgremlins(x) {
     let ax = x abs;
-    select2(1e-15 < ax && ax < 1e15, x, 0);
+    select2((1e-15 < ax) * (ax < 1e15), x, 0)
 }
 
 fn decayCoeff(n, amp) = amp pow(1/n);  -- calculate coefficient to decay to amp in n cycles.
@@ -445,13 +441,13 @@ fn setResetToggle(s S, r S, t S) S {
 	y <- select2(r > 0, 0, select2(s > 0, 1, select2(t > 0, 1 - y(1), y(1))))
 }
 
--- trigger divider
-fn trDiv(x S, n, offset=0) {
+-- trigger divider: passes one trigger in every n, the one numbered offset
+fn trDiv(x S, n AsSignal, offset AsSignal = 0) S {
 	let t = x > 0;
 	let c = delayVar();
 	let c1 = c(1);
-	c <- (c1 + t) i32 % n;
-	y <- t * (c1 == offset)
+	c <- (c1 + t) i32 % (n asSignal i32);
+	t * (c1 == offset asSignal)
 }
 
 -- trigger counter with reset
@@ -723,7 +719,7 @@ fn rpanfun(x AsSignal) {
 fn panfuns(x AsSignal) = [x, 1 - x] panfun;
 
 fn pan(x S, pos S) [S] = x * pos uni panfuns;
-fn pan(x S, pos AsConstantSignal) [S] = x * pos uni panfuns;
+fn pan(x S, pos AsConstantSignal) [S] = x * pos asSignal uni panfuns;
 
 -- signal movement
 fn rising(x S)   S = x > x z1;
@@ -972,17 +968,40 @@ fn _pink1() S {
 	((total + 40 * aux - 2522015791327477760 i64) f64) * 4.336808689942017736e-19 |> f32
 }
 
-fn pink(chans Int = 1) S {
-	if (chans == 1) { return _pink1(); }
-	var v [S] = [];
-	for (i : (1..chans)) { v push!(_pink1()); }
-	v join
+-- The same for n channels, each with dice and draws of its own. The dice
+-- are one row, 16 to a channel, so that n may depend on an argument and
+-- one die a channel is replaced each sample.
+fn _pinks(n Dim) S {
+	let kw = [39, 29, 36, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32] vec i64;
+	let sh = chansShape(n);
+	let first = (fill(sh, 16) scan(BinaryOp.add)) - 16;   -- each channel's first die
+
+	let r = rand64(sh);
+	let k = r ctz & 15;
+	let newDie = r >>> 11 i64;
+
+	let dice0 = rand64(matrix(n, 16), Rate.init) >>> 11 i64;
+	let d = delayVar() init(1, dice0 reshape(shape([n * 16])));
+	let t = delayVar() init(1, (dice0 * kw) reduce(BinaryOp.add, -1));
+
+	let prev = d(1) at(first + k);
+	d(1) put(first + k, newDie) write(d);
+	let total = (t(1) + kw at(k) * (newDie - prev)) write(t);
+
+	let r2 = rand64(sh);
+	let a = delayVar() init(1, rand64(sh, Rate.init) >>> 11 i64);
+	let aux = ((r2 & 3) != 0) select2(r2 >>> 11 i64, a(1)) write(a);
+
+	((total + 40 * aux - 2522015791327477760 i64) f64) * 4.336808689942017736e-19 |> f32
 }
+
+fn pink(chans Int = 1) S = chans == 1 ? _pink1() : _pinks(chans asDim);
 -- Independent generators for each channel of the shape.
 fn pink(sh AsShape) S {
 	let s = sh asShape;
-	let p = pink(s chans);
-	s.rank <= 1 ? p : p reshape(s)
+	if (s.rank == 0) { return _pink1(); }
+	let p = _pinks(s chansDim);
+	s.rank == 1 ? p : p reshape(s)
 }
 
 -- 1 with probability `prob`, else zero, each sample.

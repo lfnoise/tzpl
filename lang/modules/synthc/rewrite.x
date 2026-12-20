@@ -117,7 +117,7 @@ fn monotonicity(op UnaryOp) Int = match (op) {
 
 fn isCommutativeBin(op BinaryOp) Bool = match (op) {
 	add: true; mul: true; min: true; max: true;
-	bitAnd: true; bitOr: true; bitXor: true; hypot: true;
+	bitAnd: true; bitOr: true; bitXor: true; hypot: true; gcd: true; lcm: true;
 	_: false;
 };
 
@@ -153,7 +153,8 @@ fn _scalarOfVal(v ConstVal) Option<Float> = match (v) {
 	floats(a): (a length == 1) ? a[0] _someF : _noF();
 };
 fn _scalarOf(ctx Ctx, n Int) Option<Float> = match (ctx.kind[n]) {
-	constant(v, _): _scalarOfVal(v);
+	-- (one of a symbolic shape widens what it is combined with)
+	constant(v, _): ctx.shape[n] isSymbolic ? _noF() : _scalarOfVal(v);
 	_: _noF();
 };
 

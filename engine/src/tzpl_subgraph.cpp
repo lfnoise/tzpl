@@ -175,6 +175,7 @@ static bool evalArgExpr(std::vector<GraphDefDesc::ArgOp> const& expr, std::span<
             case Op::Mul: r = a * b; break;
             case Op::Div: if (b == 0 || a % b != 0) return false; r = a / b; break;
             case Op::Lcm: if (a < 1 || b < 1) return false; r = a / std::gcd(a, b) * b; break;
+            case Op::CeilDiv: if (a < 0 || b < 1) return false; r = (a + b - 1) / b; break;
             default: return false;
         }
         if (r > limit || r < -limit) return false;
@@ -191,7 +192,7 @@ static bool validArgExpr(std::vector<GraphDefDesc::ArgOp> const& expr, usize num
     for (Op const& o : expr) {
         if (o.op == Op::Const) { ++depth; }
         else if (o.op == Op::Arg) { if (o.v < 0 || o.v >= (i64)numArgs) return false; ++depth; }
-        else if (o.op >= Op::Add && o.op <= Op::Lcm) { if (depth < 2) return false; --depth; }
+        else if (o.op >= Op::Add && o.op <= Op::CeilDiv) { if (depth < 2) return false; --depth; }
         else return false;
     }
     return depth == 1;

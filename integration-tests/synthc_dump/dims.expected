@@ -1971,7 +1971,7 @@ SYNTH bufN
 ARG chans default 2
 -- PORTS
 IN 0 rate f32 chans continuous [0.1 1.0] init 0.3 lin
-OUT 0 out f64 1
+OUT 0 out f64 chans
 -- SORTED EXPRS
       0    1 [                ]  0  1 Const    None      f32     1 0.0f
       1    3 [                ]  0  2 Audio    FanOut    f64 chans delay_fix_read(1)
@@ -1990,8 +1990,8 @@ OUT 0 out f64 1
      14   23 [22 13           ]  2  1 Audio    None      f32 chans *
      15   24 [                ]  0  1 Const    None      f32     1 -100.0f
      16   25 [23 24           ]  2  1 Audio    None      f32 chans +
-     17   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-     18   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+     17   26 [25              ]  1  1 Audio    None      f64 chans buf_var_read
+     18   27 [26              ]  1  0 Audio    Sink      f64 chans outlet
 -- TREES
     TREE 1    [] Audio  FanOut    f64 chans
       0    3 [                ]  0  2 Audio    FanOut    f64 chans delay_fix_read(1)
@@ -2012,14 +2012,14 @@ OUT 0 out f64 1
       0    9 [8               ]  1  1 Audio    None      f64 chans floor
       1   10 [8 9             ]  2  1 Audio    None      f64 chans -
       2   11 [10              ]  1  0 Audio    Sink      f64 chans delay_write
-    TREE 8    [1] Audio  Sink      f64     1
+    TREE 8    [1] Audio  Sink      f64 chans
       0   22 [                ]  0  1 Const    None      f32     1 200.0f
       1   13 [3               ]  1  1 Audio    None      f32 chans cast_f32
       2   23 [22 13           ]  2  1 Audio    None      f32 chans *
       3   24 [                ]  0  1 Const    None      f32     1 -100.0f
       4   25 [23 24           ]  2  1 Audio    None      f32 chans +
-      5   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-      6   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+      5   26 [25              ]  1  1 Audio    None      f64 chans buf_var_read
+      6   27 [26              ]  1  0 Audio    Sink      f64 chans outlet
 -- INIT
   LOOP  1 [] Init   0
     TREE 2    [] Init   Sink      f32     0
@@ -2048,15 +2048,14 @@ GRAPH 0
       0    9 [8               ]  1  1 Audio    None      f64 chans floor
       1   10 [8 9             ]  2  1 Audio    None      f64 chans -
       2   11 [10              ]  1  0 Audio    Sink      f64 chans delay_write
-  LOOP  4 [0] Audio  1
-    TREE 8    [1] Audio  Sink      f64     1
+    TREE 8    [1] Audio  Sink      f64 chans
       0   22 [                ]  0  1 Const    None      f32     1 200.0f
       1   13 [3               ]  1  1 Audio    None      f32 chans cast_f32
       2   23 [22 13           ]  2  1 Audio    None      f32 chans *
       3   24 [                ]  0  1 Const    None      f32     1 -100.0f
       4   25 [23 24           ]  2  1 Audio    None      f32 chans +
-      5   26 [25              ]  1  1 Audio    None      f64     1 buf_var_read
-      6   27 [26              ]  1  0 Audio    Sink      f64     1 outlet
+      5   26 [25              ]  1  1 Audio    None      f64 chans buf_var_read
+      6   27 [26              ]  1  0 Audio    Sink      f64 chans outlet
 -- PARAMETER GROUPS
 GROUP 0 sources [rate] nodes [0 4 7]
 -- CYCLES

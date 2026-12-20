@@ -145,7 +145,7 @@ fn dim(n Int) Dim = n asDim;
 
 -- A size as the engine takes it: an expression in postfix order, (op, value)
 -- pairs (GraphDefDesc::ArgOp: 0 constant, 1 argument by index, 2 add,
--- 3 multiply, 4 divide, 5 lcm).
+-- 3 multiply, 4 divide, 5 lcm, 6 divide rounding up).
 fn _sizeProg(d Dim, out [Int]) Void {
     if (d.terms isEmpty) { out append!([0, 0]); return; }
     var den = 1;
@@ -154,12 +154,17 @@ fn _sizeProg(d Dim, out [Int]) Void {
     for (t : d.terms) {
         out append!([0, t.num * (den // t.den)]);
         for (at : t.atoms) {
-            if (at >= DIM_LCM_BASE) {
-                var first = true;
-                for (x : `dimLcms[at - DIM_LCM_BASE]) {
-                    _sizeProg(x, out);
-                    if (!first) { out append!([5, 0]); }
-                    first = false;
+            if (at >= DIM_DERIVED_BASE) {
+                match (`dimDerived[at - DIM_DERIVED_BASE]) {
+                    lcm(sizes): {
+                        var first = true;
+                        for (x : sizes) {
+                            _sizeProg(x, out);
+                            if (!first) { out append!([5, 0]); }
+                            first = false;
+                        }
+                    }
+                    ceilDiv(a, n): { _sizeProg(a, out); out append!([0, n, 6, 0]); }
                 }
             } else {
                 out append!([1, at]);
@@ -315,7 +320,7 @@ fn defGraph(name String, tags [String], build fn() Void) Bool {
     _reset();
     -- the graph def's own arguments and sizes (dims.x)
     var `dimArgs [DimArg] = [];
-    var `dimLcms [[Dim]] = [];
+    var `dimDerived [DimDerived] = [];
     var `dimConds [DimCond] = [];
     var `dimErrors [String] = [];
     var `dimArgValues [Int] = [];
