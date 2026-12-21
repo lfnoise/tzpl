@@ -286,11 +286,10 @@ fn _reshapeShape(s Shape, dims [Dim]) (Shape, String) {
 	(shape(d), "")
 }
 
--- The shape of a buffer read of `readChans` channels at positions of shape
--- `at`: elementwise over the positions, which broadcast against a row of
--- the buffer's channels.
-fn readShape(at Shape, readChans Dim) Shape =
-	at oneChan ? chansShape(readChans) : (readChans == 1 ? at : broadcast(at, chansShape(readChans)));
+-- The shape of a buffer read of channels of shape `cs` at positions of
+-- shape `at`: elementwise over the positions, which broadcast against the
+-- buffer's channels.
+fn readShape(at Shape, cs Shape) Shape = at oneChan ? cs : (cs oneChan ? at : broadcast(at, cs));
 
 -- The recomputed shape of node n from its inputs. Elementwise ops broadcast
 -- (lcm per dimension); sources keep the shape they were declared with.
@@ -319,7 +318,7 @@ fn calcShapeOf(ctx Ctx, n NIdx) Shape {
 		delayFixReadK(d, _): ctx.delays[d].shape;
 		delayVarReadK(d, _): ctx.delays[d].shape;
 		delayWriteK(_):      ctx.shape[ins[0]];
-		bufFixReadK(_, _, readChans, _): chansShape(readChans);
+		bufFixReadK(_, _, readChans, _): readChans;
 		bufVarReadK(_, _, readChans, _): readShape(ctx.shape[ins[0]], readChans);
 		bufWriteK(_, _, _):  broadcast(ctx.shape[ins[0]], ctx.shape[ins[1]]);
 		bufLengthK(_):       scalarShape();

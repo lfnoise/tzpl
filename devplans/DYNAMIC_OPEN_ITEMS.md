@@ -74,8 +74,6 @@ Every fault the census found is fixed (`UGEN_CENSUS.md`). Left:
   through arithmetic, `clip`, `select` and the common functions, not through a recurrence such
   as a lagged control. `combn`, `delayn` and `alpasn` take only a fixed delay time
   (`Rate.init` at most), so this applies to a `delayVar` written by hand.
-- **`chans` of a buffer read is a count along the last axis.** Proposed: a shape, broadcast
-  with the index as any operand is, so `[2, 1]` puts the buffer's channels on the first axis.
 
 ## Not verified (from the design)
 

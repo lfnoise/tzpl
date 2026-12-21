@@ -2282,22 +2282,35 @@ fn _bufInterpFunc(i Interpolation) String = match (i) {
 -- last axis of the node's shape, so a loop channel is one of them by a
 -- wrap, whatever the index or the loop adds in front. `bref` is the buffer
 -- pointer visible at the access.
-fn _bufChan(chans Dim, startChan Int, cel String, j Int, bref String) String {
+-- The buffer channel that lane j at loop channel `cel` reads, for a read of
+-- channels of shape cs: the read's channel broadcast into cs, as an operand
+-- of that shape is read. A count (a row) wraps the lane by it.
+-- A write's channels: a count.
+fn _bufChan(chans Dim, startChan Int, cel String, j Int, bref String) String = _bufChan(chansShape(chans), startChan, cel, j, bref);
+fn _bufChan(cs Shape, startChan Int, cel String, j Int, bref String) String {
+	let chans = cs chansDim;
 	if (chans == 1) { return startChan == 0 ? "0" : "tzpl_buf_chan(%^, %^->chans)" fmt(startChan, bref); }
 	let lane = cel == "0" ? j toString : (j == 0 ? cel : "(%^ + %^)" fmt(cel, j));
-	let full = `cgSymLoop ? chans == `cgLoopDim : (chans isNumber && chans value == `cgLoopChans && `cgVoiceCount == 0);
-	let c = full ? lane : "%^ %% %^" fmt(lane, _sz(chans));
+	var c = "";
+	if (cs.rank <= 1) {
+		let full = `cgSymLoop ? chans == `cgLoopDim : (chans isNumber && chans value == `cgLoopChans && `cgVoiceCount == 0);
+		c = full ? lane : "%^ %% %^" fmt(lane, _sz(chans));
+	} else if (`cgSymLoop) {
+		c = chans == `cgLoopDim && cs == `cgDstShape ? lane : "p->%^[%^]" fmt(_symBmap(cs, `cgDstShape), lane);
+	} else {
+		c = _unbracket(_indexWrapShape(cs, `cgDstShape, `cgLoopChans, lane));
+	}
 	"tzpl_buf_chan(%^, %^->chans)" fmt(startChan == 0 ? c : "%^ + %^" fmt(startChan, c), bref)
 }
 
 -- BufFixRead (M5.4 SIMD): a 1-chan read splats the guarded scalar; a multichannel
 -- read gathers per lane. Mirrors the C++ BufFixRead visitor.
-fn _bufFixReadExpr(ctx Ctx, n NIdx, bi Int, index Int, readChans Dim, startChan Int, cel String) String {
+fn _bufFixReadExpr(ctx Ctx, n NIdx, bi Int, index Int, readChans Shape, startChan Int, cel String) String {
 	let bp = ctx _bufPtr(bi);
 	if (`cgSimdW > 0) {
 		let w = `cgSimdW;
 		let t = ctx.typ[n];
-		if (readChans == 1) {
+		if (readChans oneChan) {
 			return _simdSplat(t, w, "(%^ ? %^->data[%^][tzpl_buf_tap(%^, %^->length)] : 0.0)" fmt(bp, bp, _bufChan(readChans, startChan, cel, 0, bp), index, bp));
 		}
 		var parts [String] = [];
@@ -2324,7 +2337,7 @@ fn _bufGenRead(interp Interpolation, bref String, chan String, off String) Strin
 -- BufVarRead (M5.4 SIMD): a scalar-offset single-channel read splats; otherwise a
 -- per-lane gather wrapped in a lambda that caches the buffer pointer (`_b`). Mirrors
 -- the C++ BufVarRead visitor.
-fn _bufVarReadExpr(ctx Ctx, n NIdx, bi Int, interp Interpolation, readChans Dim, startChan Int, cel String) String {
+fn _bufVarReadExpr(ctx Ctx, n NIdx, bi Int, interp Interpolation, readChans Shape, startChan Int, cel String) String {
 	let bp = ctx _bufPtr(bi);
 	if (`cgSimdW > 0) {
 		let w = `cgSimdW;
@@ -2333,7 +2346,7 @@ fn _bufVarReadExpr(ctx Ctx, n NIdx, bi Int, interp Interpolation, readChans Dim,
 		-- a mono voice value is per lane in a flat voice loop, not scalar
 		let scalarOff = ctx.chans[offNode] == 1 && !(`cgVoiceCount > 0 && ctx.graphOf[offNode] == `cgVoiceGraph);
 		let offExpr = scalarOff ? _genDelayOffScalar(ctx, offNode) : genExpr(ctx, offNode, cel);
-		if (readChans == 1 && scalarOff) {
+		if (readChans oneChan && scalarOff) {
 			return _simdSplat(t, w, _bufGenRead(interp, bp, _bufChan(readChans, startChan, cel, 0, bp), offExpr));
 		}
 		var parts [String] = [];
@@ -2445,13 +2458,13 @@ fn _bankSlotDecls(ctx Ctx, lu NIdx, ind String, voice Bool) String {
 	s
 }
 
-fn _bankFixReadExpr(ctx Ctx, n NIdx, index Int, readChans Dim, startChan Int, cel String) String {
+fn _bankFixReadExpr(ctx Ctx, n NIdx, index Int, readChans Shape, startChan Int, cel String) String {
 	let bp = _bankSlot(ctx, ctx.ins[n][0], "buf", cel);
 	let chan = _bufChan(readChans, startChan, cel, 0, bp);
 	"(%^ ? %^->data[%^][tzpl_buf_tap(%^, %^->length)] : 0.0)" fmt(bp, bp, chan, index, bp)
 }
 
-fn _bankVarReadExpr(ctx Ctx, n NIdx, interp Interpolation, readChans Dim, startChan Int, cel String) String {
+fn _bankVarReadExpr(ctx Ctx, n NIdx, interp Interpolation, readChans Shape, startChan Int, cel String) String {
 	let bp = _bankSlot(ctx, ctx.ins[n][0], "buf", cel);
 	let chan = _bufChan(readChans, startChan, cel, 0, bp);
 	let idx = genExpr(ctx, ctx.ins[n][1], cel);
@@ -8023,8 +8036,8 @@ fn genLoadBufferDefs(ctx Ctx) String {
 	var n = 0;
 	for (k : ctx.kind) {
 		match (k) {
-			bufFixReadK(bi, _, rc, sc): { spans[bi] = max(spans[bi], sc + eval(rc, defaults)); }
-			bufVarReadK(bi, _, rc, sc): { spans[bi] = max(spans[bi], sc + eval(rc, defaults)); }
+			bufFixReadK(bi, _, rc, sc): { spans[bi] = max(spans[bi], sc + eval(rc chansDim, defaults)); }
+			bufVarReadK(bi, _, rc, sc): { spans[bi] = max(spans[bi], sc + eval(rc chansDim, defaults)); }
 			bufWriteK(bi, wc, sc): {
 				-- writeChans 0 = auto: match the input channel count (BufWrite::calcShape).
 				let w = eval(wc == 0 ? ctx.chans[n] : wc, defaults);

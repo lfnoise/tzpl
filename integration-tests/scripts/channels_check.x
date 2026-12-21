@@ -97,6 +97,14 @@ for (ip : interps) {
 		for (c : (0..N - 1)) { v push!(b vread(one(c, 100.0, 11.3), ip, 1, c + 1)); }
 		(w - v join) f32 outlet
 	});
+	-- channels of shape [2, 1] lie on the first axis: [2, chans]
+	add("buf_axis_" $ nm, fn() S {
+		let b = bufferVar();
+		let w = b vread(wide(100.0, 11.3), ip, [2, 1], 1);
+		var v [S] = [];
+		for (m : (0..1)) { for (c : (0..N - 1)) { v push!(b vread(one(c, 100.0, 11.3), ip, 1, m + 1)); } }
+		(w reshape(shape([C() * 2])) - v join) f32 outlet
+	});
 	add("buf_place_" $ nm, fn() S {
 		let b = bufferVar();
 		let w = b vread(50.5 + 30.0 * x(), ip, C());
@@ -112,6 +120,14 @@ add("buf_grid", fn() S {
 	var v [S] = [];
 	for (c : (0..N - 1)) { for (k : (0..1)) { v push!(b vread(one(c, 100.0, 11.3), Interpolation.linear, 1, k)); } }
 	(w reshape(shape([C() * 2])) - v join) f32 outlet
+});
+-- a column of buffer channels at one place
+add("buf_read_column", fn() S {
+	let b = bufferVar();
+	let w = b read(77, [C(), 1 asDim]);
+	var v [S] = [];
+	for (c : (0..N - 1)) { v push!(b read(77, 1, c)); }
+	(w reshape(shape([C()])) - v join) f32 outlet
 });
 add("buf_read", fn() S {
 	let b = bufferVar();
@@ -142,9 +158,7 @@ add("buf_write_read", fn() S {
 });
 
 ---------------------------------------------------------------------------
--- Sample banks: pitch per channel is a lookup per channel. (A lookup takes
--- a note parameter, a control or a value known at init, not an expression
--- of them.)
+-- Sample banks: pitch per channel is a lookup per channel.
 
 fn eachK(name String, f (BankSample, S) S) Void {
 	add("bank_%^" fmt(name), fn() S {
@@ -175,6 +189,14 @@ eachK("meta", fn(h BankSample, x S) S { h sampleRate * 0.001 + h length * 0.01 +
 eachK("read", fn(h BankSample, x S) S { h read(33) });
 eachK("vread", fn(h BankSample, x S) S { h vread(200.0 + 50.0 * x, Interpolation.linear) });
 eachK("loop", fn(h BankSample, x S) S { h vread(h loopPhasor(1.5 + x, 1.0), Interpolation.cubic) });
+-- one sample's channels down the first axis, places along the second
+add("bank_axis", fn() S {
+	let h = sampleBankVar() lookup(ctl() * 50.0, ctl());
+	let w = h vread(wide(200.0, 37.0) + 50.0 * x(), Interpolation.linear, [2, 1]);
+	var v [S] = [];
+	for (m : (0..1)) { for (c : (0..N - 1)) { v push!(h vread(one(c, 200.0, 37.0) + 50.0 * x(), Interpolation.linear, 1, m)); } }
+	(w reshape(shape([C() * 2])) - v join) f32 outlet
+});
 
 ---------------------------------------------------------------------------
 -- Delays: times and initial values by channel

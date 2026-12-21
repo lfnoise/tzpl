@@ -875,7 +875,7 @@ fn _importExpr(e SignalExpr) Void {
 			match (op) {
 				fixRead(index, readChans, startChan): {
 					_mapId(e.id, _addExprNode(NodeKind.bufFixReadK(bi, index, readChans, startChan), [Int](),
-						Rate.audio, FLOAT64, chansShape(readChans)));
+						Rate.audio, FLOAT64, readChans));
 				}
 				vread(interp, readChans, startChan): {
 					let ins = e _resolveIns;

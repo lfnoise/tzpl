@@ -197,16 +197,16 @@ enum NodeKind {
 	delayVarReadK(Int, Interpolation),   -- delay index, interpolation
 	delayWriteK(Int),                    -- delay index
 
-	bufFixReadK(Int, Int, Dim, Int),         -- buf index, index, readChans, startChan
-	bufVarReadK(Int, Interpolation, Dim, Int), -- buf index, interp, readChans, startChan
+	bufFixReadK(Int, Int, Shape, Int),         -- buf index, index, read channels, startChan
+	bufVarReadK(Int, Interpolation, Shape, Int), -- buf index, interp, read channels, startChan
 	bufWriteK(Int, Dim, Int),                -- buf index, writeChans, startChan
 	bufLengthK(Int),                         -- buf index
 
 	-- Sample banks: the lookup latches (pitch, velocity) per note-on and
 	-- resolves one sample; reads/accessors reference it via ins[0].
 	bankLookupK(Int),                        -- bank index
-	bankFixReadK(Int, Dim, Int),             -- index, readChans, startChan
-	bankVarReadK(Interpolation, Dim, Int),   -- interp, readChans, startChan (ins = [lookup, index])
+	bankFixReadK(Int, Shape, Int),             -- index, read channels, startChan
+	bankVarReadK(Interpolation, Shape, Int),   -- interp, read channels, startChan (ins = [lookup, index])
 	bankRootKeyK,
 	bankSampleRateK,
 	bankLengthK,

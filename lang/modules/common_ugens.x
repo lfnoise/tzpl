@@ -781,22 +781,22 @@ fn xline(lo, hi, dur) S = lo * (hi / lo) pow(ramp(dur));
 -- the output continuous -- the same trick the original delay-indexed
 -- version used.
 
-fn lfnoise0(freq S, sh AsShape) S {
+fn lfnoise0(freq S, shape AsShape) S {
 	let trig = freq phasor eoc;
-	let y = delayVar() init(1, birand(sh, Rate.init));
-	if_((trig sum) > 0, fn(){ y <- select2(trig, white(sh), y(1)) });
+	let y = delayVar() init(1, birand(shape, Rate.init));
+	if_((trig sum) > 0, fn(){ y <- select2(trig, white(shape), y(1)) });
 	y(1)
 }
 
-fn lfnoise1(freq S, sh AsShape) S {
+fn lfnoise1(freq S, shape AsShape) S {
 	let p = freq phasor;
 	let trig = p eoc;
-	let a = delayVar() init(1, birand(sh, Rate.init));  -- segment start
-	let b = delayVar() init(1, birand(sh, Rate.init));  -- segment end
+	let a = delayVar() init(1, birand(shape, Rate.init));  -- segment start
+	let b = delayVar() init(1, birand(shape, Rate.init));  -- segment end
 	if_((trig sum) > 0, fn(){
 		let b1 = b(1);
 		a <- select2(trig, b1, a(1));
-		b <- select2(trig, white(sh), b1)
+		b <- select2(trig, white(shape), b1)
 	});
 	let q = z1(p);
 	let a1 = a(1);
@@ -806,13 +806,13 @@ fn lfnoise1(freq S, sh AsShape) S {
 -- Cubic (Catmull-Rom) noise, one period of latency so the curve has a point
 -- ahead of it. Stands in for SC's LFNoise2 (parabolic) when translating SC
 -- examples, since only the cubic variant is available here.
-fn lfnoise3(freq S, sh AsShape) S {
+fn lfnoise3(freq S, shape AsShape) S {
 	let p = freq phasor;
 	let trig = p eoc;
-	let y0 = delayVar() init(1, birand(sh, Rate.init));  -- newest
-	let y1 = delayVar() init(1, birand(sh, Rate.init));
-	let y2 = delayVar() init(1, birand(sh, Rate.init));
-	let y3 = delayVar() init(1, birand(sh, Rate.init));  -- oldest
+	let y0 = delayVar() init(1, birand(shape, Rate.init));  -- newest
+	let y1 = delayVar() init(1, birand(shape, Rate.init));
+	let y2 = delayVar() init(1, birand(shape, Rate.init));
+	let y3 = delayVar() init(1, birand(shape, Rate.init));  -- oldest
 	if_((trig sum) > 0, fn(){
 		let v0 = y0(1);
 		let v1 = y1(1);
@@ -820,7 +820,7 @@ fn lfnoise3(freq S, sh AsShape) S {
 		y3 <- select2(trig, v2, y3(1));
 		y2 <- select2(trig, v1, v2);
 		y1 <- select2(trig, v0, v1);
-		y0 <- select2(trig, white(sh), v0)
+		y0 <- select2(trig, white(shape), v0)
 	});
 	let q = z1(p);
 	let n0 = y0(1);
@@ -880,34 +880,34 @@ fn pinkingFilterEcoMat(x S) S
     0.1848 * x + d write(aCoeffs * d(1) + bCoeffs * x) sum;
 }
 
-fn pinkmf(sh AsShape = 1) S = 0.25 * white(sh) pinkingFilterMat;
-fn pinkmfe(sh AsShape = 1) S = 0.25 * white(sh) pinkingFilterEcoMat;
+fn pinkmf(shape AsShape = 1) S = 0.25 * white(shape) pinkingFilterMat;
+fn pinkmfe(shape AsShape = 1) S = 0.25 * white(shape) pinkingFilterEcoMat;
 */
 
 
-fn white(sh AsShape = 1) S = birand(sh);
+fn white(shape AsShape = 1) S = birand(shape);
 
 -- Measured at fs = 48 kHz: 1/f within +/-0.05 dB from 100 Hz to Nyquist
 -- (+/-0.2 dB from 20 Hz); flattens to white below ~10 Hz (lowest pole).
-fn pinkf(sh AsShape = 1) S = 0.25 * white(sh) pinkingFilter;
+fn pinkf(shape AsShape = 1) S = 0.25 * white(shape) pinkingFilter;
 
 -- Measured at fs = 48 kHz: 1/f within +/-0.6 dB over 20 Hz-20 kHz;
 -- flattens to white below ~20 Hz.
-fn pinkfe(sh AsShape = 1) S = 0.25 * white(sh) pinkingFilterEco;
+fn pinkfe(shape AsShape = 1) S = 0.25 * white(shape) pinkingFilterEco;
 
 
-fn violet(sh AsShape = 1) S = 0.5 * white(sh) diff;
+fn violet(shape AsShape = 1) S = 0.5 * white(shape) diff;
 
-fn blue(sh AsShape = 1) S = 2.0 * pinkf(sh) diff;
+fn blue(shape AsShape = 1) S = 2.0 * pinkf(shape) diff;
 
-fn red(sh AsShape = 1, a Float = 0.05) S {
+fn red(shape AsShape = 1, a Float = 0.05) S {
 	let y = delayVar();
-	y <- (y(1) + sh birand * a) bfold_cheaper
+	y <- (y(1) + shape birand * a) bfold_cheaper
 }
 
-fn gray(sh AsShape = 1) S {
-	let r = delayVar() init(1, rand64(sh, Rate.init));
-	(r <- r(1) ^ (1 << (rand64(sh) & 63))) f64 * 1.084202172485504434e-19 |> f32
+fn gray(shape AsShape = 1) S {
+	let r = delayVar() init(1, rand64(shape, Rate.init));
+	(r <- r(1) ^ (1 << (rand64(shape) & 63))) f64 * 1.084202172485504434e-19 |> f32
 }
 
 -- pink noise: the SuperCollider PinkNoise algorithm (Voss-McCartney with
@@ -986,32 +986,32 @@ fn _pinks(n Dim) S {
 }
 
 -- Independent generators for each channel of the shape.
-fn pink(sh AsShape = 1) S {
-	let s = sh asShape;
+fn pink(shape AsShape = 1) S {
+	let s = shape asShape;
 	if (s.rank == 0) { return _pink1(); }
 	let p = _pinks(s chansDim);
 	s.rank == 1 ? p : p reshape(s)
 }
 
 -- 1 with probability `prob`, else zero, each sample.
-fn coin(prob AsSignal, sh AsShape = 1) S = urand(sh) < prob;
+fn coin(prob AsSignal, shape AsShape = 1) S = urand(shape) < prob;
 
 -- velvet noise = `density` 1's each second (on average), otherwise zero.
-fn velvet(density AsSignal, sh AsShape = 1) S = coin(density * T(), sh);
+fn velvet(density AsSignal, shape AsShape = 1) S = coin(density * T(), shape);
 
 -- dust = `density` values of random unipolar values each second (on average), otherwise zero.
-fn dust(density AsSignal, sh AsShape = 1) S = urand(sh) * velvet(density, sh);
+fn dust(density AsSignal, shape AsShape = 1) S = urand(shape) * velvet(density, shape);
 
 -- dust2 = `density` values of random bipolar values each second (on average), otherwise zero.
-fn dust2(density AsSignal, sh AsShape = 1) S = birand(sh) * velvet(density, sh);
+fn dust2(density AsSignal, shape AsShape = 1) S = birand(shape) * velvet(density, shape);
 
 -- randomly panned, randomly timed, random amplitude impulses: a 2 x chans
 -- matrix (row 0 left, row 1 right); `sum(cols)` mixes it to stereo.
-fn pandust(density AsSignal, sh AsShape = 1) S = urand(sh) panfuns stack * velvet(density, sh);
+fn pandust(density AsSignal, shape AsShape = 1) S = urand(shape) panfuns stack * velvet(density, shape);
 
-fn dustep(freq AsSignal, sh AsShape = 1) S = white(sh) sampleAndHold(velvet(freq, sh));
+fn dustep(freq AsSignal, shape AsShape = 1) S = white(shape) sampleAndHold(velvet(freq, shape));
 
-fn exprand(a AsSignal, b AsSignal, sh AsShape = 1, rate = Rate.audio) S = urand(sh, rate) uniexp(a, b);
+fn exprand(a AsSignal, b AsSignal, shape AsShape = 1, rate = Rate.audio) S = urand(shape, rate) uniexp(a, b);
 
 
 -- mouse input

@@ -155,12 +155,14 @@ fn quantClock(clock Int, silo Int = 0) Void {
 -- Creating proxies
 
 -- A silent placeholder proxy: no def, no nodes yet. Define it with `<-`.
--- A proxy carries one signal shape: `chans` channels (a row), or any shape
--- (a Shape or its dims, as ndef([2, 2])).
-fn ndef(chans Int = 2, silo Int = 0) Proxy = ndef(row(chans max(1)), silo);
+-- A proxy carries one signal shape: a count of channels (a row), or any
+-- shape (a Shape or its dims, as ndef([2, 2])). The default is a stereo row.
+fn ndef(shape AsShape = 2, silo Int = 0) Proxy = _newProxy(shape asShape, silo);
 
-fn ndef(a AsShape, silo Int = 0) Proxy {
-    let sh = a asShape;
+-- The AsShape front ends are templates, instantiated in the caller's module,
+-- where this module's private globals are out of sight: they hand off to a
+-- plain function here for anything touching _registry or _named.
+fn _newProxy(sh Shape, silo Int) Proxy {
     var params [String: Float] = [:];
     let st = &ProxyState {
         shape: sh, anchor: 0, monitor: 0, src: 0,
@@ -175,14 +177,8 @@ fn ndef(a AsShape, silo Int = 0) Proxy {
 }
 
 -- Create and define in one step (fire-and-forget; compile errors print).
-fn ndef(f GraphFn, chans Int = 2, silo Int = 0) Proxy {
-    let p = ndef(chans, silo);
-    define(p, f);
-    p
-}
-
-fn ndef(f GraphFn, sh Shape, silo Int = 0) Proxy {
-    let p = ndef(sh, silo);
+fn ndef(f GraphFn, shape AsShape = 2, silo Int = 0) Proxy {
+    let p = ndef(shape, silo);
     define(p, f);
     p
 }
@@ -197,27 +193,21 @@ fn ndef(f GraphFn, sh Shape, silo Int = 0) Proxy {
 
 var _named [Symbol: Proxy] = [:];
 
-fn ndef(name Symbol, chans Int = 2, silo Int = 0) Proxy =
-    ndef(name, row(chans max(1)), silo);
+fn ndef(name Symbol, shape AsShape = 2, silo Int = 0) Proxy =
+    _namedProxy(name, shape asShape, silo);
 
-fn ndef(name Symbol, sh Shape, silo Int = 0) Proxy {
+fn _namedProxy(name Symbol, sh Shape, silo Int) Proxy {
     match (_named[name]) {
         some(p): return p;
         none: 0;
     }
-    let p = ndef(sh, silo);
+    let p = _newProxy(sh, silo);
     _named[name] = p;
     p
 }
 
-fn ndef(name Symbol, f GraphFn, chans Int = 2, silo Int = 0) Proxy {
-    let p = ndef(name, chans, silo);
-    define(p, f);
-    p
-}
-
-fn ndef(name Symbol, f GraphFn, sh Shape, silo Int = 0) Proxy {
-    let p = ndef(name, sh, silo);
+fn ndef(name Symbol, f GraphFn, shape AsShape = 2, silo Int = 0) Proxy {
+    let p = ndef(name, shape, silo);
     define(p, f);
     p
 }

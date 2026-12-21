@@ -25,8 +25,14 @@ documentation site as the Changelog page.
   the note and the octave above. Only those, unchanged, were accepted.
 - A number is a shape (`AsShape`): a count of channels. The overloads that
   took `chans Int` beside an `AsShape` are gone; calls are unchanged.
+  An argument that is an `AsShape` is named `shape` everywhere (it was
+  `chans`, `sh` or `a`); `chans` is left to mean a shape's channel count.
 - `atMost(input, rate, what)` refuses a def whose input changes faster than
   the rate given.
+- A buffer or sample bank read takes a `shape` (it was `chans`, a count):
+  the buffer channels read, broadcast against the index as any operand is. A count is a row, as
+  before; `[2, 1]` puts the channels on the first axis, so a row of n
+  positions reads [2, n].
 
 ### Changed
 

@@ -895,7 +895,7 @@ x reshape([<span class="hl-num">6</span>, -<span class="hl-num">1</span>])  <spa
                 <tr><th>Function</th><th>Description</th></tr>
                 <tr><td><code>fs()</code></td><td>The sample rate, as an init-rate signal. Never hard-code 44100/48000 &mdash; graphs are compiled independent of the device rate.</td></tr>
                 <tr><td><code>T()</code></td><td>The sample duration, <code>1/fs()</code>. The natural increment for phase accumulators: <code>freq * T()</code> is cycles per sample.</td></tr>
-                <tr><td><code>inlet(typ, chans = 1, name = "in")</code><br><code>inlet(typ, shape, name)</code></td><td>Declare an input port. <code>typ</code> is a <code>NumType</code> (usually <code>FLOAT32</code>). A synthdef with inlets is an effect: the engine patches other nodes' outputs into it with <code>connect</code>. Unconnected, it holds 0, or a value set on it with <code>setInput</code> (<a href="#controls">&sect;7</a>).</td></tr>
+                <tr><td><code>inlet(typ, shape = 1, name = "in")</code></td><td>Declare an input port. <code>typ</code> is a <code>NumType</code> (usually <code>FLOAT32</code>). A synthdef with inlets is an effect: the engine patches other nodes' outputs into it with <code>connect</code>. Unconnected, it holds 0, or a value set on it with <code>setInput</code> (<a href="#controls">&sect;7</a>).</td></tr>
                 <tr><td><code>outlet(a, name = "out")</code></td><td>Declare an output port carrying <code>a</code>. Every synthdef needs at least one; multiple named outlets are allowed. The outlet's channel count is the signal's.</td></tr>
                 <tr><td><code>debug(input, label = "debug", period = 4096, consecutive = 1)</code></td><td>Periodically dump the signal's value(s) to stderr: every <code>period</code> samples, print the next <code>consecutive</code> samples of all channels with the absolute sample time and <code>label</code>. Returns its input unchanged, so it drops into a pipeline: <code>x debug(<span class="hl-str">"x"</span>, <span class="hl-num">1024</span>, <span class="hl-num">4</span>)</code>.</td></tr>
                 <tr><td><code>atMost(input, rate, what)</code></td><td>Refuse the def unless <code>input</code> changes no faster than <code>rate</code>; the error names it as <code>what</code>. For an argument a ugen reads as fixed: <code>delayn</code> passes its delay time through <code>atMost(Rate.init, <span class="hl-str">"the delay time of delayn"</span>)</code>. Returns its input unchanged.</td></tr>
@@ -980,16 +980,16 @@ n stop;</code></pre>
             also take specs, but they are columns of a voicer's <code>notes</code> input.</p>
             <table>
                 <tr><th>Function</th><th>Kind</th><th>Description</th></tr>
-                <tr><td><code>control(name, spec, chans = 1)</code><br><code>control(name, spec, shape)</code></td><td>continuous</td>
+                <tr><td><code>control(name, spec, shape = 1)</code></td><td>continuous</td>
                     <td>Ranged value; UIs render a slider.</td></tr>
-                <tr><td><code>trigger(name, chans = 1)</code><br><code>trigger(name, shape)</code></td><td>trigger</td>
+                <tr><td><code>trigger(name, shape = 1)</code></td><td>trigger</td>
                     <td>Momentary input (0..1, init 0). Fire it with <code>impulseInput</code>: the value lasts one sample, then the input returns to 0 &mdash; retrigger an envelope, reset a phase. UIs render a button.</td></tr>
-                <tr><td><code>toggle(name, init = 0.0, chans = 1)</code><br><code>toggle(name, init, shape)</code></td><td>boolean</td>
+                <tr><td><code>toggle(name, init = 0.0, shape = 1)</code></td><td>boolean</td>
                     <td>Latched 0/1 state. UIs render a toggle.</td></tr>
-                <tr><td><code>choice(name, numChoices, init = 0, chans = 1)</code><br><code>choice(name, numChoices, init, shape)</code></td><td>select</td>
+                <tr><td><code>choice(name, numChoices, init = 0, shape = 1)</code></td><td>select</td>
                     <td>Integer choice 0 .. numChoices-1 in unit steps. UIs render a number box. Pairs naturally with <code>switch</code> (<a href="#controlflow">&sect;11</a>).</td></tr>
-                <tr><td><code>noteParam(name, spec, chans = 1)</code><br><code>noteParam(name, spec, shape)</code></td><td>&mdash;</td>
-                    <td>Per-note parameter inside a voicer body: <code>chans</code> columns of the synth's <code>notes</code> input (with a shape, as many columns as it has channels, read as that shape), not an input of its own (<a href="#voicer">&sect;12</a>).</td></tr>
+                <tr><td><code>noteParam(name, spec, shape = 1)</code></td><td>&mdash;</td>
+                    <td>Per-note parameter inside a voicer body: as many columns of the synth's <code>notes</code> input as <code>shape</code> has channels, read as that shape, not an input of its own (<a href="#voicer">&sect;12</a>).</td></tr>
                 <tr><td><code>gate()</code></td><td>&mdash;</td>
                     <td>The per-note gate: column 0 of <code>notes</code>, set by the engine &mdash; 1 while the note is held, 0 after note-off.</td></tr>
             </table>
@@ -1079,12 +1079,12 @@ n stop;</code></pre>
 
             <table>
                 <tr><th>Function</th><th>Description</th></tr>
-                <tr><td><code>frand(lo, hi, chans = 1, rate = Rate.audio)</code></td><td>Uniform floats in [lo, hi).</td></tr>
-                <tr><td><code>irand(lo, hi, chans = 1, rate = Rate.audio)</code></td><td>Uniform integers in [lo, hi].</td></tr>
-                <tr><td><code>urand(chans = 1, rate = Rate.audio)</code></td><td>Uniform unipolar floats in [0, 1).</td></tr>
-                <tr><td><code>birand(chans = 1, rate = Rate.audio)</code></td><td>Uniform bipolar floats in [-1, 1) &mdash; this is white noise at audio rate (see <code>white</code>).</td></tr>
-                <tr><td><code>rand64(chans = 1, rate = Rate.audio)</code></td><td>Raw random 64-bit integers.</td></tr>
-                <tr><td><code>exprand(a, b, chans = 1, rate = Rate.audio)</code></td><td>(common_ugens) Exponentially distributed between <code>a</code> and <code>b</code> &mdash; the right distribution for frequencies.</td></tr>
+                <tr><td><code>frand(lo, hi, shape = 1, rate = Rate.audio)</code></td><td>Uniform floats in [lo, hi).</td></tr>
+                <tr><td><code>irand(lo, hi, shape = 1, rate = Rate.audio)</code></td><td>Uniform integers in [lo, hi].</td></tr>
+                <tr><td><code>urand(shape = 1, rate = Rate.audio)</code></td><td>Uniform unipolar floats in [0, 1).</td></tr>
+                <tr><td><code>birand(shape = 1, rate = Rate.audio)</code></td><td>Uniform bipolar floats in [-1, 1) &mdash; this is white noise at audio rate (see <code>white</code>).</td></tr>
+                <tr><td><code>rand64(shape = 1, rate = Rate.audio)</code></td><td>Raw random 64-bit integers.</td></tr>
+                <tr><td><code>exprand(a, b, shape = 1, rate = Rate.audio)</code></td><td>(common_ugens) Exponentially distributed between <code>a</code> and <code>b</code> &mdash; the right distribution for frequencies.</td></tr>
             </table>
 
 <pre><code><span class="cmt">-- Eight oscillators at random frequencies, fixed per instance,</span>
@@ -1254,8 +1254,8 @@ n stop;</code></pre>
             <table>
                 <tr><th>Function</th><th>Description</th></tr>
                 <tr><td><code>bufferVar()</code></td><td>Declare a buffer slot. Slots are numbered in declaration order: the first <code>bufferVar()</code> is <code>bufID</code> 0, the next is 1, &hellip;</td></tr>
-                <tr><td><code>b read(index, chans = 1, startChan = 0)</code></td><td>Read <code>chans</code> channels starting at channel <code>startChan</code>, at fixed integer frame <code>index</code>.</td></tr>
-                <tr><td><code>b vread(index, interp = Interpolation.cubic, chans = 1, startChan = 0)</code></td><td>Interpolated read at a signal-valued frame index &mdash; the basis of sample playback and wavetable oscillators. Each channel of <code>index</code> is a read position of its own. With <code>chans</code> above 1 the index broadcasts against the buffer's channels: one position reads <code>chans</code> channels, <code>chans</code> positions read one channel each, and an <code>[n, 1]</code> index gives <code>[n, chans]</code>. <code>chans</code> may be an <code>arg</code>.</td></tr>
+                <tr><td><code>b read(index, shape = 1, startChan = 0)</code></td><td>Read the buffer channels starting at <code>startChan</code>, at fixed integer frame <code>index</code>. <code>shape</code> is their shape, as with <code>vread</code>.</td></tr>
+                <tr><td><code>b vread(index, interp = Interpolation.cubic, shape = 1, startChan = 0)</code></td><td>Interpolated read at a signal-valued frame index &mdash; the basis of sample playback and wavetable oscillators. Each channel of <code>index</code> is a read position of its own. <code>shape</code> (an <code>AsShape</code>) is the shape of the buffer channels read: <code>startChan</code>, <code>startChan + 1</code>, &hellip; in row-major order. It broadcasts against the index as any operand does. A count <code>c</code> is a row: one position reads <code>c</code> channels, <code>c</code> positions read one channel each, and an <code>[n, 1]</code> index gives <code>[n, c]</code>. Channels of shape <code>[m, 1]</code> lie on the first axis instead: a row of <code>n</code> positions gives <code>[m, n]</code>, each row a buffer channel. Its sizes may be <code>arg</code>s.</td></tr>
                 <tr><td><code>b write(value, index, chans = 0, startChan = 0)</code> &nbsp;/&nbsp; <code>value write(b, index, ...)</code></td><td>Write <code>value</code> at frame <code>index</code> (for recording / live-buffer effects). The result is the value written, as it is for a delay write.</td></tr>
                 <tr><td><code>b length</code></td><td>The buffer's content length in frames, as an init-rate signal.</td></tr>
             </table>
@@ -1316,8 +1316,8 @@ loadBuffer(<span class="hl-num">100</span>, <span class="hl-num">0</span>, <span
                 <tr><th>Function</th><th>Description</th></tr>
                 <tr><td><code>sampleBankVar()</code></td><td>Declare a bank slot. Slots are numbered in declaration order (<code>bankID</code> 0, 1, &hellip;).</td></tr>
                 <tr><td><code>bank lookup(pitch, velocity)</code></td><td>Resolve (pitch, velocity) to one sample, once per note-on. Returns a <code>BankSample</code>. With several channels of pitch or velocity each channel is a lookup of its own, and what is read from the result has a channel for each.</td></tr>
-                <tr><td><code>h read(index, chans = 1, startChan = 0)</code></td><td>Fixed-index read of the resolved sample.</td></tr>
-                <tr><td><code>h vread(index, interp = Interpolation.cubic, chans = 1, startChan = 0)</code></td><td>Interpolated read of the resolved sample &mdash; the sample-playback primitive.</td></tr>
+                <tr><td><code>h read(index, shape = 1, startChan = 0)</code></td><td>Fixed-index read of the resolved sample; <code>shape</code> as for a buffer.</td></tr>
+                <tr><td><code>h vread(index, interp = Interpolation.cubic, shape = 1, startChan = 0)</code></td><td>Interpolated read of the resolved sample &mdash; the sample-playback primitive; <code>shape</code> as for a buffer.</td></tr>
                 <tr><td><code>h rootKey</code></td><td>The resolved sample's root key (MIDI note of unshifted playback).</td></tr>
                 <tr><td><code>h sampleRate</code></td><td>The resolved sample's source-file sample rate.</td></tr>
                 <tr><td><code>h length</code></td><td>The resolved sample's length in frames.</td></tr>
@@ -1446,7 +1446,7 @@ loadSampleBank(<span class="hl-num">100</span>, <span class="hl-num">0</span>, [
                 <li><strong><code>noteParam(name, spec)</code></strong> declares a per-note parameter
                 inside the voice body. The compiled synth gets one input named <code>notes</code>, a
                 matrix with a row per voice; each note parameter is a column of it (a parameter
-                declared with <code>chans</code> &gt; 1 takes that many columns). When a note starts,
+                declared with a shape of more than one channel takes a column per channel). When a note starts,
                 the engine writes the note's parameter values into its voice's row; parameters the note
                 does not give take their spec's <code>init</code>.</li>
                 <li><strong><code>gate()</code></strong> reads the per-note gate (column 0 of
@@ -2056,28 +2056,28 @@ newNode(<span class="hl-str">"poly"</span>, 100, [<span class="hl-str">"voices"<
             </table>
 
             <h3 id="ug-noise">15.8 Noise generators</h3>
-            <p>Every generator here except <code>pandust</code> also takes a shape in place of
-            <code>chans</code>, with independent noise in each channel: <code>pink([2, 3])</code>,
+            <p>Each generator takes a <code>shape</code>: a count of channels, or any shape,
+            with independent noise in each channel: <code>pink([2, 3])</code>,
             <code>dust(10, [4, 2])</code>.</p>
             <table>
                 <tr><th>Function</th><th>Description</th></tr>
-                <tr><td><code>white(chans = 1)</code></td><td>White noise (= <code>birand(chans)</code>).</td></tr>
-                <tr><td><code>pink(chans = 1)</code></td><td>Pink noise: the SuperCollider PinkNoise algorithm (Voss-McCartney, 16 dice rerolled by the trailing zeros of a random integer), plus an auxiliary 3/4-probability die and per-die weights that flatten the ladder. Channels are independent generators. Measured: 1/f within &plusmn;0.16&nbsp;dB over 20&nbsp;Hz&ndash;20&nbsp;kHz at 48&nbsp;kHz, holding to below 10&nbsp;Hz (slowest die corner ~0.2&nbsp;Hz). The residual shape scales with the sample rate: predicted &plusmn;0.25&nbsp;dB at 44.1&nbsp;kHz, &plusmn;0.07&nbsp;dB at 96&nbsp;kHz.</td></tr>
-                <tr><td><code>pinkf(chans = 1)</code></td><td>Pink noise via the Paul Kellett 7-stage filter. Measured: 1/f within &plusmn;0.05&nbsp;dB from 100&nbsp;Hz to Nyquist at 48&nbsp;kHz (&plusmn;0.2&nbsp;dB from 20&nbsp;Hz); flattens to white below ~10&nbsp;Hz.</td></tr>
-                <tr><td><code>pinkfe(chans = 1)</code></td><td>Pink noise via the Paul Kellett 3-stage economy filter. Measured: 1/f within &plusmn;0.6&nbsp;dB over 20&nbsp;Hz&ndash;20&nbsp;kHz at 48&nbsp;kHz; flattens to white below ~20&nbsp;Hz.</td></tr>
-                <tr><td><code>violet(chans = 1)</code></td><td>Violet noise (differentiated white, +6 dB/8ve).</td></tr>
-                <tr><td><code>blue(chans = 1)</code></td><td>Blue noise (differentiated pink, +3 dB/8ve).</td></tr>
-                <tr><td><code>red(chans = 1, a = 0.05)</code></td><td>Red/brown noise: a folded random walk with step size <code>a</code>.</td></tr>
-                <tr><td><code>gray(chans = 1)</code></td><td>Gray noise: random single-bit flips of a 64-bit word.</td></tr>
-                <tr><td><code>coin(prob, chans = 1)</code></td><td>1 with probability <code>prob</code> each sample, else 0.</td></tr>
-                <tr><td><code>velvet(density, chans = 1)</code></td><td>Velvet noise: on average <code>density</code> ones per second, else zero.</td></tr>
-                <tr><td><code>dust(density, chans = 1)</code> / <code>dust2(density, chans = 1)</code></td><td>Random-amplitude impulses at <code>density</code> per second; unipolar / bipolar amplitudes.</td></tr>
-                <tr><td><code>pandust(density, chans = 1)</code></td><td><code>chans</code> dust generators, each randomly panned to a stereo pair. Output is a 2&times;<code>chans</code> matrix, row 0 left and row 1 right &mdash; <code>sum(cols)</code> mixes it to stereo (see the example in <a href="#vecops">&sect;5</a>).</td></tr>
-                <tr><td><code>dustep(freq, chans = 1)</code></td><td>Stepped noise: white noise sampled-and-held at velvet-noise times, <code>freq</code> steps per second on average.</td></tr>
-                <tr><td><code>lfnoise0(freq, chans)</code></td><td>Step noise: a new bipolar random value <code>freq</code> times per second, held between (SC's LFNoise0).</td></tr>
-                <tr><td><code>lfnoise1(freq, chans)</code></td><td>Ramp noise: straight lines between random values reached <code>freq</code> times per second (SC's LFNoise1).</td></tr>
-                <tr><td><code>lfnoise3(freq, chans)</code></td><td>Smooth noise: a cubic (Catmull-Rom) curve through random values <code>freq</code> times per second, one period behind. Use it where SC code has LFNoise2.</td></tr>
-                <tr><td><code>exprand(a, b, chans = 1, rate = Rate.audio)</code></td><td>Exponentially distributed random values in [a, b] (see <a href="#random">&sect;8</a>).</td></tr>
+                <tr><td><code>white(shape = 1)</code></td><td>White noise (= <code>birand(shape)</code>).</td></tr>
+                <tr><td><code>pink(shape = 1)</code></td><td>Pink noise: the SuperCollider PinkNoise algorithm (Voss-McCartney, 16 dice rerolled by the trailing zeros of a random integer), plus an auxiliary 3/4-probability die and per-die weights that flatten the ladder. Channels are independent generators. Measured: 1/f within &plusmn;0.16&nbsp;dB over 20&nbsp;Hz&ndash;20&nbsp;kHz at 48&nbsp;kHz, holding to below 10&nbsp;Hz (slowest die corner ~0.2&nbsp;Hz). The residual shape scales with the sample rate: predicted &plusmn;0.25&nbsp;dB at 44.1&nbsp;kHz, &plusmn;0.07&nbsp;dB at 96&nbsp;kHz.</td></tr>
+                <tr><td><code>pinkf(shape = 1)</code></td><td>Pink noise via the Paul Kellett 7-stage filter. Measured: 1/f within &plusmn;0.05&nbsp;dB from 100&nbsp;Hz to Nyquist at 48&nbsp;kHz (&plusmn;0.2&nbsp;dB from 20&nbsp;Hz); flattens to white below ~10&nbsp;Hz.</td></tr>
+                <tr><td><code>pinkfe(shape = 1)</code></td><td>Pink noise via the Paul Kellett 3-stage economy filter. Measured: 1/f within &plusmn;0.6&nbsp;dB over 20&nbsp;Hz&ndash;20&nbsp;kHz at 48&nbsp;kHz; flattens to white below ~20&nbsp;Hz.</td></tr>
+                <tr><td><code>violet(shape = 1)</code></td><td>Violet noise (differentiated white, +6 dB/8ve).</td></tr>
+                <tr><td><code>blue(shape = 1)</code></td><td>Blue noise (differentiated pink, +3 dB/8ve).</td></tr>
+                <tr><td><code>red(shape = 1, a = 0.05)</code></td><td>Red/brown noise: a folded random walk with step size <code>a</code>.</td></tr>
+                <tr><td><code>gray(shape = 1)</code></td><td>Gray noise: random single-bit flips of a 64-bit word.</td></tr>
+                <tr><td><code>coin(prob, shape = 1)</code></td><td>1 with probability <code>prob</code> each sample, else 0.</td></tr>
+                <tr><td><code>velvet(density, shape = 1)</code></td><td>Velvet noise: on average <code>density</code> ones per second, else zero.</td></tr>
+                <tr><td><code>dust(density, shape = 1)</code> / <code>dust2(density, shape = 1)</code></td><td>Random-amplitude impulses at <code>density</code> per second; unipolar / bipolar amplitudes.</td></tr>
+                <tr><td><code>pandust(density, shape = 1)</code></td><td>A dust generator per channel of <code>shape</code>, each randomly panned to a stereo pair. Output is a 2&times;<code>shape</code> matrix, row 0 left and row 1 right &mdash; <code>sum(cols)</code> mixes it to stereo (see the example in <a href="#vecops">&sect;5</a>).</td></tr>
+                <tr><td><code>dustep(freq, shape = 1)</code></td><td>Stepped noise: white noise sampled-and-held at velvet-noise times, <code>freq</code> steps per second on average.</td></tr>
+                <tr><td><code>lfnoise0(freq, shape)</code></td><td>Step noise: a new bipolar random value <code>freq</code> times per second, held between (SC's LFNoise0).</td></tr>
+                <tr><td><code>lfnoise1(freq, shape)</code></td><td>Ramp noise: straight lines between random values reached <code>freq</code> times per second (SC's LFNoise1).</td></tr>
+                <tr><td><code>lfnoise3(freq, shape)</code></td><td>Smooth noise: a cubic (Catmull-Rom) curve through random values <code>freq</code> times per second, one period behind. Use it where SC code has LFNoise2.</td></tr>
+                <tr><td><code>exprand(a, b, shape = 1, rate = Rate.audio)</code></td><td>Exponentially distributed random values in [a, b] (see <a href="#random">&sect;8</a>).</td></tr>
             </table>
 
             <h3 id="ug-trig">15.9 Triggers, logic, and sequencing</h3>

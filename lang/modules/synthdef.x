@@ -482,16 +482,16 @@ fn scalar(x Float) S {
 -- one when the number of channels depends on an argument.
 fn _fillCount(sh Shape) Int = sh isSymbolic ? 1 : sh chans;
 
-fn fill(a AsShape, x Int) S {
-	let sh = a asShape;
+fn fill(shape AsShape, x Int) S {
+	let sh = shape asShape;
 	SignalExprKind.int(x repeat(sh _fillCount), ANY_NUM, sh) _newSignalExpr
 }
-fn fill(a AsShape, x Fraction) S {
-	let sh = a asShape;
+fn fill(shape AsShape, x Fraction) S {
+	let sh = shape asShape;
 	SignalExprKind.float(x toFloat repeat(sh _fillCount), ANY_NUM, sh) _newSignalExpr
 }
-fn fill(a AsShape, x Float) S {
-	let sh = a asShape;
+fn fill(shape AsShape, x Float) S {
+	let sh = shape asShape;
 	SignalExprKind.float(x repeat(sh _fillCount), x numType, sh) _newSignalExpr
 }
 
@@ -511,15 +511,15 @@ fn vec(v [Float]) S {
 
 -- A constant tensor of the given shape; values fill it cyclically in
 -- row-major order (the last dimension varies fastest).
-fn tensor(a AsShape, v [Int]) S {
-	let sh = a asShape;
+fn tensor(shape AsShape, v [Int]) S {
+	let sh = shape asShape;
 	var out [Int] = [];
 	var i = 0;
 	while (i < sh chans) { out push!(v[i % v length]); i = i + 1; }
 	SignalExprKind.int(out, ANY_NUM, sh) _newSignalExpr
 }
-fn tensor(a AsShape, v [Float]) S {
-	let sh = a asShape;
+fn tensor(shape AsShape, v [Float]) S {
+	let sh = shape asShape;
 	var out [Float] = [];
 	var i = 0;
 	while (i < sh chans) { out push!(v[i % v length]); i = i + 1; }
@@ -732,8 +732,8 @@ struct BufferVar {
 }
 
 enum BufferOp {
-	fixRead(Int, Dim, Int),         -- index, readChans, startChan
-	vread(Interpolation, Dim, Int), -- interp, readChans, startChan
+	fixRead(Int, Shape, Int),         -- index, read channels, startChan
+	vread(Interpolation, Shape, Int), -- interp, read channels, startChan
 	write(Dim, Int),                -- writeChans (0: as many as are written), startChan
 	length,
 }
@@ -752,8 +752,8 @@ struct BankSample {
 }
 
 enum BankOp {
-	fixRead(Int, Dim, Int),         -- index, readChans, startChan
-	vread(Interpolation, Dim, Int), -- interp, readChans, startChan
+	fixRead(Int, Shape, Int),         -- index, read channels, startChan
+	vread(Interpolation, Shape, Int), -- interp, read channels, startChan
 	rootKey,
 	sampleRate,
 	length,
@@ -833,8 +833,8 @@ fn sharedIn(slot Int, rate Rate = Rate.audio) S {
 -- An input port. Shape and element type are fixed; what feeds it is up to
 -- the engine at run time (a connection, or a value set on it).
 
-fn inlet(typ NumType, sh AsShape = 1, name String = "in") S {
-    SignalExprKind.inlet(typ, sh asShape, name, Option<InletSpec>.none) _newSignalExpr
+fn inlet(typ NumType, shape AsShape = 1, name String = "in") S {
+    SignalExprKind.inlet(typ, shape asShape, name, Option<InletSpec>.none) _newSignalExpr
 }
 
 fn outlet(a S, name String = "out") S {
@@ -849,33 +849,33 @@ fn _specInlet(name String, spec ControlSpec, kind ControlKind, sh Shape) S {
         Option<InletSpec>.some(InletSpec { spec: spec, kind: kind })) _newSignalExpr
 }
 
-fn control(name String, spec ControlSpec, sh AsShape = 1) S =
-    _specInlet(name, spec, ControlKind.continuous, sh asShape);
+fn control(name String, spec ControlSpec, shape AsShape = 1) S =
+    _specInlet(name, spec, ControlKind.continuous, shape asShape);
 
 -- Momentary control (0..1, init 0): set with an impulse, so a nonzero value
 -- lasts one sample (retrigger an envelope, reset a phase). UIs render a button.
-fn trigger(name String, sh AsShape = 1) S =
+fn trigger(name String, shape AsShape = 1) S =
     _specInlet(name, ControlSpec { lo: 0.0, hi: 1.0, init: 0.0, warp: ControlWarp.linear },
-               ControlKind.trigger, sh asShape);
+               ControlKind.trigger, shape asShape);
 
 -- Latched on/off control (0 or 1). UIs render a toggle.
-fn toggle(name String, init Float = 0.0, sh AsShape = 1) S =
+fn toggle(name String, init Float = 0.0, shape AsShape = 1) S =
     _specInlet(name, ControlSpec { lo: 0.0, hi: 1.0, init: init, warp: ControlWarp.linear },
-               ControlKind.boolean, sh asShape);
+               ControlKind.boolean, shape asShape);
 
 -- Integer choice control: 0 .. numChoices-1 in unit steps. UIs render a
 -- number box.
-fn choice(name String, numChoices Int, init Int = 0, sh AsShape = 1) S =
+fn choice(name String, numChoices Int, init Int = 0, shape AsShape = 1) S =
     _specInlet(name, ControlSpec { lo: 0.0, hi: (numChoices - 1) toFloat, init: init toFloat,
                                    warp: ControlWarp.step(1.0) },
-               ControlKind.select, sh asShape);
+               ControlKind.select, shape asShape);
 
 -- A note parameter of the enclosing voicer: as many columns of its voiced
 -- synth's `notes` input as the shape has channels (gate is column 0; the
 -- others follow in the order they are declared), read as that shape. Set
 -- per note by noteOn / noteSetParams.
-fn noteParam(name String, spec ControlSpec, sh AsShape = 1) S {
-    let s = sh asShape;
+fn noteParam(name String, spec ControlSpec, shape AsShape = 1) S {
+    let s = shape asShape;
     let p = SignalExprKind.noteParam(spec, s chans, name) _newSignalExpr;
     s.rank <= 1 ? p : p reshape(s)
 }
@@ -983,21 +983,21 @@ fn atMost(input AsSignal, r Rate, what String) S {
 -- directly: the synthc importer has no lowering for RandOp.frand/irand (see
 -- lang/modules/synthc/importer.x, "FRand/IRand is not supported by the
 -- synthdef compiler") and urand's lowering is already exercised end-to-end.
-fn frand(lo Float, hi Float, sh AsShape = 1, rate Rate = Rate.audio) S =
-    lo + (hi - lo) * urand(sh, rate);
+fn frand(lo Float, hi Float, shape AsShape = 1, rate Rate = Rate.audio) S =
+    lo + (hi - lo) * urand(shape, rate);
 -- Uniform integer in [lo, hi] inclusive. Same urand-based construction as
 -- frand above, for the same reason (no synthc lowering for RandOp.irand);
 -- the min() guards the one-in-2^24 f32 case where u*(n) rounds up to n.
-fn irand(lo Int, hi Int, sh AsShape = 1, rate Rate = Rate.audio) S =
-    (lo + min(hi - lo, (urand(sh, rate) * (hi - lo + 1)) floor)) i32;
-fn urand(sh AsShape = 1, rate Rate = Rate.audio) S {
-    SignalExprKind.random(RandOp.unipolar, rate, sh asShape) _newSignalExpr
+fn irand(lo Int, hi Int, shape AsShape = 1, rate Rate = Rate.audio) S =
+    (lo + min(hi - lo, (urand(shape, rate) * (hi - lo + 1)) floor)) i32;
+fn urand(shape AsShape = 1, rate Rate = Rate.audio) S {
+    SignalExprKind.random(RandOp.unipolar, rate, shape asShape) _newSignalExpr
 }
-fn birand(sh AsShape = 1, rate Rate = Rate.audio) S {
-    SignalExprKind.random(RandOp.bipolar, rate, sh asShape) _newSignalExpr
+fn birand(shape AsShape = 1, rate Rate = Rate.audio) S {
+    SignalExprKind.random(RandOp.bipolar, rate, shape asShape) _newSignalExpr
 }
-fn rand64(sh AsShape = 1, rate Rate = Rate.audio) S {
-    SignalExprKind.random(RandOp.bits, rate, sh asShape) _newSignalExpr
+fn rand64(shape AsShape = 1, rate Rate = Rate.audio) S {
+    SignalExprKind.random(RandOp.bits, rate, shape asShape) _newSignalExpr
 }
 
 ---------------------------------------------------------------------------
@@ -1290,17 +1290,19 @@ fn bufferVar() BufferVar {
 }
 
 -- A read is elementwise over its index: each channel of the index is a read
--- position of its own. With `chans` above 1 the read spans that many buffer
--- channels, and the index broadcasts against them: one position reads
--- `chans` channels, `chans` positions read a channel each, and an [n, 1]
--- index gives [n, chans].
-fn read(b BufferVar, index Int, chans AsDim = 1, startChan Int = 0) S {
-	SignalExprKind.buffer(b, BufferOp.fixRead(index, chans asDim, startChan)) _newSignalExpr
+-- position of its own. `shape` is the shape of the buffer channels read,
+-- startChan, startChan + 1, ... in row-major order; it broadcasts against
+-- the index as any operand does. A count c is a row: one position reads
+-- c channels, c positions read a channel each, and an [n, 1] index gives
+-- [n, c]. Channels of shape [m, 1] lie on the first axis:
+-- a row of n positions gives [m, n].
+fn read(b BufferVar, index Int, shape AsShape = 1, startChan Int = 0) S {
+	SignalExprKind.buffer(b, BufferOp.fixRead(index, shape asShape, startChan)) _newSignalExpr
 }
 
 fn vread(b BufferVar, index AsSignal, interp Interpolation = Interpolation.cubic,
-         chans AsDim = 1, startChan Int = 0) S {
-	SignalExprKind.buffer(b, BufferOp.vread(interp, chans asDim, startChan)) _newSignalExpr([index asSignal])
+         shape AsShape = 1, startChan Int = 0) S {
+	SignalExprKind.buffer(b, BufferOp.vread(interp, shape asShape, startChan)) _newSignalExpr([index asSignal])
 }
 
 -- Writes value at frame index; value and index broadcast against each other.
@@ -1335,13 +1337,14 @@ fn lookup(b SampleBankVar, pitch AsSignal, velocity AsSignal) BankSample {
 
 -- With several channels of pitch or velocity each is a lookup of its own,
 -- and what is read from the result has a channel for each.
-fn read(h BankSample, index Int, chans AsDim = 1, startChan Int = 0) S {
-	SignalExprKind.bank(BankOp.fixRead(index, chans asDim, startChan)) _newSignalExpr([h.expr])
+-- `chans` as in a buffer read.
+fn read(h BankSample, index Int, shape AsShape = 1, startChan Int = 0) S {
+	SignalExprKind.bank(BankOp.fixRead(index, shape asShape, startChan)) _newSignalExpr([h.expr])
 }
 
 fn vread(h BankSample, index AsSignal, interp Interpolation = Interpolation.cubic,
-         chans AsDim = 1, startChan Int = 0) S {
-	SignalExprKind.bank(BankOp.vread(interp, chans asDim, startChan)) _newSignalExpr([h.expr, index asSignal])
+         shape AsShape = 1, startChan Int = 0) S {
+	SignalExprKind.bank(BankOp.vread(interp, shape asShape, startChan)) _newSignalExpr([h.expr, index asSignal])
 }
 
 -- Metadata of the resolved sample (reset-rate signals): the MIDI note at
