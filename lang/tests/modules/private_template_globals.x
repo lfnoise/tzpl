@@ -1,4 +1,5 @@
-import private_globals_lib.*;
+import private_globals_lib.{record, recordShaped, bump, viaLambda, recorded, tauPlus};
+import private_globals_lib as g;
 
 -- The caller's own global of the same name stays separate.
 var _reg = "the caller's _reg";
@@ -19,3 +20,8 @@ bump(1.0) println;
 tauPlus(0) println;
 
 _reg println;
+
+-- The same, called through the module's name.
+g.record(3) println;
+g.bump(2) println;
+g.recorded() println;

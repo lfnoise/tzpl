@@ -1041,6 +1041,12 @@ FuncInfo* TypeChecker::tryResolveTemplate(const std::string& name,
 
         if (!fi.declNode) continue;
 
+        // Match an imported template in its own module's scope: its parameter
+        // types, defaults and constraints name that module's types, which the
+        // caller may not have imported, or may name differently.
+        std::optional<ImportedModuleScopeGuard> matchScope;
+        if (fi.sourceModule) matchScope.emplace(*this, fi.sourceModule, /*typesOnly=*/true);
+
         // Arity check: allow variadic templates to accept >= fixedParamCount args,
         // and allow fewer args when default arguments cover the difference
         if (fi.isVariadic && fi.fixedParamCount >= 0) {
@@ -1167,6 +1173,7 @@ FuncInfo* TypeChecker::tryResolveTemplate(const std::string& name,
 }
 
 FuncInfo* TypeChecker::tryResolveModuleTemplate(
+    ModuleInfo* home,
     const std::string& name,
     const std::deque<FuncInfo>& overloads,
     const std::vector<Type*>& argTypes,
@@ -1217,6 +1224,12 @@ FuncInfo* TypeChecker::tryResolveModuleTemplate(
         }
 
         if (!fi.declNode) continue;
+        // Match in the defining module's scope (see tryResolveTemplate). An
+        // entry read from the module's exports has no sourceModule: it is the
+        // module the call names.
+        ModuleInfo* origin = fi.sourceModule ? fi.sourceModule : home;
+        std::optional<ImportedModuleScopeGuard> matchScope;
+        if (origin) matchScope.emplace(*this, origin, /*typesOnly=*/true);
         {
             int numParams = (int)fi.declNode->params.size();
             int minRequired = (fi.minArity >= 0) ? fi.minArity : numParams;
@@ -1263,6 +1276,8 @@ FuncInfo* TypeChecker::tryResolveModuleTemplate(
     // Copy before monomorphize -- it may push_back into the overloads
     // vector, invalidating best->fi.
     FuncInfo bestFI = *best->fi;
+    // The body, too, is checked and generated in the module's scope.
+    if (!bestFI.sourceModule) bestFI.sourceModule = home;
     return monomorphize(bestFI, best->bindings, best->typeArgs, callExpr);
 }
 

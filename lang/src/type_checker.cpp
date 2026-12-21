@@ -35,7 +35,35 @@ namespace ts {
 TypeChecker::TypeChecker(Compiler& compiler, ModuleCompiler* mc)
     : compiler_(compiler), moduleCompiler_(mc), rtRestricted_(compiler.isRTRestricted()) {}
 
-TypeChecker::ImportedModuleScopeGuard::ImportedModuleScopeGuard(TypeChecker& tc, ModuleInfo* mod)
+namespace {
+// The same entry reached both ways (an imported name) needs no replacing.
+// Constraints are copied on import, so they are always replaced (harmless).
+template <class T> bool sameEntry(T* a, T* b) { return a == b; }
+bool sameEntry(TypeChecker::ConstraintInfo const&, TypeChecker::ConstraintInfo const&) { return false; }
+
+// Put the module's entry for each name in place, remembering the caller's.
+template <class Map, class Src, class Log>
+void replaceNames(Map& dst, Src const& src, Log& log) {
+    for (auto const& [name, v] : src) {
+        auto it = dst.find(name);
+        if (it != dst.end() && sameEntry(it->second, v)) continue;
+        std::optional<typename Map::mapped_type> prev;
+        if (it != dst.end()) prev = it->second;
+        log.push_back({name, std::move(prev)});
+        dst[name] = v;
+    }
+}
+template <class Map, class Log>
+void restoreNames(Map& dst, Log& log) {
+    for (auto it = log.rbegin(); it != log.rend(); ++it) {
+        if (it->second) dst[it->first] = *it->second;
+        else dst.erase(it->first);
+    }
+}
+}  // namespace
+
+TypeChecker::ImportedModuleScopeGuard::ImportedModuleScopeGuard(TypeChecker& tc, ModuleInfo* mod,
+                                                                bool typesOnly)
     : tc(tc) {
     if (!mod) return;
     // Switch source context to module's source for correct error diagnostics
@@ -45,6 +73,13 @@ TypeChecker::ImportedModuleScopeGuard::ImportedModuleScopeGuard(TypeChecker& tc,
         tc.sourceFilePath_ = mod->sourceFilePath;
         tc.sourceText_ = mod->sourceText;
     }
+    // The module's types, aliases and constraints win over any of the
+    // caller's of the same name: the declaration is the module's.
+    replaceNames(tc.structTypes_, mod->allStructTypes, replacedStructs);
+    replaceNames(tc.enumTypes_, mod->allEnumTypes, replacedEnums);
+    replaceNames(tc.typeAliases_, mod->allTypeAliases, replacedAliases);
+    replaceNames(tc.constraints_, mod->allConstraints, replacedConstraints);
+    if (typesOnly) return;
     // Merge module's internal functions into type checker scope
     for (const auto& [name, overloads] : mod->allFunctions) {
         auto& existing = tc.functions_[name];
@@ -64,27 +99,6 @@ TypeChecker::ImportedModuleScopeGuard::ImportedModuleScopeGuard(TypeChecker& tc,
             if (!found) existing.push_back(fi);
         }
     }
-    // Merge struct types
-    for (const auto& [name, st] : mod->allStructTypes) {
-        if (tc.structTypes_.find(name) == tc.structTypes_.end()) {
-            tc.structTypes_[name] = st;
-            addedStructs.push_back(name);
-        }
-    }
-    // Merge enum types
-    for (const auto& [name, et] : mod->allEnumTypes) {
-        if (tc.enumTypes_.find(name) == tc.enumTypes_.end()) {
-            tc.enumTypes_[name] = et;
-            addedEnums.push_back(name);
-        }
-    }
-    // Merge type aliases
-    for (const auto& [name, at] : mod->allTypeAliases) {
-        if (tc.typeAliases_.find(name) == tc.typeAliases_.end()) {
-            tc.typeAliases_[name] = at;
-            addedAliases.push_back(name);
-        }
-    }
     // Merge global variables. The body is the module's: its own globals,
     // private ones included, win over any of the caller's of the same name.
     for (const auto& [name, vi] : mod->allGlobalVars) {
@@ -95,13 +109,6 @@ TypeChecker::ImportedModuleScopeGuard::ImportedModuleScopeGuard(TypeChecker& tc,
         if (it != tc.globalVars_.end()) prev = it->second;
         replacedGlobals.push_back({name, std::move(prev)});
         tc.globalVars_[name] = vi;
-    }
-    // Merge constraints
-    for (const auto& [name, ci] : mod->allConstraints) {
-        if (tc.constraints_.find(name) == tc.constraints_.end()) {
-            tc.constraints_[name] = ci;
-            addedConstraints.push_back(name);
-        }
     }
 }
 
@@ -117,19 +124,12 @@ TypeChecker::ImportedModuleScopeGuard::~ImportedModuleScopeGuard() {
             if (it->second.empty()) tc.functions_.erase(it);
         }
     }
-    // Remove added struct types
-    for (auto& name : addedStructs) tc.structTypes_.erase(name);
-    // Remove added enum types
-    for (auto& name : addedEnums) tc.enumTypes_.erase(name);
-    // Remove added type aliases
-    for (auto& name : addedAliases) tc.typeAliases_.erase(name);
-    // Remove added constraints
-    for (auto& name : addedConstraints) tc.constraints_.erase(name);
-    // Restore the caller's globals, newest first
-    for (auto it = replacedGlobals.rbegin(); it != replacedGlobals.rend(); ++it) {
-        if (it->second) tc.globalVars_[it->first] = *it->second;
-        else tc.globalVars_.erase(it->first);
-    }
+    // Restore the caller's globals, types, aliases and constraints
+    restoreNames(tc.globalVars_, replacedGlobals);
+    restoreNames(tc.constraints_, replacedConstraints);
+    restoreNames(tc.typeAliases_, replacedAliases);
+    restoreNames(tc.enumTypes_, replacedEnums);
+    restoreNames(tc.structTypes_, replacedStructs);
 }
 
 bool TypeChecker::checkRTSafety(const FuncInfo* func, const std::string& name, SourceRange loc) {

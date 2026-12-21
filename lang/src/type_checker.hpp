@@ -281,14 +281,21 @@ public:
     struct ImportedModuleScopeGuard {
         TypeChecker& tc;
         std::vector<std::pair<std::string, size_t>> addedFunctions;  // name → original size
-        std::vector<std::string> addedStructs, addedEnums, addedAliases, addedConstraints;
+        // Types, aliases and constraints the module's scope put in place: name,
+        // and the caller's entry it hid (none when the caller had none).
+        std::vector<std::pair<std::string, std::optional<StructType*>>> replacedStructs;
+        std::vector<std::pair<std::string, std::optional<EnumType*>>> replacedEnums;
+        std::vector<std::pair<std::string, std::optional<Type*>>> replacedAliases;
+        std::vector<std::pair<std::string, std::optional<ConstraintInfo>>> replacedConstraints;
         // Globals the module's scope put in place: name, and the caller's
         // entry it hid (none when the caller had no global of that name).
         std::vector<std::pair<std::string, std::optional<VarInfo>>> replacedGlobals;
         std::string savedSourceFilePath;
         std::string savedSourceText;
 
-        ImportedModuleScopeGuard(TypeChecker& tc, ModuleInfo* mod);
+        // typesOnly: just the types, aliases and constraints -- what matching a
+        // template's parameters against a call needs -- not functions or globals.
+        ImportedModuleScopeGuard(TypeChecker& tc, ModuleInfo* mod, bool typesOnly = false);
         ~ImportedModuleScopeGuard();
     };
     // Checks a module-level function's body on demand -- a template
@@ -635,7 +642,7 @@ private:
     FuncInfo* tryResolveTemplate(const std::string& name,
                                  const std::vector<Type*>& argTypes,
                                  CallExpr_* callExpr);
-    FuncInfo* tryResolveModuleTemplate(const std::string& name,
+    FuncInfo* tryResolveModuleTemplate(ModuleInfo* home, const std::string& name,
                                        const std::deque<FuncInfo>& overloads,
                                        const std::vector<Type*>& argTypes,
                                        CallExpr_* callExpr);
