@@ -21,17 +21,45 @@ close, not a reason to leave it out.
 1. **Buffers in precompiled ugens.** Required. The compiler's part is done (2026-12-20). Left:
    a graph def exposes its inner nodes' buffers and banks by name (milestone 4 of
    `SUBGRAPH_PLAN.md`).
-2. **Interpolation kind is part of the ugen's name**, as in SuperCollider (`combn`, `combl`,
-   `combc`). No def takes the kind as an argument.
-   - Exists: `combn/l/c`, `alpasn/l/c`, `delayn`, `delayc`.
-   - To add: suffixes for lagrange and sinc on each family, and the same for `osc` and the
-     other interpolating readers. `delayl` is also missing.
-   - Open: the two suffix letters. `comb` and `alpas` without a suffix are lagrange today;
-     whether the unsuffixed names stay as an alias is also open.
+2. **Interpolation kind is an argument, not a suffix** (decided 2026-12-21, replacing the
+   earlier plan of a suffix per kind). The author writes `comb`, `alpas` or `delay` with an
+   `interp` argument, in either front end. No new suffixes are added.
+   - Kept as they are: `combn/l/c`, `alpasn/l/c`, `delayn`, `delayc`.
+   - `comb` and `alpas` take `interp` today (default lagrange). To add: `delay(x, delayTime,
+     maxDelayTime, interp)` beside them.
+   - A precompiled def cannot take the kind at run time (an instantiation argument is a
+     size), so the library builds one def per kind under internal names, and the `G` wrapper
+     picks the def from the argument.
 3. **`chain` needs nothing.** It calls a function that makes ugens, n times, in the host
    language. It composes ugens; no count is passed to any ugen. (An earlier note listed it
    with ugens whose node count depends on a size. That was wrong.)
 4. **`pink` over one row of dice.** Done (2026-12-20).
+5. **Two front ends** (decided 2026-12-21). `graphdef.x` keeps its own signal type `G` and
+   wrappers; a `fn() S { ... }` is not lowered to a graph def. The two are consumed
+   differently: an S is type-inferred, a G's types are known when it is made. Not every S
+   needs a G, and some G's have no S. One shared design would leak each side's needs into
+   the other, and would have to guess at future requirements of both. So `live` needs its
+   own path for graph defs (milestone 5).
+6. **A `G` carries its shape** (decided 2026-12-21): a node, a port and a `Shape`. Each
+   wrapper computes its output shape from its inputs' shapes by the rule synthc uses (lcm per
+   dimension, `Dim`s allowed), which is what sizes a node from its inputs.
+7. **Generated plugins mark constant outputs.** The ABI has `isConst[c]` / `version[c]` on
+   outputs as well as inputs, and the engine passes an output's flag on to the inputs it
+   feeds (`tzpl_node.cpp`). synthc's parameter groups read the input flags, but generated
+   plugins never set the output ones (they stay 0). So a library `lpf` whose frequency comes
+   from another library node, even a constant one such as `* 2`, sees it change every sample
+   and computes its coefficients every sample, where the fused def computes them once. To
+   do: set `isConst` (and bump `version` when the value changes) on an output that is
+   constant, or computed only from inputs constant for the block. A filter frequency can
+   arrive at audio rate; this is only about its cost when it does not move.
+8. **Library def names are protected** (decided 2026-12-21). Defs are matched by name only,
+   so a user's `defSynth(fn, "lpf")` would replace the library's `lpf` (or, without a
+   compiler, silently resolve to it). The mechanism is open: the plan proposes a reserved
+   prefix that `defSynth` refuses except when generating the library, hidden by the wrapper
+   module. Milestone 4.
+9. **One configure builds everything** (decided 2026-12-21): the library's generated C++ is
+   checked in, with a test that regenerates it and fails on any difference, so no build needs
+   a host `tzpl_app` first, and iOS and web builds use the same sources. Milestone 4.
 
 ## The compiler: still refused for a size that is an argument
 
@@ -114,18 +142,13 @@ repeated here. Two things to add:
 
 ## Questions for the ugen library that the dynamic work raised
 
-- **One front end or two.** The plan gives `graphdef.x` its own signal type `G` and
-  generated wrappers. The alternative: the same `fn() S { ... }` either compiles with
-  synthc or is lowered to a graph def, each library ugen recording one call node in place
-  of its primitives, with its output shape found by running its body on stand-in inputs.
-  That keeps one dialect and lets `live` work unchanged. Not prototyped; not decided.
-- **Shapes in a graph def.** A `G` is a node and a port index. Either route above needs the
-  shape of each signal so a node can be sized from its inputs (their lcm, a `Dim`).
-- **The rate of each ugen input.** A filter's frequency as an audio input costs
-  coefficients every sample whenever it moves. What the engine offers between nodes besides
-  audio rate has not been checked.
-- **Feedback.** Between ugens in a graph def it runs a sample at a time, or a block late.
-  A block late matches SuperCollider's `LocalIn`; neither matches the fused def exactly.
+The front end, shapes and input rates were settled on 2026-12-21 (items 5 to 7 above).
+
+- **Feedback: deferred.** The engine already does what Audulus does: the silo, and a
+  subgraph inside itself (`tzpl_subgraph.cpp`, `sccLen`), find strongly connected
+  components and run each a sample at a time, the closing connection a sample late
+  (`feedbackMode` sample), or a block at a time (`block`, as SuperCollider's `LocalIn`).
+  What is left: a loop between nodes may not give the fused def's samples exactly.
 - **A census.** Done on 2026-12-19: `UGEN_CENSUS.md`, run by
   `integration-tests/ugen_census/run.py`. 566 of 572 entries compile every way tried and match
   the def with the size written in; the other 6 are not faults.

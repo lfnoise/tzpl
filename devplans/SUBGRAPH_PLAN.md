@@ -146,12 +146,20 @@ sample banks (milestone 4 exposes them by name).
   node that sums, so the language layer must pick the matching width or reject, never fold
   silently.
 - Constant inputs cost little: generated plugins already skip parameter-only work when an
-  input's `isConst` / `version` is unchanged.
+  input's `isConst` / `version` is unchanged. Between library nodes this needs the source to
+  flag its constant outputs, which generated plugins do not do yet (milestone 4).
+- The interpolation kind is an argument of the wrapper (`comb`, `alpas`, `delay` with
+  `interp`), not part of the name the author writes; each kind is its own def under an
+  internal name.
 
 ### Language surface
 
 - `bridge/modules/audio_engine.x` + `tzpl_audio_engine_ffi.cpp`: `defineGraph(...)` FFI, and a
   `defPorts(name)` query (port names, types, specs), which scripts lack today.
+- Two front ends (decided 2026-12-21): a `G` is not an `S`, and an S graph function is not
+  lowered to a graph def. An S is type-inferred while a G's types are known when it is made;
+  not every S needs a G, and some G's have no S. A G carries its `Shape`, and each wrapper
+  computes its output shape from its inputs' by synthc's broadcasting rule.
 - `lang/modules/graphdef.x`: a builder with its own signal type (an inner node output). Operators
   map to the primitive-op nodes; numeric arguments become fixed input values; `inlet` /
   `control` / `outlet` declare the boundary; `defGraph(name, fn)` builds and registers.
@@ -208,16 +216,19 @@ Status:
    - **Linked in by default.** Today `TZPL_STATIC_PLUGINS_DIR` is empty unless given, and
      `build.sh` does not give it. Every build, with a compiler or without, gets the library.
    - **Bootstrap.** Generating the library's C++ needs a host `tzpl_app`, so today it takes a
-     second configure. Proposed: check in the generated C++, with a test that regenerates it and
-     fails on any difference. One configure then builds everything, and iOS and web builds use
-     the same sources. The alternative is a two-stage build.
-   - **Library names are protected.** Defs are matched by name only. With a compiler,
-     `defSynth(fn, "lpf")` replaces a registered `lpf`: existing graph defs keep the old one,
-     new ones get the replacement. Without a compiler the same line resolves to the library's
-     `lpf` and ignores the graph given. Proposed: a reserved prefix for library defs (such as
-     `ugen.lpf`; the spelling is open, since the def name is also used in C++ symbols and file
-     names), which `defSynth` refuses except when generating the library. The wrapper module
-     hides the prefix.
+     second configure. Decided (2026-12-21): one configure builds everything. The generated C++
+     is checked in, with a test that regenerates it and fails on any difference, and iOS and
+     web builds use the same sources.
+   - **Library names are protected** (decided 2026-12-21). Defs are matched by name only.
+     With a compiler, `defSynth(fn, "lpf")` replaces a registered `lpf`: existing graph defs
+     keep the old one, new ones get the replacement. Without a compiler the same line resolves
+     to the library's `lpf` and ignores the graph given. Proposed mechanism: a reserved prefix
+     for library defs (such as `ugen.lpf`; the spelling is open, since the def name is also
+     used in C++ symbols and file names), which `defSynth` refuses except when generating the
+     library. The wrapper module hides the prefix.
+   - **Constant outputs.** Generated plugins set `isConst` / `version` on their outputs, so a
+     ugen fed by another ugen that does not move skips its per-sample parameter work
+     (`DYNAMIC_OPEN_ITEMS.md`, item 7).
 5. **Live module** `<-` for graph defs; cookbook chapter.
 
 Platform ports (iOS audio backend, AudioWorklet backend with one silo and no blocking, wasm
