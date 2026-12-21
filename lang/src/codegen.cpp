@@ -1399,6 +1399,10 @@ void CodeGen::genMonoInstance(FuncInfo& monoInfo) {
         sourceFilePath_ = monoInfo.sourceModule->sourceFilePath;
         sourceText_ = monoInfo.sourceModule->sourceText;
     }
+    // ...and its globals, which the body reads by name. A template defined in
+    // this module (no sourceModule) sees this module's globals already.
+    ModuleInfo const* savedMonoModule = monoSourceModule_;
+    monoSourceModule_ = monoInfo.sourceModule;
 
     // Re-type-check the body with the monomorphization bindings
     typeChecker_.recheckTemplateBody(decl, &monoInfo, monoInfo.monoBindings);
@@ -1594,9 +1598,19 @@ void CodeGen::genMonoInstance(FuncInfo& monoInfo) {
     // Restore source context
     sourceFilePath_ = savedFilePath;
     sourceText_ = savedText;
+    monoSourceModule_ = savedMonoModule;
 
     // Store the CodeBlock in the VM's globals
     compiler_.global(monoInfo.globalIndex).p = fnBlock;
+}
+
+VarInfo const* CodeGen::findGlobalVar(std::string const& name) const {
+    if (monoSourceModule_) {
+        auto it = monoSourceModule_->allGlobalVars.find(name);
+        if (it != monoSourceModule_->allGlobalVars.end()) return &it->second;
+    }
+    auto it = typeChecker_.globalVars().find(name);
+    return it != typeChecker_.globalVars().end() ? &it->second : nullptr;
 }
 
 void CodeGen::genIfStmt(IfStmtNode* stmt) {
@@ -2881,9 +2895,9 @@ void CodeGen::genAssignStmt(AssignStmtNode* stmt) {
     }
 
     // Check global
-    auto it = typeChecker_.globalVars().find(stmt->target);
-    if (it != typeChecker_.globalVars().end()) {
-        emitGlobalStore(valReg, it->second.globalIndex, it->second.type, /*init=*/false);
+    auto const* itVar = findGlobalVar(stmt->target);
+    if (itVar) {
+        emitGlobalStore(valReg, itVar->globalIndex, itVar->type, /*init=*/false);
         return;
     }
 
@@ -3553,13 +3567,13 @@ u16 CodeGen::genIdentifier(IdentifierExpr* expr) {
                 compileTemplateLambdaBody(tmplType->astNode_, concreteLT);
             }
         } else {
-            auto gvIt = typeChecker_.globalVars().find(expr->name);
-            if (gvIt != typeChecker_.globalVars().end()) {
+            auto const* gvItVar = findGlobalVar(expr->name);
+            if (gvItVar) {
                 srcReg = allocReg();
                 emitOp(op_load_global);
                 emitRegs(srcReg);
-                emitInt(gvIt->second.globalIndex);
-                auto* tmplType = dynamic_cast<TemplateLambdaType*>(gvIt->second.type);
+                emitInt(gvItVar->globalIndex);
+                auto* tmplType = dynamic_cast<TemplateLambdaType*>(gvItVar->type);
                 if (tmplType && tmplType->astNode_) {
                     compileTemplateLambdaBody(tmplType->astNode_, concreteLT);
                 }
@@ -3593,9 +3607,9 @@ u16 CodeGen::genIdentifier(IdentifierExpr* expr) {
     }
 
     // Check global variable
-    auto it = typeChecker_.globalVars().find(expr->name);
-    if (it != typeChecker_.globalVars().end()) {
-        return emitGlobalLoad(it->second.globalIndex, it->second.type);
+    auto const* itVar = findGlobalVar(expr->name);
+    if (itVar) {
+        return emitGlobalLoad(itVar->globalIndex, itVar->type);
     }
 
     // Check function reference (set by type checker for function-as-value)
@@ -4564,13 +4578,13 @@ u16 CodeGen::genCall(CallExpr_* expr) {
             if (tmplType) tmplExpr = tmplType->astNode_;
         } else {
             // Global template lambda variable
-            auto gvIt = typeChecker_.globalVars().find(ident->name);
-            if (gvIt != typeChecker_.globalVars().end()) {
+            auto const* gvItVar = findGlobalVar(ident->name);
+            if (gvItVar) {
                 calleeReg = allocReg();
                 emitOp(op_load_global);
                 emitRegs(calleeReg);
-                emitInt(gvIt->second.globalIndex);
-                auto* tmplType = dynamic_cast<TemplateLambdaType*>(gvIt->second.type);
+                emitInt(gvItVar->globalIndex);
+                auto* tmplType = dynamic_cast<TemplateLambdaType*>(gvItVar->type);
                 if (tmplType) tmplExpr = tmplType->astNode_;
             } else {
                 error(expr->loc, "Cannot find template lambda '" + ident->name + "'");
@@ -4646,15 +4660,15 @@ u16 CodeGen::genCall(CallExpr_* expr) {
 
     // Check for global lambda variable
     {
-        auto gvIt = typeChecker_.globalVars().find(ident->name);
-        if (gvIt != typeChecker_.globalVars().end()) {
-            auto* funcType = dynamic_cast<FunctionType*>(gvIt->second.type);
+        auto const* gvItVar = findGlobalVar(ident->name);
+        if (gvItVar) {
+            auto* funcType = dynamic_cast<FunctionType*>(gvItVar->type);
             if (funcType) {
                 // Load global lambda into a register
                 u16 calleeReg = allocReg();
                 emitOp(op_load_global);
                 emitRegs(calleeReg);
-                emitInt(gvIt->second.globalIndex);
+                emitInt(gvItVar->globalIndex);
 
                 // Auto-mapped lambda call
                 if (!expr->autoMapArgs.empty()) {

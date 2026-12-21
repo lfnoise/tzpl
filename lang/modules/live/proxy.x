@@ -157,12 +157,8 @@ fn quantClock(clock Int, silo Int = 0) Void {
 -- A silent placeholder proxy: no def, no nodes yet. Define it with `<-`.
 -- A proxy carries one signal shape: a count of channels (a row), or any
 -- shape (a Shape or its dims, as ndef([2, 2])). The default is a stereo row.
-fn ndef(shape AsShape = 2, silo Int = 0) Proxy = _newProxy(shape asShape, silo);
-
--- The AsShape front ends are templates, instantiated in the caller's module,
--- where this module's private globals are out of sight: they hand off to a
--- plain function here for anything touching _registry or _named.
-fn _newProxy(sh Shape, silo Int) Proxy {
+fn ndef(shape AsShape = 2, silo Int = 0) Proxy {
+    let sh = shape asShape;
     var params [String: Float] = [:];
     let st = &ProxyState {
         shape: sh, anchor: 0, monitor: 0, src: 0,
@@ -193,15 +189,12 @@ fn ndef(f GraphFn, shape AsShape = 2, silo Int = 0) Proxy {
 
 var _named [Symbol: Proxy] = [:];
 
-fn ndef(name Symbol, shape AsShape = 2, silo Int = 0) Proxy =
-    _namedProxy(name, shape asShape, silo);
-
-fn _namedProxy(name Symbol, sh Shape, silo Int) Proxy {
+fn ndef(name Symbol, shape AsShape = 2, silo Int = 0) Proxy {
     match (_named[name]) {
         some(p): return p;
         none: 0;
     }
-    let p = _newProxy(sh, silo);
+    let p = ndef(shape, silo);
     _named[name] = p;
     p
 }

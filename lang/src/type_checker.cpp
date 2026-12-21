@@ -85,6 +85,17 @@ TypeChecker::ImportedModuleScopeGuard::ImportedModuleScopeGuard(TypeChecker& tc,
             addedAliases.push_back(name);
         }
     }
+    // Merge global variables. The body is the module's: its own globals,
+    // private ones included, win over any of the caller's of the same name.
+    for (const auto& [name, vi] : mod->allGlobalVars) {
+        auto it = tc.globalVars_.find(name);
+        if (it != tc.globalVars_.end() && it->second.globalIndex == vi.globalIndex
+            && it->second.type == vi.type) continue;  // already the same global
+        std::optional<VarInfo> prev;
+        if (it != tc.globalVars_.end()) prev = it->second;
+        replacedGlobals.push_back({name, std::move(prev)});
+        tc.globalVars_[name] = vi;
+    }
     // Merge constraints
     for (const auto& [name, ci] : mod->allConstraints) {
         if (tc.constraints_.find(name) == tc.constraints_.end()) {
@@ -114,6 +125,11 @@ TypeChecker::ImportedModuleScopeGuard::~ImportedModuleScopeGuard() {
     for (auto& name : addedAliases) tc.typeAliases_.erase(name);
     // Remove added constraints
     for (auto& name : addedConstraints) tc.constraints_.erase(name);
+    // Restore the caller's globals, newest first
+    for (auto it = replacedGlobals.rbegin(); it != replacedGlobals.rend(); ++it) {
+        if (it->second) tc.globalVars_[it->first] = *it->second;
+        else tc.globalVars_.erase(it->first);
+    }
 }
 
 bool TypeChecker::checkRTSafety(const FuncInfo* func, const std::string& name, SourceRange loc) {

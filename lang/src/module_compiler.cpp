@@ -616,6 +616,7 @@ ModuleInfo* ModuleCompiler::compileModule(
     mod->allEnumTypes = typeChecker.enumTypes();
     mod->allTypeAliases = typeChecker.typeAliases();
     mod->allConstraints = typeChecker.constraints();
+    mod->allGlobalVars = typeChecker.globalVars();
 
     // Record direct module dependencies so editing a transitive dependency can
     // cascade-invalidate this module on a future compileModule call.

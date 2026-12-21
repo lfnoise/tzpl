@@ -282,6 +282,9 @@ public:
         TypeChecker& tc;
         std::vector<std::pair<std::string, size_t>> addedFunctions;  // name → original size
         std::vector<std::string> addedStructs, addedEnums, addedAliases, addedConstraints;
+        // Globals the module's scope put in place: name, and the caller's
+        // entry it hid (none when the caller had no global of that name).
+        std::vector<std::pair<std::string, std::optional<VarInfo>>> replacedGlobals;
         std::string savedSourceFilePath;
         std::string savedSourceText;
 
