@@ -69,6 +69,12 @@ documentation site as the Changelog page.
 
 ### Fixed
 
+- A filter fed an affine expression of its input, such as `lfsaw * 0.3`,
+  could compute wrong samples while its parameters held still (in its block
+  state-space form, which assumed no constant terms). It now runs as the
+  plain recurrence.
+- A def with an instantiation argument whose default made its ports single
+  values (`arg("chans", 1)`) refused every other value.
 - A template from another module could not read a global its own module
   imports when it was called from another of that module's templates (as
   `filters.x` does with `twopi`), unless the caller imported it too.

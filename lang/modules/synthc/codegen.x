@@ -2736,17 +2736,22 @@ fn _genLoadArgDefsSym(ctx Ctx, name String) String {
 	for (c : ctx.dimConds) {
 		s = s $ "\tif (!(%^)) return tzpl_errChanMismatch; // %^\n" fmt(_condC(c), c toString);
 	}
+	-- Every port's whole shape, rank included: the engine starts from the
+	-- def's default body, whose shapes can differ in rank (a body built for
+	-- 1 channel has scalar ports where the general body's are [n]).
 	for (x : ctx.inlets $ ctx.outlets) {
 		let sh = ctx.shape[x];
-		if (!(sh isSymbolic)) { continue; }
 		let side = match (ctx.kind[x]) { inletK(_, _, _): "ins"; _: "outs"; };
 		let sn = _portSerial(ctx, x);
-		s = s $ "\tif (%^ > 65536) return tzpl_errResourceLimit;\n" fmt(_dimC(sh chansDim));
+		if (sh isSymbolic) {
+			s = s $ "\tif (%^ > 65536) return tzpl_errResourceLimit;\n" fmt(_dimC(sh chansDim));
+		}
 		var d = 0;
 		while (d < MAX_RANK) {
-			if (sh.dims[d] isSymbolic) { s = s $ "\t%^[%^].dims[%^] = (uint32_t)(%^);\n" fmt(side, sn, d, _dimC(sh.dims[d])); }
+			s = s $ "\t%^[%^].dims[%^] = (uint32_t)(%^);\n" fmt(side, sn, d, _dimC(sh.dims[d]));
 			d = d + 1;
 		}
+		s = s $ "\t%^[%^].rank = %^;\n" fmt(side, sn, sh.rank);
 	}
 	s = s $ "\treturn tzpl_errNone;\n}\n\n";
 	var defs [String] = [];

@@ -455,8 +455,22 @@ fn _ssExplore(ctx Ctx, cy CycleInfo, n NIdx, m SSModel, inDelays [Int]) Bool {
 		binopK(op): { match (op) { mul: { if (audioIns > 1) { return false; } } div: { if (ctx.nrate[ctx.ins[n][1]] == Rate.audio) { return false; } } _: {} } }
 		_: {}
 	}
-	true
+	-- a sum with a lower-rate term is affine, not linear (_ssAffineTerm)
+	!(ctx _ssAffineTerm(n))
 }
+
+-- n adds or subtracts a term that is not an audio value: an offset, which
+-- makes the step affine. The block state space is linear (its matrices are
+-- found by stepping unit states and unit inputs), so a cycle with an offset
+-- in it or in its inlined inputs runs as the plain recurrence.
+fn _ssAffineTerm(ctx Ctx, n NIdx) Bool = match (ctx.kind[n]) {
+	binopK(op): (match (op) {
+		add: ctx.nrate[ctx.ins[n][0]] != Rate.audio || ctx.nrate[ctx.ins[n][1]] != Rate.audio;
+		sub: ctx.nrate[ctx.ins[n][0]] != Rate.audio || ctx.nrate[ctx.ins[n][1]] != Rate.audio;
+		_: false;
+	});
+	_: false;
+};
 
 -- The block state-space model of a cycle; ok is false when it doesn't fit.
 fn stateSpaceModel(ctx Ctx, cy CycleInfo) SSModel {
@@ -483,6 +497,8 @@ fn stateSpaceModel(ctx Ctx, cy CycleInfo) SSModel {
 	for (d : own) {
 		for (r : ctx.delays[d].fixReaders) { if (!(cy.readers contains(r))) { return m; } }
 	}
+	-- no offsets: the step must be linear
+	for (x : cy.nodes) { if (ctx _ssAffineTerm(x)) { return _noModel(); } }
 	-- the inputs
 	var inDelays [Int] = [];
 	for (x : cy.nodes) {
