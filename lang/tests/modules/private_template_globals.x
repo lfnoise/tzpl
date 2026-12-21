@@ -1,4 +1,4 @@
-import private_globals_lib.{record, recordShaped, bump, viaLambda, recorded, tauPlus};
+import private_globals_lib.{record, recordShaped, bump, viaLambda, recorded, tauPlus, nestedTau, nestedReg};
 import private_globals_lib as g;
 
 -- The caller's own global of the same name stays separate.
@@ -18,6 +18,10 @@ bump(1.0) println;
 
 -- A global the library imports, which this file does not.
 tauPlus(0) println;
+
+-- The same, through a template the library's template calls.
+nestedTau(0) println;
+nestedReg(1.5) println;
 
 _reg println;
 

@@ -69,6 +69,9 @@ documentation site as the Changelog page.
 
 ### Fixed
 
+- A template from another module could not read a global its own module
+  imports when it was called from another of that module's templates (as
+  `filters.x` does with `twopi`), unless the caller imported it too.
 - The garbage collector could free a value a program was still using, which
   showed as corrupted strings, wrong results or a crash, at places that moved
   with unrelated edits. Two causes: local variables of a loop body after an

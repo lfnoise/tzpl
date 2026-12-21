@@ -96,7 +96,12 @@ TypeChecker::ImportedModuleScopeGuard::ImportedModuleScopeGuard(TypeChecker& tc,
                     : ef.globalIndex == fi.globalIndex;
                 if (same) { found = true; break; }
             }
-            if (!found) existing.push_back(fi);
+            if (found) continue;
+            existing.push_back(fi);
+            // A template local to the module has no sourceModule there. An
+            // instance made here (a template the body calls) is the module's
+            // too: codegen reads its globals in the module's scope.
+            if (fi.isTemplate && !fi.sourceModule) existing.back().sourceModule = mod;
         }
     }
     // Merge global variables. The body is the module's: its own globals,
