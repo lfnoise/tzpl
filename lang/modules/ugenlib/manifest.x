@@ -1,0 +1,130 @@
+-- ugenlib/manifest.x
+-- The ugen library's manifest: one entry per ugen that the library ships as
+-- a precompiled def, so a graph def (graphdef.x) can patch it on a platform
+-- with no compiler.
+--
+-- An entry names the ugen, its input ports in order, its output names, and
+-- a body that applies the ugen to its inputs. ugenlib/gen.x wraps each entry
+-- in a graph function and defines it as u_<name> (audio_engine's
+-- libraryDefPrefix). Every port of a library def is `chans` channels wide
+-- (an argument of the def, default 1); the engine broadcasts a narrower
+-- source into a wider input, so a 1-channel frequency can feed a 2-channel
+-- filter.
+--
+-- A port is a plain inlet (a signal, read every sample) or a control (an
+-- inlet with a spec). Give a parameter a spec: what depends only on controls
+-- is computed in a parameter group, once per change, and since generated
+-- plugins report constant outputs, a parameter fed by another library node
+-- that does not move costs nothing per sample. A plain inlet is computed
+-- every sample whatever feeds it.
+--
+-- First slice: the f32 unary and binary primitive ops, and filters.x.
+
+import synthdef.*;
+import filters.*;
+
+struct UPort {
+    name String,
+    spec Option<ControlSpec>,   -- none: a plain inlet
+}
+
+struct UEntry {
+    name String,
+    ins [UPort],
+    outs [String],
+    body fn([S]) [S],
+}
+
+fn sigPort(name String) UPort = UPort { name, Option<ControlSpec>.none };
+fn ctlPort(name String, spec ControlSpec) UPort = UPort { name, Option<ControlSpec>.some(spec) };
+
+-- The name an op's def takes: its enum case ("UnaryOp.sin" -> "sin").
+fn opName(full String) String {
+    let parts = full split(".");
+    parts[parts length - 1]
+}
+
+-- The f32 unary ops (the integer and bit ops wait for typed ports).
+let libUnaryOps = [
+    UnaryOp.neg, UnaryOp.abs, UnaryOp.sign,
+    UnaryOp.floor, UnaryOp.ceil, UnaryOp.trunc, UnaryOp.round,
+    UnaryOp.sqrt, UnaryOp.cbrt,
+    UnaryOp.log, UnaryOp.log2, UnaryOp.log10, UnaryOp.log1p,
+    UnaryOp.exp, UnaryOp.exp2, UnaryOp.exp10, UnaryOp.expm1,
+    UnaryOp.sin, UnaryOp.cos, UnaryOp.tan,
+    UnaryOp.asin, UnaryOp.acos, UnaryOp.atan,
+    UnaryOp.sinh, UnaryOp.cosh, UnaryOp.tanh,
+    UnaryOp.asinh, UnaryOp.acosh, UnaryOp.atanh,
+    UnaryOp.sinpi, UnaryOp.cospi, UnaryOp.tanpi,
+    UnaryOp.lgamma, UnaryOp.tgamma,
+    UnaryOp.erf, UnaryOp.erfc,
+];
+
+-- The f32 binary ops.
+let libBinaryOps = [
+    BinaryOp.add, BinaryOp.sub, BinaryOp.mul, BinaryOp.div, BinaryOp.mod,
+    BinaryOp.min, BinaryOp.max,
+    BinaryOp.pow, BinaryOp.atan2, BinaryOp.hypot, BinaryOp.copysign,
+];
+
+fn unaryEntry(op UnaryOp) UEntry =
+    UEntry { op toString opName, [sigPort("in")], ["out"], fn(x [S]) [S] { [unaryOp(op, x[0])] } };
+
+fn binaryEntry(op BinaryOp) UEntry =
+    UEntry { op toString opName, [sigPort("a"), sigPort("b")], ["out"],
+             fn(x [S]) [S] { [binaryOp(op, x[0], x[1])] } };
+
+-- Parameter specs shared by the filters.
+let freqSpec = espec(10.0, 20000.0, 1000.0);
+let rqSpec = espec(0.01, 2.0, 0.7071);
+let bwSpec = espec(0.01, 8.0, 1.0);
+let dbSpec = lspec(-48.0, 48.0, 0.0);
+let timeSpec = espec(0.001, 30.0, 1.0);
+
+fn _in() UPort = sigPort("in");
+fn _fc() UPort = ctlPort("freq", freqSpec);
+
+fn filterEntries() [UEntry] = [
+    UEntry { "lpf", [_in(), _fc()], ["out"], fn(x [S]) [S] { [x[0] lpf(x[1])] } },
+    UEntry { "hpf", [_in(), _fc()], ["out"], fn(x [S]) [S] { [x[0] hpf(x[1])] } },
+    UEntry { "rlpf", [_in(), _fc(), ctlPort("rq", rqSpec)], ["out"],
+             fn(x [S]) [S] { [x[0] rlpf(x[1], x[2])] } },
+    UEntry { "rhpf", [_in(), _fc(), ctlPort("rq", rqSpec)], ["out"],
+             fn(x [S]) [S] { [x[0] rhpf(x[1], x[2])] } },
+    UEntry { "bpf", [_in(), _fc(), ctlPort("bw", bwSpec)], ["out"],
+             fn(x [S]) [S] { [x[0] bpf(x[1], x[2])] } },
+    UEntry { "brf", [_in(), _fc(), ctlPort("bw", bwSpec)], ["out"],
+             fn(x [S]) [S] { [x[0] brf(x[1], x[2])] } },
+    UEntry { "apf", [_in(), _fc(), ctlPort("rq", rqSpec)], ["out"],
+             fn(x [S]) [S] { [x[0] apf(x[1], x[2])] } },
+    UEntry { "lowShelf", [_in(), _fc(), ctlPort("db", dbSpec), ctlPort("rq", rqSpec)], ["out"],
+             fn(x [S]) [S] { [x[0] lowShelf(x[1], x[2], x[3])] } },
+    UEntry { "highShelf", [_in(), _fc(), ctlPort("db", dbSpec), ctlPort("rq", rqSpec)], ["out"],
+             fn(x [S]) [S] { [x[0] highShelf(x[1], x[2], x[3])] } },
+    UEntry { "peakEQ", [_in(), _fc(), ctlPort("db", dbSpec), ctlPort("bw", bwSpec)], ["out"],
+             fn(x [S]) [S] { [x[0] peakEQ(x[1], x[2], x[3])] } },
+    UEntry { "lpf2", [_in(), _fc()], ["out"], fn(x [S]) [S] { [x[0] lpf2(x[1])] } },
+    UEntry { "hpf2", [_in(), _fc()], ["out"], fn(x [S]) [S] { [x[0] hpf2(x[1])] } },
+    UEntry { "rlpf2", [_in(), _fc(), ctlPort("rq", rqSpec)], ["out"],
+             fn(x [S]) [S] { [x[0] rlpf2(x[1], x[2])] } },
+    UEntry { "rhpf2", [_in(), _fc(), ctlPort("rq", rqSpec)], ["out"],
+             fn(x [S]) [S] { [x[0] rhpf2(x[1], x[2])] } },
+    UEntry { "apf2", [_in(), _fc(), ctlPort("rq", rqSpec)], ["out"],
+             fn(x [S]) [S] { [x[0] apf2(x[1], x[2])] } },
+    UEntry { "crossover", [_in(), _fc()], ["lo", "hi"],
+             fn(x [S]) [S] { let (lo, hi) = x[0] crossover(x[1]); [lo, hi] } },
+    UEntry { "ring", [_in(), _fc(), ctlPort("ringTime", timeSpec)], ["out"],
+             fn(x [S]) [S] { [x[0] ring(x[1], x[2])] } },
+    UEntry { "pling", [_in(), _fc(), ctlPort("atkTime", espec(0.001, 30.0, 0.01)),
+                       ctlPort("dcyTime", timeSpec)], ["out"],
+             fn(x [S]) [S] { [x[0] pling(x[1], x[2], x[3])] } },
+];
+
+-- Every entry of the library.
+fn libraryEntries() [UEntry] {
+    var es [UEntry] = [];
+    for (op : libUnaryOps) { es push!(unaryEntry(op)); }
+    for (op : libBinaryOps) { es push!(binaryEntry(op)); }
+    es append!(filterEntries());
+    es
+}

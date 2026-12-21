@@ -315,6 +315,10 @@ fn defGraph(name String, tags [String], build fn() Void) Bool {
         println("defGraph '" $ name $ "': defGraph cannot be nested");
         return false;
     }
+    match (reservedDefNameError(name)) {
+        Option.some(m): { println("defGraph " $ m); return false; }
+        Option.none: {}
+    }
     _reset();
     -- the graph def's own arguments and sizes (dims.x)
     var `dimArgs [DimArg] = [];

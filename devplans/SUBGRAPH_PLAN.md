@@ -51,7 +51,8 @@ Known costs, all inherent to the ugen-node model rather than to nesting:
 - No fusion across ugens. Each inner node is an indirect call and a 64-sample buffer pass.
 - A feedback loop between inner nodes runs a sample at a time (or a block late in `block` mode).
 - An outer feedback cycle through a subgraph runs the whole subgraph a sample at a time.
-- Port shapes are fixed per plugin, so the ugen library needs width variants.
+- Port shapes are fixed per node: the ugen library's defs take their width as an instantiation
+  argument.
 
 ## Design
 
@@ -133,18 +134,28 @@ sample banks (milestone 4 exposes them by name).
 
 ### Ugen plugin library
 
-- `lang/modules/ugenlib/manifest.x`: one entry per ugen: the function and overload, port names
-  and `ControlSpec`s, which arguments are frozen per variant (interpolation kind, table sizes),
-  which become init-time inputs (`maxDelayTime`), outlet names for tuple returns, widths.
-- A generator wraps each entry in a graph function (`inlet` / `control` -> ugen -> `outlet`) per
-  width and feeds it to the static pipeline. Names follow `_wire<N>`: `lpf_1`, `lpf_2`.
+- `lang/modules/ugenlib/manifest.x`: one entry per ugen: its name, its input ports in order
+  (a plain inlet, or a control with its `ControlSpec`), its outlet names, and a body that applies
+  the ugen to the inputs. Still to come: arguments frozen per variant (interpolation kind, table
+  sizes) and init-time inputs (`maxDelayTime`).
+- `lang/modules/ugenlib/gen.x` wraps each entry in a graph function (`inlet` / `control` ->
+  ugen -> `outlet`) and defines it with `defSynth`, so the same run compiles and loads the
+  library or, with `TZPL_STATIC_PLUGIN_OUT`, exports it.
+- One def per ugen, `u_<name>` (`u_lpf`), not a def per width: every port is `chans` channels
+  wide, an instantiation argument (default 1), with bodies made for 1 and 2 channels and the
+  general body for other counts. The engine broadcasts a narrower source into a wider input, so
+  a 1-channel frequency feeds a 2-channel filter.
+- Built (2026-12-21), the first slice: the f32 unary and binary ops (36 and 11) and the 18
+  filters of `filters.x`, 65 defs. `integration-tests/run_ugenlib_test.sh` checks every def's
+  ports against the manifest and plays graph defs patched from library defs (at 1, 2 and 3
+  channels) against the same expressions fused into one def: equal sample for sample.
 - Coverage: the ~50 unary and 28 binary primitive ops as generic nodes; the signal-typed ugens
   of `common_ugens.x` and `filters.x`; the `effects.x` ugen layer. Whole defs for what cannot be
   a single node: the 27 `fx*` effects, the 6 instrument factories, anything built on `voicer`,
   `if_` / `for_`, `chain`, `pull`, `spectralChain`.
-- Widths 1 and 2 first. A wider source into a narrower input makes the engine insert a fold
-  node that sums, so the language layer must pick the matching width or reject, never fold
-  silently.
+- A wider source into a narrower input makes the engine insert a fold node that sums, so the
+  language layer must pick the matching width (the `chans` a node is made with) or reject,
+  never fold silently.
 - Constant inputs cost little: generated plugins already skip parameter-only work when an
   input's `isConst` / `version` is unchanged. Between library nodes this needs the source to
   flag its constant outputs, which generated plugins do (2026-12-21); the input fed must be a
@@ -211,7 +222,8 @@ Status:
    `defSynth` def), with `defPorts`. NRT integration test.
 3. **Static registry.** synthc static mode, batch generator, `registerStaticPlugins`, CMake
    options. Test: a build with `TZPL_NO_COMPILER` plays `fxReverb` from the static table.
-4. **Ugen library.** Manifest, generator, wrapper module; inner buffers / banks exposed on graph
+4. **Ugen library.** Manifest and generator (first slice built 2026-12-21: ops and filters),
+   wrapper module; inner buffers / banks exposed on graph
    defs (needed for `osc` and the sample players); voiced graph defs. Also, so that the library
    is always there:
    - **Linked in by default.** Today `TZPL_STATIC_PLUGINS_DIR` is empty unless given, and
@@ -220,13 +232,13 @@ Status:
      second configure. Decided (2026-12-21): one configure builds everything. The generated C++
      is checked in, with a test that regenerates it and fails on any difference, and iOS and
      web builds use the same sources.
-   - **Library names are protected** (decided 2026-12-21). Defs are matched by name only.
-     With a compiler, `defSynth(fn, "lpf")` replaces a registered `lpf`: existing graph defs
-     keep the old one, new ones get the replacement. Without a compiler the same line resolves
-     to the library's `lpf` and ignores the graph given. Proposed mechanism: a reserved prefix
-     for library defs (such as `ugen.lpf`; the spelling is open, since the def name is also
-     used in C++ symbols and file names), which `defSynth` refuses except when generating the
-     library. The wrapper module hides the prefix.
+   - **Library names are protected** (decided and built 2026-12-21). Defs are matched by name
+     only. With a compiler, `defSynth(fn, "lpf")` would replace a registered `lpf`: existing
+     graph defs keep the old one, new ones get the replacement. Without a compiler the same line
+     would resolve to the library's `lpf` and ignore the graph given. So library defs are named
+     `u_<name>`, and `defSynth` and `defGraph` refuse a `u_` name unless
+     `TZPL_UGENLIB_GEN=1` is set, which only the library generator does
+     (`audio_engine.x`, `reservedDefNameError`). The wrapper module hides the prefix.
    - **Constant outputs** (done 2026-12-21). Generated plugins set `isConst` / `version` on
      their outputs, so a ugen fed by another ugen that does not move skips its per-sample
      parameter work (`DYNAMIC_OPEN_ITEMS.md`, item 7).

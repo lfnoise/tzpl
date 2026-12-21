@@ -148,6 +148,9 @@ Flat (audio-domain):
 - `complex_signal.x` -- complex arithmetic over signals
 - `actors.x`, `silo.x`, `silo_actors.x` -- engine-coupled concurrency helpers
 - `synthc/` -- the Tzopilotl-hosted synthdef compiler port
+- `ugenlib/` -- the ugen library: `manifest.x` lists the ugens shipped as
+  precompiled defs (`u_<name>`, the prefix reserved), `gen.x` defines them
+  (run with `TZPL_UGENLIB_GEN=1`)
 - `music/` -- the music libraries (import as `music.<name>`), documented in
   `docs/Music_Libraries.html`: `core`/`event`/`tuning`/`rand` (shared Event,
   Pitch, tunings over any real division of any period), plus four composition

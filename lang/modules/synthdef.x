@@ -1014,6 +1014,10 @@ fn _newCompareOp(op CompareOp, a S, b S) S {
     SignalExprKind.compareop(op) _newSignalExpr([a, b])
 }
 
+-- An op node by its enum value (tables of ops: the ugen library manifest).
+fn unaryOp(op UnaryOp, a S) S = op _newUnaryOp(a);
+fn binaryOp(op BinaryOp, a S, b S) S = op _newBinaryOp(a, b);
+
 fn _newCastOp(op CastOp, a S) S {
     SignalExprKind.castop(op) _newSignalExpr([a])
 }

@@ -9,6 +9,26 @@ export audio_engine_ffi.*;
 
 enum Enable { kOff, kOn }
 
+-- Library def names. The ugen library's defs (lang/modules/ugenlib) are
+-- registered as u_<ugen> ("u_lpf"), and defs are matched by name only, so
+-- the prefix is reserved: defSynth and defGraph refuse a name that starts
+-- with it, except while generating the library (TZPL_UGENLIB_GEN=1 in the
+-- environment). Otherwise a script could replace a library def under
+-- every graph def made after it, or, with no compiler, appear to define one
+-- while getting the library's.
+let libraryDefPrefix = "u_";
+
+-- An error message for defining a def named `name`, or none if it may be.
+fn reservedDefNameError(name String) Option<String> {
+    if (!(name startsWith(libraryDefPrefix))) { return Option<String>.none; }
+    match (getEnv("TZPL_UGENLIB_GEN")) {
+        Option.some(v): { if (v == "1") { return Option<String>.none; } }
+        Option.none: {}
+    }
+    Option<String>.some("'" $ name $ "': names starting with " $ libraryDefPrefix
+        $ " are reserved for the ugen library")
+}
+
 -- How a silo runs a cycle of connections between nodes. feedbackSample (the
 -- default): the cycle's nodes run a sample at a time, the connection that
 -- closes it a sample late, as on the per-sample engine. feedbackBlock: whole

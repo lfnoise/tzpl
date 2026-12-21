@@ -276,6 +276,10 @@ fn defSynthChecked(synthFun GraphFn, synthName String, sizes [[Int]]) Future<Res
 	defSynthChecked(synthFun, synthName, sizes, [String]());
 
 async fn defSynthChecked(synthFun GraphFn, synthName String, sizes [[Int]], tags [String]) Result<String, String> {
+	match (ae.reservedDefNameError(synthName)) {
+		Option.some(m): { return Result<String, String>.err("defSynth " $ m); }
+		Option.none: {}
+	}
 	let allTags = mergeSynthTags(tags, defaultSynthTags());
 	match (getEnv("TZPL_STATIC_PLUGIN_OUT")) {
 		Option.some(dir): {
@@ -466,6 +470,10 @@ fn defSynthGraphChecked(g SignalGraph, synthName String) Future<Result<String, S
 --   by NAME only; the graph is not compared with the one that was shipped.
 --   Resolves to ok("") (there is no generated source).
 async fn defSynthGraphChecked(g SignalGraph, synthName String, tags [String]) Result<String, String> {
+	match (ae.reservedDefNameError(synthName)) {
+		Option.some(m): { return Result<String, String>.err("defSynth " $ m); }
+		Option.none: {}
+	}
 	let allTags = mergeSynthTags(tags, defaultSynthTags());
 	match (getEnv("TZPL_STATIC_PLUGIN_OUT")) {
 		Option.some(dir): { return exportStaticPlugin(g, synthName, allTags, dir); }
@@ -585,6 +593,10 @@ fn defSynthArgsChecked(synthFun GraphArgsFn, synthName String, args [(String, In
 
 async fn defSynthArgsChecked(synthFun GraphArgsFn, synthName String, args [(String, Int)],
                              variants [[Int]], tags [String]) Result<String, String> {
+	match (ae.reservedDefNameError(synthName)) {
+		Option.some(m): { return Result<String, String>.err("defSynth " $ m); }
+		Option.none: {}
+	}
 	let allTags = mergeSynthTags(tags, defaultSynthTags());
 	match (getEnv("TZPL_STATIC_PLUGIN_OUT")) {
 		Option.some(dir): {
@@ -654,6 +666,10 @@ fn defSynthVoicesChecked(synthFun GraphFn, synthName String) Future<Result<Strin
 	defSynthVoicesChecked(synthFun, synthName, [String]());
 
 async fn defSynthVoicesChecked(synthFun GraphFn, synthName String, tags [String]) Result<String, String> {
+	match (ae.reservedDefNameError(synthName)) {
+		Option.some(m): { return Result<String, String>.err("defSynth " $ m); }
+		Option.none: {}
+	}
 	let g = makeGraph(synthFun);
 	let allTags = mergeSynthTags(tags, defaultSynthTags());
 	match (getEnv("TZPL_STATIC_PLUGIN_OUT")) {

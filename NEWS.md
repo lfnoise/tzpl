@@ -35,6 +35,14 @@ documentation site as the Changelog page.
   computes what depends only on that input once, not every sample: a
   resonant lowpass whose frequency comes from another node's `control * 1.5`
   costs about a fifth of what it did (benchmark `ctlpair`).
+- The ugen library, first part (`lang/modules/ugenlib`): the f32 unary and
+  binary operators and the filters of `filters.x` as precompiled defs, so a
+  graph def can patch them where there is no compiler. Each is `u_<name>`
+  (`u_rlpf`, `u_mul`), with a `chans` argument (default 1; bodies made for 1
+  and 2 channels, the general body for others) and its parameters as
+  controls.
+- Def names that start with `u_` are reserved for the ugen library:
+  `defSynth` and `defGraph` refuse them.
 - A buffer or sample bank read takes a `shape` (it was `chans`, a count):
   the buffer channels read, broadcast against the index as any operand is. A count is a row, as
   before; `[2, 1]` puts the channels on the first axis, so a row of n
