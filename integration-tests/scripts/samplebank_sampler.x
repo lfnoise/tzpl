@@ -9,12 +9,18 @@ import common_ugens.*;
 import synthc.compile.*;
 import audio_engine.*;
 
+-- SB_EXPR: what the lookup is given. "shift" looks up an octave above the
+-- note (pitch + 12, computed at note-on), "layer" both the note and the
+-- octave above, a channel each (pitch + [0, 12]).
+let expr = match (getEnv("SB_EXPR")) { some(s): s; none: ""; };
+
 fn sampler() S {
 	let bank = sampleBankVar();
 	voicer(8, fn() S {
 		let g = gate();
-		let pitch = noteParam("pitch", ControlSpec { lo: 0.0, hi: 127.0, init: 60.0, warp: ControlWarp.linear });
+		let note = noteParam("pitch", ControlSpec { lo: 0.0, hi: 127.0, init: 60.0, warp: ControlWarp.linear });
 		let vel = noteParam("vel", ControlSpec { lo: 0.0, hi: 127.0, init: 100.0, warp: ControlWarp.linear });
+		let pitch = expr == "shift" ? note + 12.0 : (expr == "layer" ? note + [0.0, 12.0] vec : note);
 		let h = bank lookup(pitch, vel);
 		-- Playback rate: semitone shift from the sample's root key, corrected
 		-- for the sample's source rate vs the engine rate (sd = 1/fs).
@@ -24,7 +30,7 @@ fn sampler() S {
 		let pos = d read(1);
 		(pos + rate) -> d;
 		h vread(pos, Interpolation.cubic) f32 * g
-	}) sum outlet
+	}) sum(0) outlet
 }
 
 defSynth(sampler, "sbSampler");

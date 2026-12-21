@@ -29,6 +29,7 @@ fn input(name String, make () S) S {
 fn x() S = input("x", fn() S { inlet(FLOAT32, 1, "x") });
 fn ctl() S = input("k", fn() S { control("k", lspec(0.5, 2.0, 1.0)) });
 fn aud() S = input("m", fn() S { inlet(FLOAT32, 1, "m") });
+fn atInit() S = input("i", fn() S { 1.0 + 0.5 * urand(1, Rate.init) });
 
 var cases [(String, GraphFn)] = [];
 fn add(name String, body GraphFn) Void {
@@ -39,9 +40,11 @@ fn add(name String, body GraphFn) Void {
 }
 
 -- A value that differs by channel: lo + c * step, as it is ("const"), times
--- a control, or moving at audio rate within the range it is given.
+-- a number drawn when the node is made ("init"), times a control, or moving
+-- at audio rate within the range it is given.
 fn vary(v S, how String) S {
 	if (how == "const") { return v; }
+	if (how == "init") { return v * atInit(); }
 	if (how == "ctl") { return v * ctl(); }
 	v * (1.0 + 0.2 * aud()) |> max(0.0005) |> min(400.0)
 }
@@ -181,9 +184,10 @@ for (ip : interps) {
 	each("comb_" $ nm, 0.002, 0.0011, fn(x S, p S) S { x comb(p, 0.03, 0.1, ip) });
 	each("alpas_" $ nm, 0.002, 0.0011, fn(x S, p S) S { x alpas(p, 0.03, 0.1, ip) });
 }
--- the longest the line must be is itself a signal
-each("combn", 0.002, 0.0011, fn(x S, p S) S { x combn(p, 0.1) });
-each("alpasn", 0.002, 0.0011, fn(x S, p S) S { x alpasn(p, 0.1) });
+-- the longest the line must be is itself a signal; it is fixed (a constant
+-- or known when the node is made)
+each("combn", 0.002, 0.0011, fn(x S, p S) S { x combn(p, 0.1) }, ["const", "init"]);
+each("alpasn", 0.002, 0.0011, fn(x S, p S) S { x alpasn(p, 0.1) }, ["const", "init"]);
 each("z1_init", 0.2, 0.1, fn(x S, p S) S { x z1(p) });
 
 ---------------------------------------------------------------------------

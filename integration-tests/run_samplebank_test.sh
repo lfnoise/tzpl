@@ -35,16 +35,19 @@ SB_PITCH=60 render /tmp/sb_lo.wav "$SCRIPTS/samplebank_sampler.x"
 SB_PITCH=72 render /tmp/sb_hi.wav "$SCRIPTS/samplebank_sampler.x"
 SB_LAYOUT=vel SB_PITCH=60 SB_VEL=40  render /tmp/sb_vlo.wav "$SCRIPTS/samplebank_sampler.x"
 SB_LAYOUT=vel SB_PITCH=60 SB_VEL=100 render /tmp/sb_vhi.wav "$SCRIPTS/samplebank_sampler.x"
+SB_EXPR=shift SB_PITCH=48 render /tmp/sb_shift.wav "$SCRIPTS/samplebank_sampler.x"
+SB_EXPR=layer SB_PITCH=60 render /tmp/sb_layer.wav "$SCRIPTS/samplebank_sampler.x"
 
 python3 - <<'EOF'
 import struct, sys
 
-def read_ch0(path):
+def read_ch(path, c):
     b = open(path, 'rb').read()
     i = b.find(b'data')
     n = struct.unpack('<I', b[i+4:i+8])[0]
     vals = struct.unpack('<%df' % (n // 4), b[i+8:i+8+n])
-    return [vals[k*2] for k in range(len(vals)//2)]   # ch0 of stereo f32
+    return [vals[k*2+c] for k in range(len(vals)//2)]   # channel c of stereo f32
+def read_ch0(path): return read_ch(path, 0)
 
 def onset(x, eps=1e-6):
     for i, v in enumerate(x):
@@ -82,6 +85,14 @@ d = aligned_maxdiff(fix_lo, smp_vlo)
 check("vel 40: selects the low velocity layer", d is not None and d < 1e-4, "maxdiff=%s" % d)
 d = aligned_maxdiff(fix_hi, smp_vhi)
 check("vel 100: selects the high velocity layer", d is not None and d < 1e-4, "maxdiff=%s" % d)
+
+# Pitch and velocity computed at note-on from the note parameters.
+d = aligned_maxdiff(fix_lo, read_ch0('/tmp/sb_shift.wav'))
+check("pitch 48 + 12 plays the low sample at its root", d is not None and d < 1e-4, "maxdiff=%s" % d)
+d = aligned_maxdiff(fix_lo, read_ch('/tmp/sb_layer.wav', 0))
+check("layer: channel 0 is pitch 60, the low sample", d is not None and d < 1e-4, "maxdiff=%s" % d)
+d = aligned_maxdiff(fix_hi, read_ch('/tmp/sb_layer.wav', 1))
+check("layer: channel 1 is pitch 72, the high sample", d is not None and d < 1e-4, "maxdiff=%s" % d)
 
 print("SAMPLEBANK " + ("PASS" if fail == 0 else "FAIL"))
 sys.exit(0 if fail == 0 else 1)

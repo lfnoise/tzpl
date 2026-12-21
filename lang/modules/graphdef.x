@@ -148,11 +148,10 @@ fn dim(n Int) Dim = n asDim;
 -- 3 multiply, 4 divide, 5 lcm, 6 divide rounding up).
 fn _sizeProg(d Dim, out [Int]) Void {
     if (d.terms isEmpty) { out append!([0, 0]); return; }
-    var den = 1;
-    for (t : d.terms) { den = den // _gcdG(den, t.den) * t.den; }
+    let den = d commonDenom;
     var k = 0;
     for (t : d.terms) {
-        out append!([0, t.num * (den // t.den)]);
+        out append!([0, numer(t.c) * (den // denom(t.c))]);
         for (at : t.atoms) {
             if (at >= DIM_DERIVED_BASE) {
                 match (`dimDerived[at - DIM_DERIVED_BASE]) {
@@ -176,7 +175,6 @@ fn _sizeProg(d Dim, out [Int]) Void {
     }
     if (den != 1) { out append!([0, den, 4, 0]); }
 }
-fn _gcdG(a Int, b Int) Int = b == 0 ? a : _gcdG(b, a % b);
 
 -- Add a node of def `def`, made with `sizes` (its def's instantiation
 -- arguments, in order; ones not given take their defaults).

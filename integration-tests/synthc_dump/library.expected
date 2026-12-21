@@ -6673,181 +6673,150 @@ IN 0 in f32 2
 IN 1 mix f32 1 continuous [0.0 1.0] init 1.0 lin
 OUT 0 out f32 2
 -- SORTED EXPRS
-      0    6 [                ]  0  1 Const    None      f32     1 0.0047f
-      1    2 [                ]  0  8 Init     FanOut    f32     1 fs
-      2    7 [6 2             ]  2  1 Init     None      f32     1 *
-      3    3 [                ]  0  1 Const    None      f32     1 0.0047f
-      4    4 [3 2             ]  2  1 Init     Rate      f32     1 *
-      5    9 [4               ]  1  2 Audio    FanOut    f32     2 delay_var_read
-      6    8 [7               ]  1  0 Init     Sink      f32     1 max_delay
-      7   10 [                ]  0  1 Const    None      f32     1 0.625f
-      8   11 [9 10            ]  2  1 Audio    None      f32     2 *
-      9    0 [                ]  0  3 Audio    Input     f32     2 inlet(in)
-     10   12 [11 0            ]  2  2 Audio    FanOut    f32     2 +
-     11   13 [12              ]  1  0 Audio    Sink      f32     2 delay_write
-     12   21 [                ]  0  1 Const    None      f32     1 0.0071f
-     13   22 [21 2            ]  2  1 Init     None      f32     1 *
-     14   18 [                ]  0  1 Const    None      f32     1 0.0071f
-     15   19 [18 2            ]  2  1 Init     Rate      f32     1 *
-     16   24 [19              ]  1  2 Audio    FanOut    f32     2 delay_var_read
-     17   23 [22              ]  1  0 Init     Sink      f32     1 max_delay
-     18   25 [                ]  0  1 Const    None      f32     1 0.625f
-     19   26 [24 25           ]  2  1 Audio    None      f32     2 *
-     20   14 [                ]  0  1 Const    None      f32     1 0.625f
-     21   15 [14 12           ]  2  1 Audio    None      f32     2 *
-     22   16 [9 15            ]  2  1 Audio    None      f32     2 -
-     23   27 [26 16           ]  2  2 Audio    FanOut    f32     2 +
-     24   28 [27              ]  1  0 Audio    Sink      f32     2 delay_write
-     25   36 [                ]  0  1 Const    None      f32     1 0.0103f
-     26   37 [36 2            ]  2  1 Init     None      f32     1 *
-     27   33 [                ]  0  1 Const    None      f32     1 0.0103f
-     28   34 [33 2            ]  2  1 Init     Rate      f32     1 *
-     29   39 [34              ]  1  2 Audio    FanOut    f32     2 delay_var_read
-     30   38 [37              ]  1  0 Init     Sink      f32     1 max_delay
-     31   40 [                ]  0  1 Const    None      f32     1 0.625f
-     32   41 [39 40           ]  2  1 Audio    None      f32     2 *
-     33   29 [                ]  0  1 Const    None      f32     1 0.625f
-     34   30 [29 27           ]  2  1 Audio    None      f32     2 *
-     35   31 [24 30           ]  2  1 Audio    None      f32     2 -
-     36   42 [41 31           ]  2  2 Audio    FanOut    f32     2 +
-     37   43 [42              ]  1  0 Audio    Sink      f32     2 delay_write
-     38   51 [                ]  0  1 Const    None      f32     1 0.0137f
-     39   52 [51 2            ]  2  1 Init     None      f32     1 *
-     40   48 [                ]  0  1 Const    None      f32     1 0.0137f
-     41   49 [48 2            ]  2  1 Init     Rate      f32     1 *
-     42   54 [49              ]  1  2 Audio    FanOut    f32     2 delay_var_read
-     43   53 [52              ]  1  0 Init     Sink      f32     1 max_delay
-     44   55 [                ]  0  1 Const    None      f32     1 0.625f
-     45   56 [54 55           ]  2  1 Audio    None      f32     2 *
-     46   44 [                ]  0  1 Const    None      f32     1 0.625f
-     47   45 [44 42           ]  2  1 Audio    None      f32     2 *
-     48   46 [39 45           ]  2  1 Audio    None      f32     2 -
-     49   57 [56 46           ]  2  2 Audio    FanOut    f32     2 +
-     50   58 [57              ]  1  0 Audio    Sink      f32     2 delay_write
-     51    1 [                ]  0  1 Block    Input     f32     1 control(mix)
-     52   59 [                ]  0  1 Const    None      f32     1 0.625f
-     53   60 [59 57           ]  2  1 Audio    None      f32     2 *
-     54   61 [54 60           ]  2  1 Audio    None      f32     2 -
-     55   62 [61 0            ]  2  1 Audio    None      f32     2 -
-     56   63 [1 62            ]  2  1 Audio    None      f32     2 *
-     57   64 [0 63            ]  2  1 Audio    None      f32     2 +
-     58   65 [64              ]  1  0 Audio    Sink      f32     2 outlet
+      0    2 [                ]  0  1 Const    None      f32     1 0.0047f
+      1    9 [                ]  0  4 Init     FanOut    f32     1 fs
+      2   10 [2 9             ]  2  2 Init     Rate      f32     1 *
+      3   14 [10              ]  1  2 Audio    FanOut    f32     2 delay_var_read
+      4   13 [10              ]  1  0 Init     Sink      f32     1 max_delay
+      5    8 [                ]  0  6 Const    None      f32     1 0.625f
+      6   15 [14 8            ]  2  1 Audio    None      f32     2 *
+      7    0 [                ]  0  3 Audio    Input     f32     2 inlet(in)
+      8   16 [15 0            ]  2  2 Audio    FanOut    f32     2 +
+      9   17 [16              ]  1  0 Audio    Sink      f32     2 delay_write
+     10   20 [                ]  0  1 Const    None      f32     1 0.0071f
+     11   28 [20 9            ]  2  2 Init     Rate      f32     1 *
+     12   32 [28              ]  1  2 Audio    FanOut    f32     2 delay_var_read
+     13   31 [28              ]  1  0 Init     Sink      f32     1 max_delay
+     14   33 [32 8            ]  2  1 Audio    None      f32     2 *
+     15   18 [8 16            ]  2  1 Audio    None      f32     2 *
+     16   19 [14 18           ]  2  1 Audio    None      f32     2 -
+     17   34 [33 19           ]  2  2 Audio    FanOut    f32     2 +
+     18   35 [34              ]  1  0 Audio    Sink      f32     2 delay_write
+     19   38 [                ]  0  1 Const    None      f32     1 0.0103f
+     20   46 [38 9            ]  2  2 Init     Rate      f32     1 *
+     21   50 [46              ]  1  2 Audio    FanOut    f32     2 delay_var_read
+     22   49 [46              ]  1  0 Init     Sink      f32     1 max_delay
+     23   44 [                ]  0  2 Const    None      f32     1 0.625f
+     24   51 [50 44           ]  2  1 Audio    None      f32     2 *
+     25   36 [8 34            ]  2  1 Audio    None      f32     2 *
+     26   37 [32 36           ]  2  1 Audio    None      f32     2 -
+     27   52 [51 37           ]  2  2 Audio    FanOut    f32     2 +
+     28   53 [52              ]  1  0 Audio    Sink      f32     2 delay_write
+     29   56 [                ]  0  1 Const    None      f32     1 0.0137f
+     30   64 [56 9            ]  2  2 Init     Rate      f32     1 *
+     31   68 [64              ]  1  2 Audio    FanOut    f32     2 delay_var_read
+     32   67 [64              ]  1  0 Init     Sink      f32     1 max_delay
+     33   69 [68 8            ]  2  1 Audio    None      f32     2 *
+     34   54 [44 52           ]  2  1 Audio    None      f32     2 *
+     35   55 [50 54           ]  2  1 Audio    None      f32     2 -
+     36   70 [69 55           ]  2  2 Audio    FanOut    f32     2 +
+     37   71 [70              ]  1  0 Audio    Sink      f32     2 delay_write
+     38    1 [                ]  0  1 Block    Input     f32     1 control(mix)
+     39   72 [8 70            ]  2  1 Audio    None      f32     2 *
+     40   73 [68 72           ]  2  1 Audio    None      f32     2 -
+     41   74 [73 0            ]  2  1 Audio    None      f32     2 -
+     42   75 [1 74            ]  2  1 Audio    None      f32     2 *
+     43   76 [0 75            ]  2  1 Audio    None      f32     2 +
+     44   77 [76              ]  1  0 Audio    Sink      f32     2 outlet
 -- TREES
     TREE 1    [] Init   FanOut    f32     1
-      0    2 [                ]  0  8 Init     FanOut    f32     1 fs
+      0    9 [                ]  0  4 Init     FanOut    f32     1 fs
     TREE 2    [1] Init   Rate      f32     1
-      0    3 [                ]  0  1 Const    None      f32     1 0.0047f
-      1    4 [3 2             ]  2  1 Init     Rate      f32     1 *
+      0    2 [                ]  0  1 Const    None      f32     1 0.0047f
+      1   10 [2 9             ]  2  2 Init     Rate      f32     1 *
     TREE 3    [2] Audio  FanOut    f32     2
-      0    9 [4               ]  1  2 Audio    FanOut    f32     2 delay_var_read
-    TREE 4    [1] Init   Sink      f32     1
-      0    6 [                ]  0  1 Const    None      f32     1 0.0047f
-      1    7 [6 2             ]  2  1 Init     None      f32     1 *
-      2    8 [7               ]  1  0 Init     Sink      f32     1 max_delay
+      0   14 [10              ]  1  2 Audio    FanOut    f32     2 delay_var_read
+    TREE 4    [2] Init   Sink      f32     1
+      0   13 [10              ]  1  0 Init     Sink      f32     1 max_delay
     TREE 5    [] Audio  Input     f32     2
       0    0 [                ]  0  3 Audio    Input     f32     2 inlet(in)
     TREE 6    [3 5] Audio  FanOut    f32     2
-      0   10 [                ]  0  1 Const    None      f32     1 0.625f
-      1   11 [9 10            ]  2  1 Audio    None      f32     2 *
-      2   12 [11 0            ]  2  2 Audio    FanOut    f32     2 +
+      0    8 [                ]  0  6 Const    None      f32     1 0.625f
+      1   15 [14 8            ]  2  1 Audio    None      f32     2 *
+      2   16 [15 0            ]  2  2 Audio    FanOut    f32     2 +
     TREE 7    [6] Audio  Sink      f32     2
-      0   13 [12              ]  1  0 Audio    Sink      f32     2 delay_write
+      0   17 [16              ]  1  0 Audio    Sink      f32     2 delay_write
     TREE 8    [1] Init   Rate      f32     1
-      0   18 [                ]  0  1 Const    None      f32     1 0.0071f
-      1   19 [18 2            ]  2  1 Init     Rate      f32     1 *
+      0   20 [                ]  0  1 Const    None      f32     1 0.0071f
+      1   28 [20 9            ]  2  2 Init     Rate      f32     1 *
     TREE 9    [8] Audio  FanOut    f32     2
-      0   24 [19              ]  1  2 Audio    FanOut    f32     2 delay_var_read
-    TREE 10   [1] Init   Sink      f32     1
-      0   21 [                ]  0  1 Const    None      f32     1 0.0071f
-      1   22 [21 2            ]  2  1 Init     None      f32     1 *
-      2   23 [22              ]  1  0 Init     Sink      f32     1 max_delay
+      0   32 [28              ]  1  2 Audio    FanOut    f32     2 delay_var_read
+    TREE 10   [8] Init   Sink      f32     1
+      0   31 [28              ]  1  0 Init     Sink      f32     1 max_delay
     TREE 11   [9 3 6] Audio  FanOut    f32     2
-      0   25 [                ]  0  1 Const    None      f32     1 0.625f
-      1   26 [24 25           ]  2  1 Audio    None      f32     2 *
-      2   14 [                ]  0  1 Const    None      f32     1 0.625f
-      3   15 [14 12           ]  2  1 Audio    None      f32     2 *
-      4   16 [9 15            ]  2  1 Audio    None      f32     2 -
-      5   27 [26 16           ]  2  2 Audio    FanOut    f32     2 +
+      0    8 [                ]  0  6 Const    None      f32     1 0.625f
+      1   33 [32 8            ]  2  1 Audio    None      f32     2 *
+      2   18 [8 16            ]  2  1 Audio    None      f32     2 *
+      3   19 [14 18           ]  2  1 Audio    None      f32     2 -
+      4   34 [33 19           ]  2  2 Audio    FanOut    f32     2 +
     TREE 12   [11] Audio  Sink      f32     2
-      0   28 [27              ]  1  0 Audio    Sink      f32     2 delay_write
+      0   35 [34              ]  1  0 Audio    Sink      f32     2 delay_write
     TREE 13   [1] Init   Rate      f32     1
-      0   33 [                ]  0  1 Const    None      f32     1 0.0103f
-      1   34 [33 2            ]  2  1 Init     Rate      f32     1 *
+      0   38 [                ]  0  1 Const    None      f32     1 0.0103f
+      1   46 [38 9            ]  2  2 Init     Rate      f32     1 *
     TREE 14   [13] Audio  FanOut    f32     2
-      0   39 [34              ]  1  2 Audio    FanOut    f32     2 delay_var_read
-    TREE 15   [1] Init   Sink      f32     1
-      0   36 [                ]  0  1 Const    None      f32     1 0.0103f
-      1   37 [36 2            ]  2  1 Init     None      f32     1 *
-      2   38 [37              ]  1  0 Init     Sink      f32     1 max_delay
+      0   50 [46              ]  1  2 Audio    FanOut    f32     2 delay_var_read
+    TREE 15   [13] Init   Sink      f32     1
+      0   49 [46              ]  1  0 Init     Sink      f32     1 max_delay
     TREE 16   [14 9 11] Audio  FanOut    f32     2
-      0   40 [                ]  0  1 Const    None      f32     1 0.625f
-      1   41 [39 40           ]  2  1 Audio    None      f32     2 *
-      2   29 [                ]  0  1 Const    None      f32     1 0.625f
-      3   30 [29 27           ]  2  1 Audio    None      f32     2 *
-      4   31 [24 30           ]  2  1 Audio    None      f32     2 -
-      5   42 [41 31           ]  2  2 Audio    FanOut    f32     2 +
+      0   44 [                ]  0  2 Const    None      f32     1 0.625f
+      1   51 [50 44           ]  2  1 Audio    None      f32     2 *
+      2    8 [                ]  0  6 Const    None      f32     1 0.625f
+      3   36 [8 34            ]  2  1 Audio    None      f32     2 *
+      4   37 [32 36           ]  2  1 Audio    None      f32     2 -
+      5   52 [51 37           ]  2  2 Audio    FanOut    f32     2 +
     TREE 17   [16] Audio  Sink      f32     2
-      0   43 [42              ]  1  0 Audio    Sink      f32     2 delay_write
+      0   53 [52              ]  1  0 Audio    Sink      f32     2 delay_write
     TREE 18   [1] Init   Rate      f32     1
-      0   48 [                ]  0  1 Const    None      f32     1 0.0137f
-      1   49 [48 2            ]  2  1 Init     Rate      f32     1 *
+      0   56 [                ]  0  1 Const    None      f32     1 0.0137f
+      1   64 [56 9            ]  2  2 Init     Rate      f32     1 *
     TREE 19   [18] Audio  FanOut    f32     2
-      0   54 [49              ]  1  2 Audio    FanOut    f32     2 delay_var_read
-    TREE 20   [1] Init   Sink      f32     1
-      0   51 [                ]  0  1 Const    None      f32     1 0.0137f
-      1   52 [51 2            ]  2  1 Init     None      f32     1 *
-      2   53 [52              ]  1  0 Init     Sink      f32     1 max_delay
+      0   68 [64              ]  1  2 Audio    FanOut    f32     2 delay_var_read
+    TREE 20   [18] Init   Sink      f32     1
+      0   67 [64              ]  1  0 Init     Sink      f32     1 max_delay
     TREE 21   [19 14 16] Audio  FanOut    f32     2
-      0   55 [                ]  0  1 Const    None      f32     1 0.625f
-      1   56 [54 55           ]  2  1 Audio    None      f32     2 *
-      2   44 [                ]  0  1 Const    None      f32     1 0.625f
-      3   45 [44 42           ]  2  1 Audio    None      f32     2 *
-      4   46 [39 45           ]  2  1 Audio    None      f32     2 -
-      5   57 [56 46           ]  2  2 Audio    FanOut    f32     2 +
+      0    8 [                ]  0  6 Const    None      f32     1 0.625f
+      1   69 [68 8            ]  2  1 Audio    None      f32     2 *
+      2   44 [                ]  0  2 Const    None      f32     1 0.625f
+      3   54 [44 52           ]  2  1 Audio    None      f32     2 *
+      4   55 [50 54           ]  2  1 Audio    None      f32     2 -
+      5   70 [69 55           ]  2  2 Audio    FanOut    f32     2 +
     TREE 22   [21] Audio  Sink      f32     2
-      0   58 [57              ]  1  0 Audio    Sink      f32     2 delay_write
+      0   71 [70              ]  1  0 Audio    Sink      f32     2 delay_write
     TREE 23   [] Block  Input     f32     1
       0    1 [                ]  0  1 Block    Input     f32     1 control(mix)
     TREE 24   [5 23 19 21] Audio  Sink      f32     2
-      0   59 [                ]  0  1 Const    None      f32     1 0.625f
-      1   60 [59 57           ]  2  1 Audio    None      f32     2 *
-      2   61 [54 60           ]  2  1 Audio    None      f32     2 -
-      3   62 [61 0            ]  2  1 Audio    None      f32     2 -
-      4   63 [1 62            ]  2  1 Audio    None      f32     2 *
-      5   64 [0 63            ]  2  1 Audio    None      f32     2 +
-      6   65 [64              ]  1  0 Audio    Sink      f32     2 outlet
+      0    8 [                ]  0  6 Const    None      f32     1 0.625f
+      1   72 [8 70            ]  2  1 Audio    None      f32     2 *
+      2   73 [68 72           ]  2  1 Audio    None      f32     2 -
+      3   74 [73 0            ]  2  1 Audio    None      f32     2 -
+      4   75 [1 74            ]  2  1 Audio    None      f32     2 *
+      5   76 [0 75            ]  2  1 Audio    None      f32     2 +
+      6   77 [76              ]  1  0 Audio    Sink      f32     2 outlet
 -- INIT
   LOOP  0 [] Init   1
     TREE 1    [] Init   FanOut    f32     1
-      0    2 [                ]  0  8 Init     FanOut    f32     1 fs
+      0    9 [                ]  0  4 Init     FanOut    f32     1 fs
     TREE 2    [1] Init   Rate      f32     1
-      0    3 [                ]  0  1 Const    None      f32     1 0.0047f
-      1    4 [3 2             ]  2  1 Init     Rate      f32     1 *
-    TREE 4    [1] Init   Sink      f32     1
-      0    6 [                ]  0  1 Const    None      f32     1 0.0047f
-      1    7 [6 2             ]  2  1 Init     None      f32     1 *
-      2    8 [7               ]  1  0 Init     Sink      f32     1 max_delay
+      0    2 [                ]  0  1 Const    None      f32     1 0.0047f
+      1   10 [2 9             ]  2  2 Init     Rate      f32     1 *
+    TREE 4    [2] Init   Sink      f32     1
+      0   13 [10              ]  1  0 Init     Sink      f32     1 max_delay
     TREE 8    [1] Init   Rate      f32     1
-      0   18 [                ]  0  1 Const    None      f32     1 0.0071f
-      1   19 [18 2            ]  2  1 Init     Rate      f32     1 *
-    TREE 10   [1] Init   Sink      f32     1
-      0   21 [                ]  0  1 Const    None      f32     1 0.0071f
-      1   22 [21 2            ]  2  1 Init     None      f32     1 *
-      2   23 [22              ]  1  0 Init     Sink      f32     1 max_delay
+      0   20 [                ]  0  1 Const    None      f32     1 0.0071f
+      1   28 [20 9            ]  2  2 Init     Rate      f32     1 *
+    TREE 10   [8] Init   Sink      f32     1
+      0   31 [28              ]  1  0 Init     Sink      f32     1 max_delay
     TREE 13   [1] Init   Rate      f32     1
-      0   33 [                ]  0  1 Const    None      f32     1 0.0103f
-      1   34 [33 2            ]  2  1 Init     Rate      f32     1 *
-    TREE 15   [1] Init   Sink      f32     1
-      0   36 [                ]  0  1 Const    None      f32     1 0.0103f
-      1   37 [36 2            ]  2  1 Init     None      f32     1 *
-      2   38 [37              ]  1  0 Init     Sink      f32     1 max_delay
+      0   38 [                ]  0  1 Const    None      f32     1 0.0103f
+      1   46 [38 9            ]  2  2 Init     Rate      f32     1 *
+    TREE 15   [13] Init   Sink      f32     1
+      0   49 [46              ]  1  0 Init     Sink      f32     1 max_delay
     TREE 18   [1] Init   Rate      f32     1
-      0   48 [                ]  0  1 Const    None      f32     1 0.0137f
-      1   49 [48 2            ]  2  1 Init     Rate      f32     1 *
-    TREE 20   [1] Init   Sink      f32     1
-      0   51 [                ]  0  1 Const    None      f32     1 0.0137f
-      1   52 [51 2            ]  2  1 Init     None      f32     1 *
-      2   53 [52              ]  1  0 Init     Sink      f32     1 max_delay
+      0   56 [                ]  0  1 Const    None      f32     1 0.0137f
+      1   64 [56 9            ]  2  2 Init     Rate      f32     1 *
+    TREE 20   [18] Init   Sink      f32     1
+      0   67 [64              ]  1  0 Init     Sink      f32     1 max_delay
 -- RESET
 -- BLOCK
   LOOP  2 [] Block  1
@@ -6857,79 +6826,78 @@ OUT 0 out f32 2
 GRAPH 0
   LOOP  1 [0 2] Audio  2
     TREE 3    [2] Audio  FanOut    f32     2
-      0    9 [4               ]  1  2 Audio    FanOut    f32     2 delay_var_read
+      0   14 [10              ]  1  2 Audio    FanOut    f32     2 delay_var_read
     TREE 5    [] Audio  Input     f32     2
       0    0 [                ]  0  3 Audio    Input     f32     2 inlet(in)
     TREE 6    [3 5] Audio  FanOut    f32     2
-      0   10 [                ]  0  1 Const    None      f32     1 0.625f
-      1   11 [9 10            ]  2  1 Audio    None      f32     2 *
-      2   12 [11 0            ]  2  2 Audio    FanOut    f32     2 +
+      0    8 [                ]  0  6 Const    None      f32     1 0.625f
+      1   15 [14 8            ]  2  1 Audio    None      f32     2 *
+      2   16 [15 0            ]  2  2 Audio    FanOut    f32     2 +
     TREE 7    [6] Audio  Sink      f32     2
-      0   13 [12              ]  1  0 Audio    Sink      f32     2 delay_write
+      0   17 [16              ]  1  0 Audio    Sink      f32     2 delay_write
     TREE 9    [8] Audio  FanOut    f32     2
-      0   24 [19              ]  1  2 Audio    FanOut    f32     2 delay_var_read
+      0   32 [28              ]  1  2 Audio    FanOut    f32     2 delay_var_read
     TREE 11   [9 3 6] Audio  FanOut    f32     2
-      0   25 [                ]  0  1 Const    None      f32     1 0.625f
-      1   26 [24 25           ]  2  1 Audio    None      f32     2 *
-      2   14 [                ]  0  1 Const    None      f32     1 0.625f
-      3   15 [14 12           ]  2  1 Audio    None      f32     2 *
-      4   16 [9 15            ]  2  1 Audio    None      f32     2 -
-      5   27 [26 16           ]  2  2 Audio    FanOut    f32     2 +
+      0    8 [                ]  0  6 Const    None      f32     1 0.625f
+      1   33 [32 8            ]  2  1 Audio    None      f32     2 *
+      2   18 [8 16            ]  2  1 Audio    None      f32     2 *
+      3   19 [14 18           ]  2  1 Audio    None      f32     2 -
+      4   34 [33 19           ]  2  2 Audio    FanOut    f32     2 +
     TREE 12   [11] Audio  Sink      f32     2
-      0   28 [27              ]  1  0 Audio    Sink      f32     2 delay_write
+      0   35 [34              ]  1  0 Audio    Sink      f32     2 delay_write
     TREE 14   [13] Audio  FanOut    f32     2
-      0   39 [34              ]  1  2 Audio    FanOut    f32     2 delay_var_read
+      0   50 [46              ]  1  2 Audio    FanOut    f32     2 delay_var_read
     TREE 16   [14 9 11] Audio  FanOut    f32     2
-      0   40 [                ]  0  1 Const    None      f32     1 0.625f
-      1   41 [39 40           ]  2  1 Audio    None      f32     2 *
-      2   29 [                ]  0  1 Const    None      f32     1 0.625f
-      3   30 [29 27           ]  2  1 Audio    None      f32     2 *
-      4   31 [24 30           ]  2  1 Audio    None      f32     2 -
-      5   42 [41 31           ]  2  2 Audio    FanOut    f32     2 +
+      0   44 [                ]  0  2 Const    None      f32     1 0.625f
+      1   51 [50 44           ]  2  1 Audio    None      f32     2 *
+      2    8 [                ]  0  6 Const    None      f32     1 0.625f
+      3   36 [8 34            ]  2  1 Audio    None      f32     2 *
+      4   37 [32 36           ]  2  1 Audio    None      f32     2 -
+      5   52 [51 37           ]  2  2 Audio    FanOut    f32     2 +
     TREE 17   [16] Audio  Sink      f32     2
-      0   43 [42              ]  1  0 Audio    Sink      f32     2 delay_write
+      0   53 [52              ]  1  0 Audio    Sink      f32     2 delay_write
     TREE 19   [18] Audio  FanOut    f32     2
-      0   54 [49              ]  1  2 Audio    FanOut    f32     2 delay_var_read
+      0   68 [64              ]  1  2 Audio    FanOut    f32     2 delay_var_read
     TREE 21   [19 14 16] Audio  FanOut    f32     2
-      0   55 [                ]  0  1 Const    None      f32     1 0.625f
-      1   56 [54 55           ]  2  1 Audio    None      f32     2 *
-      2   44 [                ]  0  1 Const    None      f32     1 0.625f
-      3   45 [44 42           ]  2  1 Audio    None      f32     2 *
-      4   46 [39 45           ]  2  1 Audio    None      f32     2 -
-      5   57 [56 46           ]  2  2 Audio    FanOut    f32     2 +
+      0    8 [                ]  0  6 Const    None      f32     1 0.625f
+      1   69 [68 8            ]  2  1 Audio    None      f32     2 *
+      2   44 [                ]  0  2 Const    None      f32     1 0.625f
+      3   54 [44 52           ]  2  1 Audio    None      f32     2 *
+      4   55 [50 54           ]  2  1 Audio    None      f32     2 -
+      5   70 [69 55           ]  2  2 Audio    FanOut    f32     2 +
     TREE 22   [21] Audio  Sink      f32     2
-      0   58 [57              ]  1  0 Audio    Sink      f32     2 delay_write
+      0   71 [70              ]  1  0 Audio    Sink      f32     2 delay_write
     TREE 24   [5 23 19 21] Audio  Sink      f32     2
-      0   59 [                ]  0  1 Const    None      f32     1 0.625f
-      1   60 [59 57           ]  2  1 Audio    None      f32     2 *
-      2   61 [54 60           ]  2  1 Audio    None      f32     2 -
-      3   62 [61 0            ]  2  1 Audio    None      f32     2 -
-      4   63 [1 62            ]  2  1 Audio    None      f32     2 *
-      5   64 [0 63            ]  2  1 Audio    None      f32     2 +
-      6   65 [64              ]  1  0 Audio    Sink      f32     2 outlet
+      0    8 [                ]  0  6 Const    None      f32     1 0.625f
+      1   72 [8 70            ]  2  1 Audio    None      f32     2 *
+      2   73 [68 72           ]  2  1 Audio    None      f32     2 -
+      3   74 [73 0            ]  2  1 Audio    None      f32     2 -
+      4   75 [1 74            ]  2  1 Audio    None      f32     2 *
+      5   76 [0 75            ]  2  1 Audio    None      f32     2 +
+      6   77 [76              ]  1  0 Audio    Sink      f32     2 outlet
 -- PARAMETER GROUPS
 GROUP 0 sources [mix] nodes [1]
 -- CYCLES
-CYCLE 0 weight 1 recurrence nodes [9 11 12] delays [9<-12:1]
+CYCLE 0 weight 1 recurrence nodes [14 15 16] delays [14<-16:1]
   CLASS affine-block order 1 STRATEGY serial
-CYCLE 1 weight 1 recurrence nodes [24 26 27] delays [24<-27:1]
+CYCLE 1 weight 1 recurrence nodes [32 33 34] delays [32<-34:1]
   CLASS affine-block order 1 STRATEGY serial
-CYCLE 2 weight 1 recurrence nodes [39 41 42] delays [39<-42:1]
+CYCLE 2 weight 1 recurrence nodes [50 51 52] delays [50<-52:1]
   CLASS affine-block order 1 STRATEGY serial
-CYCLE 3 weight 1 recurrence nodes [54 56 57] delays [54<-57:1]
+CYCLE 3 weight 1 recurrence nodes [68 69 70] delays [68<-70:1]
   CLASS affine-block order 1 STRATEGY serial
 DELAY 0 f32 2
-     9 f32 2 delay_var_read
-    13 f32 2 delay_write
+    14 f32 2 delay_var_read
+    17 f32 2 delay_write
 DELAY 1 f32 2
-    24 f32 2 delay_var_read
-    28 f32 2 delay_write
+    32 f32 2 delay_var_read
+    35 f32 2 delay_write
 DELAY 2 f32 2
-    39 f32 2 delay_var_read
-    43 f32 2 delay_write
+    50 f32 2 delay_var_read
+    53 f32 2 delay_write
 DELAY 3 f32 2
-    54 f32 2 delay_var_read
-    58 f32 2 delay_write
+    68 f32 2 delay_var_read
+    71 f32 2 delay_write
 
 SYNTH fxReverb
 -- PORTS
@@ -6940,7 +6908,7 @@ IN 3 mix f32 1 continuous [0.0 1.0] init 0.33 lin
 OUT 0 out f32 2
 -- SORTED EXPRS
       0   17 [                ]  0  1 Const    None      f32     1 0.04f
-      1    8 [                ]  0 22 Init     Broadcast f32     1 fs
+      1    8 [                ]  0 14 Init     Broadcast f32     1 fs
       2   18 [17 8            ]  2  1 Init     None      f32     1 *
       3   19 [                ]  0  1 Const    None      f32     1 4.0f
       4   20 [18 19           ]  2  1 Init     None      f32     1 +
@@ -6996,125 +6964,94 @@ OUT 0 out f32 2
      54   75 [69 73           ]  2  1 Audio    None      f32     8 *
      55   76 [6 75            ]  2  1 Audio    None      f32     8 +
      56   77 [76              ]  1  0 Audio    Sink      f32     8 delay_write
-     57   85 [                ]  0  1 Const    None      f32     1 0.012608f
-     58   86 [85 8            ]  2  1 Init     None      f32     1 *
-     59   82 [                ]  0  1 Const    None      f32     1 0.012608f
-     60   83 [82 8            ]  2  1 Init     Rate      f32     1 *
-     61   88 [83              ]  1  2 Audio    FanOut    f32     1 delay_var_read
-     62   87 [86              ]  1  0 Init     Sink      f32     1 max_delay
-     63   89 [                ]  0  1 Const    None      f32     1 0.5f
-     64   90 [88 89           ]  2  1 Audio    None      f32     1 *
-     65   41 [22              ]  1  1 Audio    SeparateLoop f32     1 reduce(+, 1)
-     66   42 [                ]  0  1 Const    None      f32     1 0.125f
-     67   43 [41 42           ]  2  1 Audio    None      f32     1 *
-     68   91 [90 43           ]  2  2 Audio    FanOut    f32     1 +
-     69   92 [91              ]  1  0 Audio    Sink      f32     1 delay_write
-     70  100 [                ]  0  1 Const    None      f32     1 0.01f
-     71  101 [100 8           ]  2  1 Init     None      f32     1 *
-     72   97 [                ]  0  1 Const    None      f32     1 0.01f
-     73   98 [97 8            ]  2  1 Init     Rate      f32     1 *
-     74  103 [98              ]  1  2 Audio    FanOut    f32     1 delay_var_read
-     75  102 [101             ]  1  0 Init     Sink      f32     1 max_delay
-     76  104 [                ]  0  1 Const    None      f32     1 0.5f
-     77  105 [103 104         ]  2  1 Audio    None      f32     1 *
-     78   93 [                ]  0  1 Const    None      f32     1 0.5f
-     79   94 [93 91           ]  2  1 Audio    None      f32     1 *
-     80   95 [88 94           ]  2  1 Audio    None      f32     1 -
-     81  106 [105 95          ]  2  2 Audio    FanOut    f32     1 +
-     82  107 [106             ]  1  0 Audio    Sink      f32     1 delay_write
-     83  115 [                ]  0  1 Const    None      f32     1 0.007732f
-     84  116 [115 8           ]  2  1 Init     None      f32     1 *
-     85  112 [                ]  0  1 Const    None      f32     1 0.007732f
-     86  113 [112 8           ]  2  1 Init     Rate      f32     1 *
-     87  118 [113             ]  1  2 Audio    FanOut    f32     1 delay_var_read
-     88  117 [116             ]  1  0 Init     Sink      f32     1 max_delay
-     89  119 [                ]  0  1 Const    None      f32     1 0.5f
-     90  120 [118 119         ]  2  1 Audio    None      f32     1 *
-     91  108 [                ]  0  1 Const    None      f32     1 0.5f
-     92  109 [108 106         ]  2  1 Audio    None      f32     1 *
-     93  110 [103 109         ]  2  1 Audio    None      f32     1 -
-     94  121 [120 110         ]  2  2 Audio    FanOut    f32     1 +
-     95  122 [121             ]  1  0 Audio    Sink      f32     1 delay_write
-     96  130 [                ]  0  1 Const    None      f32     1 0.005102f
-     97  131 [130 8           ]  2  1 Init     None      f32     1 *
-     98  127 [                ]  0  1 Const    None      f32     1 0.005102f
-     99  128 [127 8           ]  2  1 Init     Rate      f32     1 *
-    100  133 [128             ]  1  2 Audio    FanOut    f32     1 delay_var_read
-    101  132 [131             ]  1  0 Init     Sink      f32     1 max_delay
-    102  134 [                ]  0  1 Const    None      f32     1 0.5f
-    103  135 [133 134         ]  2  1 Audio    None      f32     1 *
-    104  123 [                ]  0  1 Const    None      f32     1 0.5f
-    105  124 [123 121         ]  2  1 Audio    None      f32     1 *
-    106  125 [118 124         ]  2  1 Audio    None      f32     1 -
-    107  136 [135 125         ]  2  2 Audio    FanOut    f32     1 +
-    108  137 [136             ]  1  0 Audio    Sink      f32     1 delay_write
-    109  145 [                ]  0  1 Const    None      f32     1 0.013129f
-    110  146 [145 8           ]  2  1 Init     None      f32     1 *
-    111  142 [                ]  0  1 Const    None      f32     1 0.013129f
-    112  143 [142 8           ]  2  1 Init     Rate      f32     1 *
-    113  148 [143             ]  1  2 Audio    FanOut    f32     1 delay_var_read
-    114  147 [146             ]  1  0 Init     Sink      f32     1 max_delay
-    115  149 [                ]  0  1 Const    None      f32     1 0.5f
-    116  150 [148 149         ]  2  1 Audio    None      f32     1 *
-    117   78 [59              ]  1  1 Audio    SeparateLoop f32     1 reduce(+, 1)
-    118   79 [                ]  0  1 Const    None      f32     1 0.125f
-    119   80 [78 79           ]  2  1 Audio    None      f32     1 *
-    120  151 [150 80          ]  2  2 Audio    FanOut    f32     1 +
-    121  152 [151             ]  1  0 Audio    Sink      f32     1 delay_write
-    122  160 [                ]  0  1 Const    None      f32     1 0.010522f
-    123  161 [160 8           ]  2  1 Init     None      f32     1 *
-    124  157 [                ]  0  1 Const    None      f32     1 0.010522f
-    125  158 [157 8           ]  2  1 Init     Rate      f32     1 *
-    126  163 [158             ]  1  2 Audio    FanOut    f32     1 delay_var_read
-    127  162 [161             ]  1  0 Init     Sink      f32     1 max_delay
-    128  164 [                ]  0  1 Const    None      f32     1 0.5f
-    129  165 [163 164         ]  2  1 Audio    None      f32     1 *
-    130  153 [                ]  0  1 Const    None      f32     1 0.5f
-    131  154 [153 151         ]  2  1 Audio    None      f32     1 *
-    132  155 [148 154         ]  2  1 Audio    None      f32     1 -
-    133  166 [165 155         ]  2  2 Audio    FanOut    f32     1 +
-    134  167 [166             ]  1  0 Audio    Sink      f32     1 delay_write
-    135  175 [                ]  0  1 Const    None      f32     1 0.008254f
-    136  176 [175 8           ]  2  1 Init     None      f32     1 *
-    137  172 [                ]  0  1 Const    None      f32     1 0.008254f
-    138  173 [172 8           ]  2  1 Init     Rate      f32     1 *
-    139  178 [173             ]  1  2 Audio    FanOut    f32     1 delay_var_read
-    140  177 [176             ]  1  0 Init     Sink      f32     1 max_delay
-    141  179 [                ]  0  1 Const    None      f32     1 0.5f
-    142  180 [178 179         ]  2  1 Audio    None      f32     1 *
-    143  168 [                ]  0  1 Const    None      f32     1 0.5f
-    144  169 [168 166         ]  2  1 Audio    None      f32     1 *
-    145  170 [163 169         ]  2  1 Audio    None      f32     1 -
-    146  181 [180 170         ]  2  2 Audio    FanOut    f32     1 +
-    147  182 [181             ]  1  0 Audio    Sink      f32     1 delay_write
-    148  190 [                ]  0  1 Const    None      f32     1 0.005624f
-    149  191 [190 8           ]  2  1 Init     None      f32     1 *
-    150  187 [                ]  0  1 Const    None      f32     1 0.005624f
-    151  188 [187 8           ]  2  1 Init     Rate      f32     1 *
-    152  193 [188             ]  1  2 Audio    FanOut    f32     1 delay_var_read
-    153  192 [191             ]  1  0 Init     Sink      f32     1 max_delay
-    154  194 [                ]  0  1 Const    None      f32     1 0.5f
-    155  195 [193 194         ]  2  1 Audio    None      f32     1 *
-    156  183 [                ]  0  1 Const    None      f32     1 0.5f
-    157  184 [183 181         ]  2  1 Audio    None      f32     1 *
-    158  185 [178 184         ]  2  1 Audio    None      f32     1 -
-    159  196 [195 185         ]  2  2 Audio    FanOut    f32     1 +
-    160  197 [196             ]  1  0 Audio    Sink      f32     1 delay_write
-    161    3 [                ]  0  1 Block    Input     f32     1 control(mix)
-    162  138 [                ]  0  1 Const    None      f32     1 0.5f
-    163  139 [138 136         ]  2  1 Audio    None      f32     1 *
-    164  140 [133 139         ]  2  1 Audio    Temp      f32     1 -
-    165  198 [                ]  0  1 Const    None      f32     1 0.5f
-    166  199 [198 196         ]  2  1 Audio    None      f32     1 *
-    167  200 [193 199         ]  2  1 Audio    Temp      f32     1 -
-    168  201 [140 200         ]  2  1 Audio    SeparateLoop f32     2 vec_join
-    169  202 [201 0           ]  2  1 Audio    None      f32     2 -
-    170  203 [3 202           ]  2  1 Audio    None      f32     2 *
-    171  204 [0 203           ]  2  1 Audio    None      f32     2 +
-    172  205 [204             ]  1  0 Audio    Sink      f32     2 outlet
+     57   81 [                ]  0  1 Const    None      f32     1 0.012608f
+     58   89 [81 8            ]  2  2 Init     Rate      f32     1 *
+     59   93 [89              ]  1  2 Audio    FanOut    f32     1 delay_var_read
+     60   92 [89              ]  1  0 Init     Sink      f32     1 max_delay
+     61   87 [                ]  0 16 Const    None      f32     1 0.5f
+     62   94 [93 87           ]  2  1 Audio    None      f32     1 *
+     63   41 [22              ]  1  1 Audio    SeparateLoop f32     1 reduce(+, 1)
+     64   42 [                ]  0  1 Const    None      f32     1 0.125f
+     65   43 [41 42           ]  2  1 Audio    None      f32     1 *
+     66   95 [94 43           ]  2  2 Audio    FanOut    f32     1 +
+     67   96 [95              ]  1  0 Audio    Sink      f32     1 delay_write
+     68   99 [                ]  0  1 Const    None      f32     1 0.01f
+     69  107 [99 8            ]  2  2 Init     Rate      f32     1 *
+     70  111 [107             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+     71  110 [107             ]  1  0 Init     Sink      f32     1 max_delay
+     72  112 [111 87          ]  2  1 Audio    None      f32     1 *
+     73   97 [87 95           ]  2  1 Audio    None      f32     1 *
+     74   98 [93 97           ]  2  1 Audio    None      f32     1 -
+     75  113 [112 98          ]  2  2 Audio    FanOut    f32     1 +
+     76  114 [113             ]  1  0 Audio    Sink      f32     1 delay_write
+     77  117 [                ]  0  1 Const    None      f32     1 0.007732f
+     78  125 [117 8           ]  2  2 Init     Rate      f32     1 *
+     79  129 [125             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+     80  128 [125             ]  1  0 Init     Sink      f32     1 max_delay
+     81  130 [129 87          ]  2  1 Audio    None      f32     1 *
+     82  115 [87 113          ]  2  1 Audio    None      f32     1 *
+     83  116 [111 115         ]  2  1 Audio    None      f32     1 -
+     84  131 [130 116         ]  2  2 Audio    FanOut    f32     1 +
+     85  132 [131             ]  1  0 Audio    Sink      f32     1 delay_write
+     86  135 [                ]  0  1 Const    None      f32     1 0.005102f
+     87  143 [135 8           ]  2  2 Init     Rate      f32     1 *
+     88  147 [143             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+     89  146 [143             ]  1  0 Init     Sink      f32     1 max_delay
+     90  148 [147 87          ]  2  1 Audio    None      f32     1 *
+     91  133 [87 131          ]  2  1 Audio    None      f32     1 *
+     92  134 [129 133         ]  2  1 Audio    None      f32     1 -
+     93  149 [148 134         ]  2  2 Audio    FanOut    f32     1 +
+     94  150 [149             ]  1  0 Audio    Sink      f32     1 delay_write
+     95  153 [                ]  0  1 Const    None      f32     1 0.013129f
+     96  161 [153 8           ]  2  2 Init     Rate      f32     1 *
+     97  165 [161             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+     98  164 [161             ]  1  0 Init     Sink      f32     1 max_delay
+     99  166 [165 87          ]  2  1 Audio    None      f32     1 *
+    100   78 [59              ]  1  1 Audio    SeparateLoop f32     1 reduce(+, 1)
+    101   79 [                ]  0  1 Const    None      f32     1 0.125f
+    102   80 [78 79           ]  2  1 Audio    None      f32     1 *
+    103  167 [166 80          ]  2  2 Audio    FanOut    f32     1 +
+    104  168 [167             ]  1  0 Audio    Sink      f32     1 delay_write
+    105  171 [                ]  0  1 Const    None      f32     1 0.010522f
+    106  179 [171 8           ]  2  2 Init     Rate      f32     1 *
+    107  183 [179             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+    108  182 [179             ]  1  0 Init     Sink      f32     1 max_delay
+    109  184 [183 87          ]  2  1 Audio    None      f32     1 *
+    110  169 [87 167          ]  2  1 Audio    None      f32     1 *
+    111  170 [165 169         ]  2  1 Audio    None      f32     1 -
+    112  185 [184 170         ]  2  2 Audio    FanOut    f32     1 +
+    113  186 [185             ]  1  0 Audio    Sink      f32     1 delay_write
+    114  189 [                ]  0  1 Const    None      f32     1 0.008254f
+    115  197 [189 8           ]  2  2 Init     Rate      f32     1 *
+    116  201 [197             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+    117  200 [197             ]  1  0 Init     Sink      f32     1 max_delay
+    118  202 [201 87          ]  2  1 Audio    None      f32     1 *
+    119  187 [87 185          ]  2  1 Audio    None      f32     1 *
+    120  188 [183 187         ]  2  1 Audio    None      f32     1 -
+    121  203 [202 188         ]  2  2 Audio    FanOut    f32     1 +
+    122  204 [203             ]  1  0 Audio    Sink      f32     1 delay_write
+    123  207 [                ]  0  1 Const    None      f32     1 0.005624f
+    124  215 [207 8           ]  2  2 Init     Rate      f32     1 *
+    125  219 [215             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+    126  218 [215             ]  1  0 Init     Sink      f32     1 max_delay
+    127  220 [219 87          ]  2  1 Audio    None      f32     1 *
+    128  205 [87 203          ]  2  1 Audio    None      f32     1 *
+    129  206 [201 205         ]  2  1 Audio    None      f32     1 -
+    130  221 [220 206         ]  2  2 Audio    FanOut    f32     1 +
+    131  222 [221             ]  1  0 Audio    Sink      f32     1 delay_write
+    132    3 [                ]  0  1 Block    Input     f32     1 control(mix)
+    133  151 [87 149          ]  2  1 Audio    None      f32     1 *
+    134  152 [147 151         ]  2  1 Audio    Temp      f32     1 -
+    135  223 [87 221          ]  2  1 Audio    None      f32     1 *
+    136  224 [219 223         ]  2  1 Audio    Temp      f32     1 -
+    137  225 [152 224         ]  2  1 Audio    SeparateLoop f32     2 vec_join
+    138  226 [225 0           ]  2  1 Audio    None      f32     2 -
+    139  227 [3 226           ]  2  1 Audio    None      f32     2 *
+    140  228 [0 227           ]  2  1 Audio    None      f32     2 +
+    141  229 [228             ]  1  0 Audio    Sink      f32     2 outlet
 -- TREES
     TREE 1    [] Init   Broadcast f32     1
-      0    8 [                ]  0 22 Init     Broadcast f32     1 fs
+      0    8 [                ]  0 14 Init     Broadcast f32     1 fs
     TREE 2    [1] Init   Broadcast f32     1
       0   11 [                ]  0  1 Const    None      f32     1 0.04f
       1   12 [11 8            ]  2  1 Init     Broadcast f32     1 *
@@ -7193,172 +7130,150 @@ OUT 0 out f32 2
       1   76 [6 75            ]  2  1 Audio    None      f32     8 +
       2   77 [76              ]  1  0 Audio    Sink      f32     8 delay_write
     TREE 23   [1] Init   Rate      f32     1
-      0   82 [                ]  0  1 Const    None      f32     1 0.012608f
-      1   83 [82 8            ]  2  1 Init     Rate      f32     1 *
+      0   81 [                ]  0  1 Const    None      f32     1 0.012608f
+      1   89 [81 8            ]  2  2 Init     Rate      f32     1 *
     TREE 24   [23] Audio  FanOut    f32     1
-      0   88 [83              ]  1  2 Audio    FanOut    f32     1 delay_var_read
-    TREE 25   [1] Init   Sink      f32     1
-      0   85 [                ]  0  1 Const    None      f32     1 0.012608f
-      1   86 [85 8            ]  2  1 Init     None      f32     1 *
-      2   87 [86              ]  1  0 Init     Sink      f32     1 max_delay
+      0   93 [89              ]  1  2 Audio    FanOut    f32     1 delay_var_read
+    TREE 25   [23] Init   Sink      f32     1
+      0   92 [89              ]  1  0 Init     Sink      f32     1 max_delay
     TREE 26   [4*] Audio  SeparateLoop f32     1
       0   41 [22              ]  1  1 Audio    SeparateLoop f32     1 reduce(+, 1)
     TREE 27   [24 26] Audio  FanOut    f32     1
-      0   89 [                ]  0  1 Const    None      f32     1 0.5f
-      1   90 [88 89           ]  2  1 Audio    None      f32     1 *
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1   94 [93 87           ]  2  1 Audio    None      f32     1 *
       2   42 [                ]  0  1 Const    None      f32     1 0.125f
       3   43 [41 42           ]  2  1 Audio    None      f32     1 *
-      4   91 [90 43           ]  2  2 Audio    FanOut    f32     1 +
+      4   95 [94 43           ]  2  2 Audio    FanOut    f32     1 +
     TREE 28   [27] Audio  Sink      f32     1
-      0   92 [91              ]  1  0 Audio    Sink      f32     1 delay_write
+      0   96 [95              ]  1  0 Audio    Sink      f32     1 delay_write
     TREE 29   [1] Init   Rate      f32     1
-      0   97 [                ]  0  1 Const    None      f32     1 0.01f
-      1   98 [97 8            ]  2  1 Init     Rate      f32     1 *
+      0   99 [                ]  0  1 Const    None      f32     1 0.01f
+      1  107 [99 8            ]  2  2 Init     Rate      f32     1 *
     TREE 30   [29] Audio  FanOut    f32     1
-      0  103 [98              ]  1  2 Audio    FanOut    f32     1 delay_var_read
-    TREE 31   [1] Init   Sink      f32     1
-      0  100 [                ]  0  1 Const    None      f32     1 0.01f
-      1  101 [100 8           ]  2  1 Init     None      f32     1 *
-      2  102 [101             ]  1  0 Init     Sink      f32     1 max_delay
+      0  111 [107             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+    TREE 31   [29] Init   Sink      f32     1
+      0  110 [107             ]  1  0 Init     Sink      f32     1 max_delay
     TREE 32   [30 24 27] Audio  FanOut    f32     1
-      0  104 [                ]  0  1 Const    None      f32     1 0.5f
-      1  105 [103 104         ]  2  1 Audio    None      f32     1 *
-      2   93 [                ]  0  1 Const    None      f32     1 0.5f
-      3   94 [93 91           ]  2  1 Audio    None      f32     1 *
-      4   95 [88 94           ]  2  1 Audio    None      f32     1 -
-      5  106 [105 95          ]  2  2 Audio    FanOut    f32     1 +
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  112 [111 87          ]  2  1 Audio    None      f32     1 *
+      2   97 [87 95           ]  2  1 Audio    None      f32     1 *
+      3   98 [93 97           ]  2  1 Audio    None      f32     1 -
+      4  113 [112 98          ]  2  2 Audio    FanOut    f32     1 +
     TREE 33   [32] Audio  Sink      f32     1
-      0  107 [106             ]  1  0 Audio    Sink      f32     1 delay_write
+      0  114 [113             ]  1  0 Audio    Sink      f32     1 delay_write
     TREE 34   [1] Init   Rate      f32     1
-      0  112 [                ]  0  1 Const    None      f32     1 0.007732f
-      1  113 [112 8           ]  2  1 Init     Rate      f32     1 *
+      0  117 [                ]  0  1 Const    None      f32     1 0.007732f
+      1  125 [117 8           ]  2  2 Init     Rate      f32     1 *
     TREE 35   [34] Audio  FanOut    f32     1
-      0  118 [113             ]  1  2 Audio    FanOut    f32     1 delay_var_read
-    TREE 36   [1] Init   Sink      f32     1
-      0  115 [                ]  0  1 Const    None      f32     1 0.007732f
-      1  116 [115 8           ]  2  1 Init     None      f32     1 *
-      2  117 [116             ]  1  0 Init     Sink      f32     1 max_delay
+      0  129 [125             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+    TREE 36   [34] Init   Sink      f32     1
+      0  128 [125             ]  1  0 Init     Sink      f32     1 max_delay
     TREE 37   [35 30 32] Audio  FanOut    f32     1
-      0  119 [                ]  0  1 Const    None      f32     1 0.5f
-      1  120 [118 119         ]  2  1 Audio    None      f32     1 *
-      2  108 [                ]  0  1 Const    None      f32     1 0.5f
-      3  109 [108 106         ]  2  1 Audio    None      f32     1 *
-      4  110 [103 109         ]  2  1 Audio    None      f32     1 -
-      5  121 [120 110         ]  2  2 Audio    FanOut    f32     1 +
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  130 [129 87          ]  2  1 Audio    None      f32     1 *
+      2  115 [87 113          ]  2  1 Audio    None      f32     1 *
+      3  116 [111 115         ]  2  1 Audio    None      f32     1 -
+      4  131 [130 116         ]  2  2 Audio    FanOut    f32     1 +
     TREE 38   [37] Audio  Sink      f32     1
-      0  122 [121             ]  1  0 Audio    Sink      f32     1 delay_write
+      0  132 [131             ]  1  0 Audio    Sink      f32     1 delay_write
     TREE 39   [1] Init   Rate      f32     1
-      0  127 [                ]  0  1 Const    None      f32     1 0.005102f
-      1  128 [127 8           ]  2  1 Init     Rate      f32     1 *
+      0  135 [                ]  0  1 Const    None      f32     1 0.005102f
+      1  143 [135 8           ]  2  2 Init     Rate      f32     1 *
     TREE 40   [39] Audio  FanOut    f32     1
-      0  133 [128             ]  1  2 Audio    FanOut    f32     1 delay_var_read
-    TREE 41   [1] Init   Sink      f32     1
-      0  130 [                ]  0  1 Const    None      f32     1 0.005102f
-      1  131 [130 8           ]  2  1 Init     None      f32     1 *
-      2  132 [131             ]  1  0 Init     Sink      f32     1 max_delay
+      0  147 [143             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+    TREE 41   [39] Init   Sink      f32     1
+      0  146 [143             ]  1  0 Init     Sink      f32     1 max_delay
     TREE 42   [40 35 37] Audio  FanOut    f32     1
-      0  134 [                ]  0  1 Const    None      f32     1 0.5f
-      1  135 [133 134         ]  2  1 Audio    None      f32     1 *
-      2  123 [                ]  0  1 Const    None      f32     1 0.5f
-      3  124 [123 121         ]  2  1 Audio    None      f32     1 *
-      4  125 [118 124         ]  2  1 Audio    None      f32     1 -
-      5  136 [135 125         ]  2  2 Audio    FanOut    f32     1 +
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  148 [147 87          ]  2  1 Audio    None      f32     1 *
+      2  133 [87 131          ]  2  1 Audio    None      f32     1 *
+      3  134 [129 133         ]  2  1 Audio    None      f32     1 -
+      4  149 [148 134         ]  2  2 Audio    FanOut    f32     1 +
     TREE 43   [42] Audio  Sink      f32     1
-      0  137 [136             ]  1  0 Audio    Sink      f32     1 delay_write
+      0  150 [149             ]  1  0 Audio    Sink      f32     1 delay_write
     TREE 44   [1] Init   Rate      f32     1
-      0  142 [                ]  0  1 Const    None      f32     1 0.013129f
-      1  143 [142 8           ]  2  1 Init     Rate      f32     1 *
+      0  153 [                ]  0  1 Const    None      f32     1 0.013129f
+      1  161 [153 8           ]  2  2 Init     Rate      f32     1 *
     TREE 45   [44] Audio  FanOut    f32     1
-      0  148 [143             ]  1  2 Audio    FanOut    f32     1 delay_var_read
-    TREE 46   [1] Init   Sink      f32     1
-      0  145 [                ]  0  1 Const    None      f32     1 0.013129f
-      1  146 [145 8           ]  2  1 Init     None      f32     1 *
-      2  147 [146             ]  1  0 Init     Sink      f32     1 max_delay
+      0  165 [161             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+    TREE 46   [44] Init   Sink      f32     1
+      0  164 [161             ]  1  0 Init     Sink      f32     1 max_delay
     TREE 47   [17*] Audio  SeparateLoop f32     1
       0   78 [59              ]  1  1 Audio    SeparateLoop f32     1 reduce(+, 1)
     TREE 48   [45 47] Audio  FanOut    f32     1
-      0  149 [                ]  0  1 Const    None      f32     1 0.5f
-      1  150 [148 149         ]  2  1 Audio    None      f32     1 *
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  166 [165 87          ]  2  1 Audio    None      f32     1 *
       2   79 [                ]  0  1 Const    None      f32     1 0.125f
       3   80 [78 79           ]  2  1 Audio    None      f32     1 *
-      4  151 [150 80          ]  2  2 Audio    FanOut    f32     1 +
+      4  167 [166 80          ]  2  2 Audio    FanOut    f32     1 +
     TREE 49   [48] Audio  Sink      f32     1
-      0  152 [151             ]  1  0 Audio    Sink      f32     1 delay_write
+      0  168 [167             ]  1  0 Audio    Sink      f32     1 delay_write
     TREE 50   [1] Init   Rate      f32     1
-      0  157 [                ]  0  1 Const    None      f32     1 0.010522f
-      1  158 [157 8           ]  2  1 Init     Rate      f32     1 *
+      0  171 [                ]  0  1 Const    None      f32     1 0.010522f
+      1  179 [171 8           ]  2  2 Init     Rate      f32     1 *
     TREE 51   [50] Audio  FanOut    f32     1
-      0  163 [158             ]  1  2 Audio    FanOut    f32     1 delay_var_read
-    TREE 52   [1] Init   Sink      f32     1
-      0  160 [                ]  0  1 Const    None      f32     1 0.010522f
-      1  161 [160 8           ]  2  1 Init     None      f32     1 *
-      2  162 [161             ]  1  0 Init     Sink      f32     1 max_delay
+      0  183 [179             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+    TREE 52   [50] Init   Sink      f32     1
+      0  182 [179             ]  1  0 Init     Sink      f32     1 max_delay
     TREE 53   [51 45 48] Audio  FanOut    f32     1
-      0  164 [                ]  0  1 Const    None      f32     1 0.5f
-      1  165 [163 164         ]  2  1 Audio    None      f32     1 *
-      2  153 [                ]  0  1 Const    None      f32     1 0.5f
-      3  154 [153 151         ]  2  1 Audio    None      f32     1 *
-      4  155 [148 154         ]  2  1 Audio    None      f32     1 -
-      5  166 [165 155         ]  2  2 Audio    FanOut    f32     1 +
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  184 [183 87          ]  2  1 Audio    None      f32     1 *
+      2  169 [87 167          ]  2  1 Audio    None      f32     1 *
+      3  170 [165 169         ]  2  1 Audio    None      f32     1 -
+      4  185 [184 170         ]  2  2 Audio    FanOut    f32     1 +
     TREE 54   [53] Audio  Sink      f32     1
-      0  167 [166             ]  1  0 Audio    Sink      f32     1 delay_write
+      0  186 [185             ]  1  0 Audio    Sink      f32     1 delay_write
     TREE 55   [1] Init   Rate      f32     1
-      0  172 [                ]  0  1 Const    None      f32     1 0.008254f
-      1  173 [172 8           ]  2  1 Init     Rate      f32     1 *
+      0  189 [                ]  0  1 Const    None      f32     1 0.008254f
+      1  197 [189 8           ]  2  2 Init     Rate      f32     1 *
     TREE 56   [55] Audio  FanOut    f32     1
-      0  178 [173             ]  1  2 Audio    FanOut    f32     1 delay_var_read
-    TREE 57   [1] Init   Sink      f32     1
-      0  175 [                ]  0  1 Const    None      f32     1 0.008254f
-      1  176 [175 8           ]  2  1 Init     None      f32     1 *
-      2  177 [176             ]  1  0 Init     Sink      f32     1 max_delay
+      0  201 [197             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+    TREE 57   [55] Init   Sink      f32     1
+      0  200 [197             ]  1  0 Init     Sink      f32     1 max_delay
     TREE 58   [56 51 53] Audio  FanOut    f32     1
-      0  179 [                ]  0  1 Const    None      f32     1 0.5f
-      1  180 [178 179         ]  2  1 Audio    None      f32     1 *
-      2  168 [                ]  0  1 Const    None      f32     1 0.5f
-      3  169 [168 166         ]  2  1 Audio    None      f32     1 *
-      4  170 [163 169         ]  2  1 Audio    None      f32     1 -
-      5  181 [180 170         ]  2  2 Audio    FanOut    f32     1 +
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  202 [201 87          ]  2  1 Audio    None      f32     1 *
+      2  187 [87 185          ]  2  1 Audio    None      f32     1 *
+      3  188 [183 187         ]  2  1 Audio    None      f32     1 -
+      4  203 [202 188         ]  2  2 Audio    FanOut    f32     1 +
     TREE 59   [58] Audio  Sink      f32     1
-      0  182 [181             ]  1  0 Audio    Sink      f32     1 delay_write
+      0  204 [203             ]  1  0 Audio    Sink      f32     1 delay_write
     TREE 60   [1] Init   Rate      f32     1
-      0  187 [                ]  0  1 Const    None      f32     1 0.005624f
-      1  188 [187 8           ]  2  1 Init     Rate      f32     1 *
+      0  207 [                ]  0  1 Const    None      f32     1 0.005624f
+      1  215 [207 8           ]  2  2 Init     Rate      f32     1 *
     TREE 61   [60] Audio  FanOut    f32     1
-      0  193 [188             ]  1  2 Audio    FanOut    f32     1 delay_var_read
-    TREE 62   [1] Init   Sink      f32     1
-      0  190 [                ]  0  1 Const    None      f32     1 0.005624f
-      1  191 [190 8           ]  2  1 Init     None      f32     1 *
-      2  192 [191             ]  1  0 Init     Sink      f32     1 max_delay
+      0  219 [215             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+    TREE 62   [60] Init   Sink      f32     1
+      0  218 [215             ]  1  0 Init     Sink      f32     1 max_delay
     TREE 63   [61 56 58] Audio  FanOut    f32     1
-      0  194 [                ]  0  1 Const    None      f32     1 0.5f
-      1  195 [193 194         ]  2  1 Audio    None      f32     1 *
-      2  183 [                ]  0  1 Const    None      f32     1 0.5f
-      3  184 [183 181         ]  2  1 Audio    None      f32     1 *
-      4  185 [178 184         ]  2  1 Audio    None      f32     1 -
-      5  196 [195 185         ]  2  2 Audio    FanOut    f32     1 +
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  220 [219 87          ]  2  1 Audio    None      f32     1 *
+      2  205 [87 203          ]  2  1 Audio    None      f32     1 *
+      3  206 [201 205         ]  2  1 Audio    None      f32     1 -
+      4  221 [220 206         ]  2  2 Audio    FanOut    f32     1 +
     TREE 64   [63] Audio  Sink      f32     1
-      0  197 [196             ]  1  0 Audio    Sink      f32     1 delay_write
+      0  222 [221             ]  1  0 Audio    Sink      f32     1 delay_write
     TREE 65   [] Block  Input     f32     1
       0    3 [                ]  0  1 Block    Input     f32     1 control(mix)
     TREE 66   [40 42] Audio  Temp      f32     1
-      0  138 [                ]  0  1 Const    None      f32     1 0.5f
-      1  139 [138 136         ]  2  1 Audio    None      f32     1 *
-      2  140 [133 139         ]  2  1 Audio    Temp      f32     1 -
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  151 [87 149          ]  2  1 Audio    None      f32     1 *
+      2  152 [147 151         ]  2  1 Audio    Temp      f32     1 -
     TREE 67   [61 63] Audio  Temp      f32     1
-      0  198 [                ]  0  1 Const    None      f32     1 0.5f
-      1  199 [198 196         ]  2  1 Audio    None      f32     1 *
-      2  200 [193 199         ]  2  1 Audio    Temp      f32     1 -
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  223 [87 221          ]  2  1 Audio    None      f32     1 *
+      2  224 [219 223         ]  2  1 Audio    Temp      f32     1 -
     TREE 68   [66* 67*] Audio  SeparateLoop f32     2
-      0  201 [140 200         ]  2  1 Audio    SeparateLoop f32     2 vec_join
+      0  225 [152 224         ]  2  1 Audio    SeparateLoop f32     2 vec_join
     TREE 69   [9 65 68*] Audio  Sink      f32     2
-      0  202 [201 0           ]  2  1 Audio    None      f32     2 -
-      1  203 [3 202           ]  2  1 Audio    None      f32     2 *
-      2  204 [0 203           ]  2  1 Audio    None      f32     2 +
-      3  205 [204             ]  1  0 Audio    Sink      f32     2 outlet
+      0  226 [225 0           ]  2  1 Audio    None      f32     2 -
+      1  227 [3 226           ]  2  1 Audio    None      f32     2 *
+      2  228 [0 227           ]  2  1 Audio    None      f32     2 +
+      3  229 [228             ]  1  0 Audio    Sink      f32     2 outlet
 -- INIT
   LOOP  0 [] Init   1
     TREE 1    [] Init   Broadcast f32     1
-      0    8 [                ]  0 22 Init     Broadcast f32     1 fs
+      0    8 [                ]  0 14 Init     Broadcast f32     1 fs
     TREE 2    [1] Init   Broadcast f32     1
       0   11 [                ]  0  1 Const    None      f32     1 0.04f
       1   12 [11 8            ]  2  1 Init     Broadcast f32     1 *
@@ -7378,61 +7293,45 @@ OUT 0 out f32 2
       3   57 [55 56           ]  2  1 Init     None      f32     1 +
       4   58 [57              ]  1  0 Init     Sink      f32     1 max_delay
     TREE 23   [1] Init   Rate      f32     1
-      0   82 [                ]  0  1 Const    None      f32     1 0.012608f
-      1   83 [82 8            ]  2  1 Init     Rate      f32     1 *
-    TREE 25   [1] Init   Sink      f32     1
-      0   85 [                ]  0  1 Const    None      f32     1 0.012608f
-      1   86 [85 8            ]  2  1 Init     None      f32     1 *
-      2   87 [86              ]  1  0 Init     Sink      f32     1 max_delay
+      0   81 [                ]  0  1 Const    None      f32     1 0.012608f
+      1   89 [81 8            ]  2  2 Init     Rate      f32     1 *
+    TREE 25   [23] Init   Sink      f32     1
+      0   92 [89              ]  1  0 Init     Sink      f32     1 max_delay
     TREE 29   [1] Init   Rate      f32     1
-      0   97 [                ]  0  1 Const    None      f32     1 0.01f
-      1   98 [97 8            ]  2  1 Init     Rate      f32     1 *
-    TREE 31   [1] Init   Sink      f32     1
-      0  100 [                ]  0  1 Const    None      f32     1 0.01f
-      1  101 [100 8           ]  2  1 Init     None      f32     1 *
-      2  102 [101             ]  1  0 Init     Sink      f32     1 max_delay
+      0   99 [                ]  0  1 Const    None      f32     1 0.01f
+      1  107 [99 8            ]  2  2 Init     Rate      f32     1 *
+    TREE 31   [29] Init   Sink      f32     1
+      0  110 [107             ]  1  0 Init     Sink      f32     1 max_delay
     TREE 34   [1] Init   Rate      f32     1
-      0  112 [                ]  0  1 Const    None      f32     1 0.007732f
-      1  113 [112 8           ]  2  1 Init     Rate      f32     1 *
-    TREE 36   [1] Init   Sink      f32     1
-      0  115 [                ]  0  1 Const    None      f32     1 0.007732f
-      1  116 [115 8           ]  2  1 Init     None      f32     1 *
-      2  117 [116             ]  1  0 Init     Sink      f32     1 max_delay
+      0  117 [                ]  0  1 Const    None      f32     1 0.007732f
+      1  125 [117 8           ]  2  2 Init     Rate      f32     1 *
+    TREE 36   [34] Init   Sink      f32     1
+      0  128 [125             ]  1  0 Init     Sink      f32     1 max_delay
     TREE 39   [1] Init   Rate      f32     1
-      0  127 [                ]  0  1 Const    None      f32     1 0.005102f
-      1  128 [127 8           ]  2  1 Init     Rate      f32     1 *
-    TREE 41   [1] Init   Sink      f32     1
-      0  130 [                ]  0  1 Const    None      f32     1 0.005102f
-      1  131 [130 8           ]  2  1 Init     None      f32     1 *
-      2  132 [131             ]  1  0 Init     Sink      f32     1 max_delay
+      0  135 [                ]  0  1 Const    None      f32     1 0.005102f
+      1  143 [135 8           ]  2  2 Init     Rate      f32     1 *
+    TREE 41   [39] Init   Sink      f32     1
+      0  146 [143             ]  1  0 Init     Sink      f32     1 max_delay
     TREE 44   [1] Init   Rate      f32     1
-      0  142 [                ]  0  1 Const    None      f32     1 0.013129f
-      1  143 [142 8           ]  2  1 Init     Rate      f32     1 *
-    TREE 46   [1] Init   Sink      f32     1
-      0  145 [                ]  0  1 Const    None      f32     1 0.013129f
-      1  146 [145 8           ]  2  1 Init     None      f32     1 *
-      2  147 [146             ]  1  0 Init     Sink      f32     1 max_delay
+      0  153 [                ]  0  1 Const    None      f32     1 0.013129f
+      1  161 [153 8           ]  2  2 Init     Rate      f32     1 *
+    TREE 46   [44] Init   Sink      f32     1
+      0  164 [161             ]  1  0 Init     Sink      f32     1 max_delay
     TREE 50   [1] Init   Rate      f32     1
-      0  157 [                ]  0  1 Const    None      f32     1 0.010522f
-      1  158 [157 8           ]  2  1 Init     Rate      f32     1 *
-    TREE 52   [1] Init   Sink      f32     1
-      0  160 [                ]  0  1 Const    None      f32     1 0.010522f
-      1  161 [160 8           ]  2  1 Init     None      f32     1 *
-      2  162 [161             ]  1  0 Init     Sink      f32     1 max_delay
+      0  171 [                ]  0  1 Const    None      f32     1 0.010522f
+      1  179 [171 8           ]  2  2 Init     Rate      f32     1 *
+    TREE 52   [50] Init   Sink      f32     1
+      0  182 [179             ]  1  0 Init     Sink      f32     1 max_delay
     TREE 55   [1] Init   Rate      f32     1
-      0  172 [                ]  0  1 Const    None      f32     1 0.008254f
-      1  173 [172 8           ]  2  1 Init     Rate      f32     1 *
-    TREE 57   [1] Init   Sink      f32     1
-      0  175 [                ]  0  1 Const    None      f32     1 0.008254f
-      1  176 [175 8           ]  2  1 Init     None      f32     1 *
-      2  177 [176             ]  1  0 Init     Sink      f32     1 max_delay
+      0  189 [                ]  0  1 Const    None      f32     1 0.008254f
+      1  197 [189 8           ]  2  2 Init     Rate      f32     1 *
+    TREE 57   [55] Init   Sink      f32     1
+      0  200 [197             ]  1  0 Init     Sink      f32     1 max_delay
     TREE 60   [1] Init   Rate      f32     1
-      0  187 [                ]  0  1 Const    None      f32     1 0.005624f
-      1  188 [187 8           ]  2  1 Init     Rate      f32     1 *
-    TREE 62   [1] Init   Sink      f32     1
-      0  190 [                ]  0  1 Const    None      f32     1 0.005624f
-      1  191 [190 8           ]  2  1 Init     None      f32     1 *
-      2  192 [191             ]  1  0 Init     Sink      f32     1 max_delay
+      0  207 [                ]  0  1 Const    None      f32     1 0.005624f
+      1  215 [207 8           ]  2  2 Init     Rate      f32     1 *
+    TREE 62   [60] Init   Sink      f32     1
+      0  218 [215             ]  1  0 Init     Sink      f32     1 max_delay
   LOOP  1 [0] Init   8
     TREE 3    [1 2] Init   Rate      f32     8
       0    7 [                ]  0  1 Const    None      f32     8 {0.025306f, 0.026939f, 0.028956f, 0.030748f, 0.032244f, 0.033809f, 0.035306f, 0.036666f}
@@ -7499,103 +7398,97 @@ GRAPH 0
       0    5 [                ]  0  1 Const    None      f32     1 0.4f
       1    6 [4 5             ]  2  2 Audio    Broadcast f32     1 *
     TREE 24   [23] Audio  FanOut    f32     1
-      0   88 [83              ]  1  2 Audio    FanOut    f32     1 delay_var_read
+      0   93 [89              ]  1  2 Audio    FanOut    f32     1 delay_var_read
     TREE 26   [4*] Audio  SeparateLoop f32     1
       0   41 [22              ]  1  1 Audio    SeparateLoop f32     1 reduce(+, 1)
     TREE 27   [24 26] Audio  FanOut    f32     1
-      0   89 [                ]  0  1 Const    None      f32     1 0.5f
-      1   90 [88 89           ]  2  1 Audio    None      f32     1 *
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1   94 [93 87           ]  2  1 Audio    None      f32     1 *
       2   42 [                ]  0  1 Const    None      f32     1 0.125f
       3   43 [41 42           ]  2  1 Audio    None      f32     1 *
-      4   91 [90 43           ]  2  2 Audio    FanOut    f32     1 +
+      4   95 [94 43           ]  2  2 Audio    FanOut    f32     1 +
     TREE 28   [27] Audio  Sink      f32     1
-      0   92 [91              ]  1  0 Audio    Sink      f32     1 delay_write
+      0   96 [95              ]  1  0 Audio    Sink      f32     1 delay_write
     TREE 30   [29] Audio  FanOut    f32     1
-      0  103 [98              ]  1  2 Audio    FanOut    f32     1 delay_var_read
+      0  111 [107             ]  1  2 Audio    FanOut    f32     1 delay_var_read
     TREE 32   [30 24 27] Audio  FanOut    f32     1
-      0  104 [                ]  0  1 Const    None      f32     1 0.5f
-      1  105 [103 104         ]  2  1 Audio    None      f32     1 *
-      2   93 [                ]  0  1 Const    None      f32     1 0.5f
-      3   94 [93 91           ]  2  1 Audio    None      f32     1 *
-      4   95 [88 94           ]  2  1 Audio    None      f32     1 -
-      5  106 [105 95          ]  2  2 Audio    FanOut    f32     1 +
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  112 [111 87          ]  2  1 Audio    None      f32     1 *
+      2   97 [87 95           ]  2  1 Audio    None      f32     1 *
+      3   98 [93 97           ]  2  1 Audio    None      f32     1 -
+      4  113 [112 98          ]  2  2 Audio    FanOut    f32     1 +
     TREE 33   [32] Audio  Sink      f32     1
-      0  107 [106             ]  1  0 Audio    Sink      f32     1 delay_write
+      0  114 [113             ]  1  0 Audio    Sink      f32     1 delay_write
     TREE 35   [34] Audio  FanOut    f32     1
-      0  118 [113             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+      0  129 [125             ]  1  2 Audio    FanOut    f32     1 delay_var_read
     TREE 37   [35 30 32] Audio  FanOut    f32     1
-      0  119 [                ]  0  1 Const    None      f32     1 0.5f
-      1  120 [118 119         ]  2  1 Audio    None      f32     1 *
-      2  108 [                ]  0  1 Const    None      f32     1 0.5f
-      3  109 [108 106         ]  2  1 Audio    None      f32     1 *
-      4  110 [103 109         ]  2  1 Audio    None      f32     1 -
-      5  121 [120 110         ]  2  2 Audio    FanOut    f32     1 +
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  130 [129 87          ]  2  1 Audio    None      f32     1 *
+      2  115 [87 113          ]  2  1 Audio    None      f32     1 *
+      3  116 [111 115         ]  2  1 Audio    None      f32     1 -
+      4  131 [130 116         ]  2  2 Audio    FanOut    f32     1 +
     TREE 38   [37] Audio  Sink      f32     1
-      0  122 [121             ]  1  0 Audio    Sink      f32     1 delay_write
+      0  132 [131             ]  1  0 Audio    Sink      f32     1 delay_write
     TREE 40   [39] Audio  FanOut    f32     1
-      0  133 [128             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+      0  147 [143             ]  1  2 Audio    FanOut    f32     1 delay_var_read
     TREE 42   [40 35 37] Audio  FanOut    f32     1
-      0  134 [                ]  0  1 Const    None      f32     1 0.5f
-      1  135 [133 134         ]  2  1 Audio    None      f32     1 *
-      2  123 [                ]  0  1 Const    None      f32     1 0.5f
-      3  124 [123 121         ]  2  1 Audio    None      f32     1 *
-      4  125 [118 124         ]  2  1 Audio    None      f32     1 -
-      5  136 [135 125         ]  2  2 Audio    FanOut    f32     1 +
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  148 [147 87          ]  2  1 Audio    None      f32     1 *
+      2  133 [87 131          ]  2  1 Audio    None      f32     1 *
+      3  134 [129 133         ]  2  1 Audio    None      f32     1 -
+      4  149 [148 134         ]  2  2 Audio    FanOut    f32     1 +
     TREE 43   [42] Audio  Sink      f32     1
-      0  137 [136             ]  1  0 Audio    Sink      f32     1 delay_write
+      0  150 [149             ]  1  0 Audio    Sink      f32     1 delay_write
     TREE 45   [44] Audio  FanOut    f32     1
-      0  148 [143             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+      0  165 [161             ]  1  2 Audio    FanOut    f32     1 delay_var_read
     TREE 47   [17*] Audio  SeparateLoop f32     1
       0   78 [59              ]  1  1 Audio    SeparateLoop f32     1 reduce(+, 1)
     TREE 48   [45 47] Audio  FanOut    f32     1
-      0  149 [                ]  0  1 Const    None      f32     1 0.5f
-      1  150 [148 149         ]  2  1 Audio    None      f32     1 *
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  166 [165 87          ]  2  1 Audio    None      f32     1 *
       2   79 [                ]  0  1 Const    None      f32     1 0.125f
       3   80 [78 79           ]  2  1 Audio    None      f32     1 *
-      4  151 [150 80          ]  2  2 Audio    FanOut    f32     1 +
+      4  167 [166 80          ]  2  2 Audio    FanOut    f32     1 +
     TREE 49   [48] Audio  Sink      f32     1
-      0  152 [151             ]  1  0 Audio    Sink      f32     1 delay_write
+      0  168 [167             ]  1  0 Audio    Sink      f32     1 delay_write
     TREE 51   [50] Audio  FanOut    f32     1
-      0  163 [158             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+      0  183 [179             ]  1  2 Audio    FanOut    f32     1 delay_var_read
     TREE 53   [51 45 48] Audio  FanOut    f32     1
-      0  164 [                ]  0  1 Const    None      f32     1 0.5f
-      1  165 [163 164         ]  2  1 Audio    None      f32     1 *
-      2  153 [                ]  0  1 Const    None      f32     1 0.5f
-      3  154 [153 151         ]  2  1 Audio    None      f32     1 *
-      4  155 [148 154         ]  2  1 Audio    None      f32     1 -
-      5  166 [165 155         ]  2  2 Audio    FanOut    f32     1 +
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  184 [183 87          ]  2  1 Audio    None      f32     1 *
+      2  169 [87 167          ]  2  1 Audio    None      f32     1 *
+      3  170 [165 169         ]  2  1 Audio    None      f32     1 -
+      4  185 [184 170         ]  2  2 Audio    FanOut    f32     1 +
     TREE 54   [53] Audio  Sink      f32     1
-      0  167 [166             ]  1  0 Audio    Sink      f32     1 delay_write
+      0  186 [185             ]  1  0 Audio    Sink      f32     1 delay_write
     TREE 56   [55] Audio  FanOut    f32     1
-      0  178 [173             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+      0  201 [197             ]  1  2 Audio    FanOut    f32     1 delay_var_read
     TREE 58   [56 51 53] Audio  FanOut    f32     1
-      0  179 [                ]  0  1 Const    None      f32     1 0.5f
-      1  180 [178 179         ]  2  1 Audio    None      f32     1 *
-      2  168 [                ]  0  1 Const    None      f32     1 0.5f
-      3  169 [168 166         ]  2  1 Audio    None      f32     1 *
-      4  170 [163 169         ]  2  1 Audio    None      f32     1 -
-      5  181 [180 170         ]  2  2 Audio    FanOut    f32     1 +
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  202 [201 87          ]  2  1 Audio    None      f32     1 *
+      2  187 [87 185          ]  2  1 Audio    None      f32     1 *
+      3  188 [183 187         ]  2  1 Audio    None      f32     1 -
+      4  203 [202 188         ]  2  2 Audio    FanOut    f32     1 +
     TREE 59   [58] Audio  Sink      f32     1
-      0  182 [181             ]  1  0 Audio    Sink      f32     1 delay_write
+      0  204 [203             ]  1  0 Audio    Sink      f32     1 delay_write
     TREE 61   [60] Audio  FanOut    f32     1
-      0  193 [188             ]  1  2 Audio    FanOut    f32     1 delay_var_read
+      0  219 [215             ]  1  2 Audio    FanOut    f32     1 delay_var_read
     TREE 63   [61 56 58] Audio  FanOut    f32     1
-      0  194 [                ]  0  1 Const    None      f32     1 0.5f
-      1  195 [193 194         ]  2  1 Audio    None      f32     1 *
-      2  183 [                ]  0  1 Const    None      f32     1 0.5f
-      3  184 [183 181         ]  2  1 Audio    None      f32     1 *
-      4  185 [178 184         ]  2  1 Audio    None      f32     1 -
-      5  196 [195 185         ]  2  2 Audio    FanOut    f32     1 +
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  220 [219 87          ]  2  1 Audio    None      f32     1 *
+      2  205 [87 203          ]  2  1 Audio    None      f32     1 *
+      3  206 [201 205         ]  2  1 Audio    None      f32     1 -
+      4  221 [220 206         ]  2  2 Audio    FanOut    f32     1 +
     TREE 64   [63] Audio  Sink      f32     1
-      0  197 [196             ]  1  0 Audio    Sink      f32     1 delay_write
+      0  222 [221             ]  1  0 Audio    Sink      f32     1 delay_write
     TREE 66   [40 42] Audio  Temp      f32     1
-      0  138 [                ]  0  1 Const    None      f32     1 0.5f
-      1  139 [138 136         ]  2  1 Audio    None      f32     1 *
-      2  140 [133 139         ]  2  1 Audio    Temp      f32     1 -
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  151 [87 149          ]  2  1 Audio    None      f32     1 *
+      2  152 [147 151         ]  2  1 Audio    Temp      f32     1 -
     TREE 67   [61 63] Audio  Temp      f32     1
-      0  198 [                ]  0  1 Const    None      f32     1 0.5f
-      1  199 [198 196         ]  2  1 Audio    None      f32     1 *
-      2  200 [193 199         ]  2  1 Audio    Temp      f32     1 -
+      0   87 [                ]  0 16 Const    None      f32     1 0.5f
+      1  223 [87 221          ]  2  1 Audio    None      f32     1 *
+      2  224 [219 223         ]  2  1 Audio    Temp      f32     1 -
   LOOP  8 [2 5 7] Audio  8
     TREE 14   [11 13 7] Audio  Sink      f32     8
       0   38 [32 36           ]  2  1 Audio    None      f32     8 *
@@ -7607,13 +7500,13 @@ GRAPH 0
       2   77 [76              ]  1  0 Audio    Sink      f32     8 delay_write
   LOOP 10 [5] Audio  2
     TREE 68   [66* 67*] Audio  SeparateLoop f32     2
-      0  201 [140 200         ]  2  1 Audio    SeparateLoop f32     2 vec_join
+      0  225 [152 224         ]  2  1 Audio    SeparateLoop f32     2 vec_join
   LOOP 11 [4 9 10] Audio  2
     TREE 69   [9 65 68*] Audio  Sink      f32     2
-      0  202 [201 0           ]  2  1 Audio    None      f32     2 -
-      1  203 [3 202           ]  2  1 Audio    None      f32     2 *
-      2  204 [0 203           ]  2  1 Audio    None      f32     2 +
-      3  205 [204             ]  1  0 Audio    Sink      f32     2 outlet
+      0  226 [225 0           ]  2  1 Audio    None      f32     2 -
+      1  227 [3 226           ]  2  1 Audio    None      f32     2 *
+      2  228 [0 227           ]  2  1 Audio    None      f32     2 +
+      3  229 [228             ]  1  0 Audio    Sink      f32     2 outlet
 -- PARAMETER GROUPS
 GROUP 0 sources [damp] nodes [2]
 GROUP 1 sources [decay] nodes [1 30 32 67 69]
@@ -7623,21 +7516,21 @@ CYCLE 0 weight 1 recurrence nodes [22 33 34 35 36 38 39] delays [22<-39:1 33<-36
   CLASS affine-block order 2 STRATEGY channel-vector
 CYCLE 1 weight 1 recurrence nodes [59 70 71 72 73 75 76] delays [59<-76:1 70<-73:1]
   CLASS affine-block order 2 STRATEGY channel-vector
-CYCLE 2 weight 1 recurrence nodes [88 90 91] delays [88<-91:1]
+CYCLE 2 weight 1 recurrence nodes [93 94 95] delays [93<-95:1]
   CLASS affine-block order 1 STRATEGY serial
-CYCLE 3 weight 1 recurrence nodes [103 105 106] delays [103<-106:1]
+CYCLE 3 weight 1 recurrence nodes [111 112 113] delays [111<-113:1]
   CLASS affine-block order 1 STRATEGY serial
-CYCLE 4 weight 1 recurrence nodes [118 120 121] delays [118<-121:1]
+CYCLE 4 weight 1 recurrence nodes [129 130 131] delays [129<-131:1]
   CLASS affine-block order 1 STRATEGY serial
-CYCLE 5 weight 1 recurrence nodes [133 135 136] delays [133<-136:1]
+CYCLE 5 weight 1 recurrence nodes [147 148 149] delays [147<-149:1]
   CLASS affine-block order 1 STRATEGY serial
-CYCLE 6 weight 1 recurrence nodes [148 150 151] delays [148<-151:1]
+CYCLE 6 weight 1 recurrence nodes [165 166 167] delays [165<-167:1]
   CLASS affine-block order 1 STRATEGY serial
-CYCLE 7 weight 1 recurrence nodes [163 165 166] delays [163<-166:1]
+CYCLE 7 weight 1 recurrence nodes [183 184 185] delays [183<-185:1]
   CLASS affine-block order 1 STRATEGY serial
-CYCLE 8 weight 1 recurrence nodes [178 180 181] delays [178<-181:1]
+CYCLE 8 weight 1 recurrence nodes [201 202 203] delays [201<-203:1]
   CLASS affine-block order 1 STRATEGY serial
-CYCLE 9 weight 1 recurrence nodes [193 195 196] delays [193<-196:1]
+CYCLE 9 weight 1 recurrence nodes [219 220 221] delays [219<-221:1]
   CLASS affine-block order 1 STRATEGY serial
 DELAY 0 f32 8
     22 f32 8 delay_var_read
@@ -7652,29 +7545,29 @@ DELAY 3 f32 8
     70 f32 8 delay_fix_read(1)
     74 f32 8 delay_write
 DELAY 4 f32 1
-    88 f32 1 delay_var_read
-    92 f32 1 delay_write
+    93 f32 1 delay_var_read
+    96 f32 1 delay_write
 DELAY 5 f32 1
-   103 f32 1 delay_var_read
-   107 f32 1 delay_write
+   111 f32 1 delay_var_read
+   114 f32 1 delay_write
 DELAY 6 f32 1
-   118 f32 1 delay_var_read
-   122 f32 1 delay_write
+   129 f32 1 delay_var_read
+   132 f32 1 delay_write
 DELAY 7 f32 1
-   133 f32 1 delay_var_read
-   137 f32 1 delay_write
+   147 f32 1 delay_var_read
+   150 f32 1 delay_write
 DELAY 8 f32 1
-   148 f32 1 delay_var_read
-   152 f32 1 delay_write
+   165 f32 1 delay_var_read
+   168 f32 1 delay_write
 DELAY 9 f32 1
-   163 f32 1 delay_var_read
-   167 f32 1 delay_write
+   183 f32 1 delay_var_read
+   186 f32 1 delay_write
 DELAY 10 f32 1
-   178 f32 1 delay_var_read
-   182 f32 1 delay_write
+   201 f32 1 delay_var_read
+   204 f32 1 delay_write
 DELAY 11 f32 1
-   193 f32 1 delay_var_read
-   197 f32 1 delay_write
+   219 f32 1 delay_var_read
+   222 f32 1 delay_write
 
 SYNTH fxSympathetic
 -- PORTS

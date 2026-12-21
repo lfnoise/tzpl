@@ -624,6 +624,15 @@ fn genExpr(ctx Ctx, n NIdx, cel String) String {
 			return _inlineExpr(ctx, n, cel);
 		}
 	}
+	-- A bank lookup's pitch and velocity at note-on: what is computed after
+	-- init (from note parameters and controls) has no value yet there.
+	if (`cgNoteOnValue && Rate.init < ctx.nrate[n] && ctx _isRootNode(n) && n != `cgRoot) {
+		let leaf = match (ctx.kind[n]) { noteParamK(_, _, _): true; inletK(_, _, _): true; _: false; };
+		if (!leaf) {
+			var `cgDstShape Shape = ctx _shV(n);
+			return _inlineExpr(ctx, n, cel);
+		}
+	}
 	let inInit Bool = `cgInInit;
 	-- In reset loops, NoteParam/Control roots bypass root factoring: their
 	-- materialized per-sample copies are zeroed/stale at note-on, so read the
@@ -2456,8 +2465,10 @@ fn _bankVarReadExpr(ctx Ctx, n NIdx, interp Interpolation, readChans Dim, startC
 -- bank cell (mirrors the Rank1 BankLookup visitor). The caller prepends the
 -- first line's indent.
 fn _bankLookupStmt(ctx Ctx, n NIdx, cel String, treeSerial Int) String {
+	var `cgNoteOnValue Bool = true;
 	let pitch = genExpr(ctx, ctx.ins[n][0], cel);
 	let vel = genExpr(ctx, ctx.ins[n][1], cel);
+	`cgNoteOnValue = false;
 	let pSlot = _bankSlot(ctx, n, "p", cel);
 	let vSlot = _bankSlot(ctx, n, "v", cel);
 	let i0 = _tabs(`cgIndent);
@@ -2606,12 +2617,11 @@ fn _symAllocVoice(name String, count String) Void {
 -- _allocArgs and _shapes compute. An unreduced lcm is dim_lcm of its sizes.
 fn _dimC(d Dim) String {
 	if (d.terms isEmpty) { return "0"; }
-	var den = 1;
-	for (t : d.terms) { den = den // _gcdC(den, t.den) * t.den; }
+	let den = d commonDenom;
 	var parts [String] = [];
 	for (t : d.terms) {
 		var fs [String] = [];
-		let c = t.num * (den // t.den);
+		let c = numer(t.c) * (den // denom(t.c));
 		if (c != 1 || t.atoms isEmpty) { fs push!("%^" fmt(c)); }
 		for (at : t.atoms) {
 			if (at >= DIM_DERIVED_BASE) {
@@ -2632,7 +2642,6 @@ fn _dimC(d Dim) String {
 	let sum = parts length == 1 ? parts[0] : "(%^)" fmt(parts join(" + "));
 	den == 1 ? sum : "(%^ / %^)" fmt(sum, den)
 }
-fn _gcdC(a Int, b Int) Int = b == 0 ? a : _gcdC(b, a % b);
 
 -- A condition on the arguments as a C test over `a`.
 fn _condC(c DimCond) String {
@@ -8165,6 +8174,7 @@ fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false,
 	-- True while emitting the init function: an input reads as its initial
 	-- value (see genExpr).
 	var `cgInitValue Bool = false;
+	var `cgNoteOnValue Bool = false;
 	var `cgRoot Int = 0;
 	var `cgLoopChans Int = 1;
 	-- Target SIMD width (0 = scalar; M5 enables 2/4). Threaded for the SIMD port;

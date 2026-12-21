@@ -49,6 +49,8 @@ LIT = {'maxDelayTime': '0.1', 'maxDelaySec': '0.1', 'maxTime': '0.1', 'maxSpread
        'delaySec': '0.01', 'diffusion': '0.5', 'tableLen': '1024', 'numTables': '10', 'stages': '6', 'phase0': '0.0',
        'offset': '0', 'a': '0.05', 'delayTime': '0.02'}
 FIXED = ('maxDelayTime', 'maxDelaySec', 'offset')
+# parameters a ugen reads as fixed: a value per channel known when the node is made
+INIT = {('combn', 'delayTime'), ('alpasn', 'delayTime'), ('delayn', 'delayTime')}
 POS = set('log log2 log10 log1p sqrt acosh lgamma tgamma hznn hzoct hzcents ratiocents ratiost ratiooct ampdb hzsec sechz '
           'secnn secoct seccents bpmnn bpmoct bpmcents bpmsec secbpm exprand expuni expbi explin expexp axb warp_pow swarp_pow '
           'decayCoeff decay40dB decay60dB'.split())
@@ -104,6 +106,9 @@ def auto(mod):
                     elif dflt and 'Rate' in dflt: args.append('Rate.audio')
                     elif 'AsShape' in t: args.append('C()')
                     elif n in FIXED: args.append(LIT[n])
+                    elif (name, n) in INIT:
+                        lo, hi, i = spec(name, n)
+                        args.append('(urand(C(), Rate.init) * %s + %s)' % (f(hi - lo), f(lo)))
                     elif t == 'AsConstantSignal': args.append('0.25')
                     elif t in ('Float', 'Int'): args.append(dflt or LIT.get(n, '0.5' if t == 'Float' else '4'))
                     elif n == sigs[0] and not re.match(SMALL, n):

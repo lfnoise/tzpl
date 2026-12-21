@@ -63,15 +63,19 @@ A def that uses one of these can still be given listed sizes (`defSynth(fn, name
 
 ## Left by the census fixes
 
-Every fault the census found is fixed (`UGEN_CENSUS.md`). Three limits are left:
+Every fault the census found is fixed (`UGEN_CENSUS.md`). Left:
 
-- **A bank lookup takes a note parameter, a control or a value known at init**, not an
-  expression of them: `lookup(pitch + [0, 12], vel)` is refused.
-- **A bank swapped under a held note** changes the samples read at once, but what the def
-  computed from the old one (a playback rate from its root key) stays until the next note.
+- **A bank swapped under a held note.** The voice reads the new bank's audio at once, but
+  what it latched at note-on stays: root key and sample rate (so the playback rate), loop
+  points and length. To look at: keep the old bank until the last note that uses it ends.
+  The engine frees it right after the swap now (`ReplaceSampleBankCmd`), so it would have to
+  count the voices still on it.
 - **A maximum delay that depends on a signal with no known range is refused.** Bounds are found
   through arithmetic, `clip`, `select` and the common functions, not through a recurrence such
-  as a lagged control.
+  as a lagged control. `combn`, `delayn` and `alpasn` take only a fixed delay time
+  (`Rate.init` at most), so this applies to a `delayVar` written by hand.
+- **`chans` of a buffer read is a count along the last axis.** Proposed: a shape, broadcast
+  with the index as any operand is, so `[2, 1]` puts the buffer's channels on the first axis.
 
 ## Not verified (from the design)
 

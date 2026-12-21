@@ -26,9 +26,9 @@
 ---------------------------------------------------------------------------
 -- Representation
 
--- coefficient num/den (den > 0, lowest terms) times the product of the atoms
--- (ids, ascending; an id repeats for a power).
-struct DimTerm { num Int, den Int, atoms [Int] }
+-- coefficient c times the product of the atoms (ids, ascending; an id
+-- repeats for a power).
+struct DimTerm { c Fraction, atoms [Int] }
 
 -- Terms in canonical order (fewer atoms first, then by atom ids), no two
 -- with the same atoms, none with coefficient 0. No terms is 0.
@@ -75,10 +75,10 @@ var `dimFixedNames [String] = [];
 
 fn _gcdI(a Int, b Int) Int = b == 0 ? a abs : _gcdI(b, a % b);
 
-fn asDim(n Int) Dim = n == 0 ? Dim { terms: [DimTerm]() } : Dim { terms: [DimTerm { num: n, den: 1, atoms: [Int]() }] };
+fn asDim(n Int) Dim = n == 0 ? Dim { terms: [DimTerm]() } : Dim { terms: [DimTerm { c: n toFraction, atoms: [Int]() }] };
 fn asDim(d Dim) Dim = d;
 
-fn _atomDim(id Int) Dim = Dim { terms: [DimTerm { num: 1, den: 1, atoms: [id] }] };
+fn _atomDim(id Int) Dim = Dim { terms: [DimTerm { c: 1 toFraction, atoms: [id] }] };
 
 -- An instantiation argument of the def being built: an integer of at least
 -- 1 given when a node is made, `init` when none is given. The same name is
@@ -116,39 +116,33 @@ fn _cmpAtoms(a [Int], b [Int]) Int {
 	0
 }
 
-fn _mkTerm(num Int, den Int, atoms [Int]) DimTerm {
-	let g = _gcdI(num, den);
-	let s = den < 0 ? -1 : 1;
-	DimTerm { num: s * num // g, den: s * den // g, atoms: atoms }
-}
-
 -- Sort the terms, add the ones with the same atoms, drop zeros.
 fn _canon(ts [DimTerm]) Dim {
 	var out [DimTerm] = [];
 	for (t : ts) {
-		if (t.num == 0) { continue; }
+		if (numer(t.c) == 0) { continue; }
 		var i = 0;
 		var placed = false;
 		while (i < out length && !placed) {
 			let c = _cmpAtoms(t.atoms, out[i].atoms);
 			if (c == 0) {
-				out[i] = _mkTerm(out[i].num * t.den + t.num * out[i].den, out[i].den * t.den, t.atoms);
+				out[i] = DimTerm { c: out[i].c + t.c, atoms: t.atoms };
 				placed = true;
 			} else if (c < 0) {
 				var grown [DimTerm] = [];
 				var k = 0;
 				while (k < i) { grown push!(out[k]); k = k + 1; }
-				grown push!(_mkTerm(t.num, t.den, t.atoms));
+				grown push!(t);
 				while (k < out length) { grown push!(out[k]); k = k + 1; }
 				out = grown;
 				placed = true;
 			}
 			i = i + 1;
 		}
-		if (!placed) { out push!(_mkTerm(t.num, t.den, t.atoms)); }
+		if (!placed) { out push!(t); }
 	}
 	var kept [DimTerm] = [];
-	for (t : out) { if (t.num != 0) { kept push!(t); } }
+	for (t : out) { if (numer(t.c) != 0) { kept push!(t); } }
 	Dim { terms: kept }
 }
 
@@ -173,7 +167,7 @@ fn ==(a Dim, b Dim) Bool {
 	while (i < a.terms length) {
 		let x = a.terms[i];
 		let y = b.terms[i];
-		if (x.num != y.num || x.den != y.den || _cmpAtoms(x.atoms, y.atoms) != 0) { return false; }
+		if (x.c != y.c || _cmpAtoms(x.atoms, y.atoms) != 0) { return false; }
 		i = i + 1;
 	}
 	true
@@ -195,14 +189,14 @@ fn value(d Dim) Int {
 		panic("the size %^ depends on an instantiation argument and has no value while the graph is built. A def whose number of nodes depends on an argument cannot take that argument when a node is made; build it for the sizes wanted." fmt(d toString));
 	}
 	let t = d.terms[0];
-	if (t.den != 1) { panic("the size %^ is not a whole number" fmt(d toString)); }
-	t.num
+	if (denom(t.c) != 1) { panic("the size %^ is not a whole number" fmt(d toString)); }
+	numer(t.c)
 }
 fn value(n Int) Int = n;
 
 -- Whether every coefficient is a whole number.
 fn _wholeCoeffs(d Dim) Bool {
-	for (t : d.terms) { if (t.den != 1) { return false; } }
+	for (t : d.terms) { if (denom(t.c) != 1) { return false; } }
 	true
 }
 
@@ -210,16 +204,14 @@ fn _wholeCoeffs(d Dim) Bool {
 -- derived size is at least 1, so when no term but the constant is negative
 -- the least value is at all atoms 1, the sum of the coefficients.
 fn lowerBound(d Dim) Option<Int> {
-	var num = 0;
-	var den = 1;
+	var s = 0 toFraction;
 	for (t : d.terms) {
-		if (t.num < 0 && !(t.atoms isEmpty)) { return Option<Int>.none; }
-		num = num * t.den + t.num * den;
-		den = den * t.den;
+		if (numer(t.c) < 0 && !(t.atoms isEmpty)) { return Option<Int>.none; }
+		s = s + t.c;
 	}
 	-- round up: the value is a whole number
-	let q = num // den;
-	Option<Int>.some(q * den < num ? q + 1 : q)
+	let q = numer(s) // denom(s);
+	Option<Int>.some(q * denom(s) < numer(s) ? q + 1 : q)
 }
 
 fn _knownAtLeast(a Dim, b Dim) Bool = match ((a _sub(b)) lowerBound) {
@@ -265,14 +257,14 @@ fn _record(kind Int, a Dim, b Dim) Void {
 fn _add(a Dim, b Dim) Dim = _canon(a.terms $ b.terms);
 fn _neg(a Dim) Dim {
 	var ts [DimTerm] = [];
-	for (t : a.terms) { ts push!(DimTerm { num: -(t.num), den: t.den, atoms: t.atoms }); }
+	for (t : a.terms) { ts push!(DimTerm { c: -(t.c), atoms: t.atoms }); }
 	Dim { terms: ts }
 }
 fn _sub(a Dim, b Dim) Dim = _add(a, b _neg);
 fn _mul(a Dim, b Dim) Dim {
 	var ts [DimTerm] = [];
 	for (x : a.terms) {
-		for (y : b.terms) { ts push!(_mkTerm(x.num * y.num, x.den * y.den, _sortedAtoms(x.atoms, y.atoms))); }
+		for (y : b.terms) { ts push!(DimTerm { c: x.c * y.c, atoms: _sortedAtoms(x.atoms, y.atoms) }); }
 	}
 	_canon(ts)
 }
@@ -297,7 +289,7 @@ fn _quotient(a Dim, b Dim) Option<Dim> {
 	var ts [DimTerm] = [];
 	for (t : a.terms) {
 		match (_atomsWithout(t.atoms, d.atoms)) {
-			some(rest): { ts push!(_mkTerm(t.num * d.den, t.den * d.num, rest)); }
+			some(rest): { ts push!(DimTerm { c: t.c / d.c, atoms: rest }); }
 			none: { return Option<Dim>.none; }
 		}
 	}
@@ -362,6 +354,14 @@ fn multipleOf(d Dim, k Int) Dim {
 
 fn _lcmI(a Int, b Int) Int = (a == 0 || b == 0) ? max(a, b) : a // _gcdI(a, b) * b;
 
+-- The least common denominator of d's coefficients: d times it has whole
+-- coefficients (what a size is computed with as integers, then divided).
+fn commonDenom(d Dim) Int {
+	var k = 1;
+	for (t : d.terms) { k = _lcmI(k, denom(t.c)); }
+	k
+}
+
 -- An order on Dims, for the canonical order of an lcm's sizes.
 fn _cmpDim(a Dim, b Dim) Int {
 	if (a.terms length != b.terms length) { return a.terms length < b.terms length ? -1 : 1; }
@@ -371,7 +371,7 @@ fn _cmpDim(a Dim, b Dim) Int {
 		let y = b.terms[i];
 		let c = _cmpAtoms(x.atoms, y.atoms);
 		if (c != 0) { return c; }
-		if (x.num * y.den != y.num * x.den) { return x.num * y.den < y.num * x.den ? -1 : 1; }
+		if (x.c != y.c) { return x.c < y.c ? -1 : 1; }
 		i = i + 1;
 	}
 	0
@@ -381,7 +381,7 @@ fn _cmpDim(a Dim, b Dim) Int {
 fn _lcmParts(d Dim) [Dim] {
 	if (d.terms length == 1) {
 		let t = d.terms[0];
-		if (t.num == 1 && t.den == 1 && t.atoms length == 1 && t.atoms[0] >= DIM_DERIVED_BASE) {
+		if (t.c == 1 toFraction && t.atoms length == 1 && t.atoms[0] >= DIM_DERIVED_BASE) {
 			match (`dimDerived[t.atoms[0] - DIM_DERIVED_BASE]) {
 				lcm(sizes): { return sizes; }
 				_: {}
@@ -508,11 +508,11 @@ fn _atomName(id Int) String {
 
 fn _termString(t DimTerm) String {
 	var parts [String] = [];
-	let n = t.num abs;
+	let n = numer(t.c) abs;
 	if (n != 1 || t.atoms isEmpty) { parts push!(n toString); }
 	for (a : t.atoms) { parts push!(_atomName(a)); }
 	let body = parts join("*");
-	t.den == 1 ? body : "%^/%^" fmt(body, t.den)
+	denom(t.c) == 1 ? body : "%^/%^" fmt(body, denom(t.c))
 }
 
 -- "chans", "2*chans", "chans/2", "ins*outs + 1".
@@ -524,8 +524,8 @@ fn toString(d Dim) String {
 	while (deg >= 0) {
 		for (t : d.terms) {
 			if (t.atoms length != deg) { continue; }
-			if (s length == 0) { s = (t.num < 0 ? "-" : "") $ _termString(t); }
-			else { s = s $ (t.num < 0 ? " - " : " + ") $ _termString(t); }
+			if (s length == 0) { s = (numer(t.c) < 0 ? "-" : "") $ _termString(t); }
+			else { s = s $ (numer(t.c) < 0 ? " - " : " + ") $ _termString(t); }
 		}
 		deg = deg - 1;
 	}
@@ -564,15 +564,13 @@ fn _atomValue(id Int, vals [Int]) Int {
 
 -- The size at argument values `vals` (one per argument, in order).
 fn eval(d Dim, vals [Int]) Int {
-	var num = 0;
-	var den = 1;
+	var s = 0 toFraction;
 	for (t : d.terms) {
-		var v = t.num;
+		var v = 1;
 		for (a : t.atoms) { v = v * _atomValue(a, vals); }
-		num = num * t.den + v * den;
-		den = den * t.den;
+		s = s + t.c * (v toFraction);
 	}
-	num // den
+	numer(s) // denom(s)
 }
 
 fn holds(c DimCond, vals [Int]) Bool {

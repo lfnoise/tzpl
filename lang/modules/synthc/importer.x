@@ -72,6 +72,15 @@ fn importGraph(g SignalGraph, name String, applyRewrites Bool = false,
 	`scCtx
 }
 
+-- A rate as the most it allows, for errors.
+fn _rateWords(r Rate) String = match (r) {
+	Rate.constant: "a constant";
+	Rate.init: "a constant or a value known when the node is made";
+	Rate.reset: "fixed for each note";
+	Rate.block: "computed from controls or note parameters";
+	Rate.audio: "an audio signal";
+};
+
 fn _impError(msg String) Void {
 	var ctx Ctx = `scCtx;
 	ctx.errors push!(msg);
@@ -466,13 +475,28 @@ fn _bufIdxFor(bvId Int) Int {
 
 -- True for values readable at note-on time: constants, note params,
 -- controls (inputs with a spec), and init-rate values.
+-- What a lookup can compute at note-on: note parameters, controls, values
+-- known at init, and arithmetic, comparisons, casts, selections and shape
+-- operations on them. Codegen inlines it into the lookup (cgNoteOnValue).
 fn _bankLookupInputOK(n NIdx) Bool {
 	var ctx Ctx = `scCtx;
 	match (ctx.kind[n]) {
 		constant(_, _):      true;
+		sampleRate:          true;
+		sampleDur:           true;
 		noteParamK(_, _, _): true;
 		inletK(_, _, sp):    match (sp) { some(_): true; none: false; };
-		_:                   ctx.nrate[n] <= Rate.init;
+		_: {
+			if (ctx.nrate[n] <= Rate.init) { return true; }
+			let pure = match (ctx.kind[n]) {
+				unopK(_): true; binopK(_): true; compareopK(_): true; castopK(_): true;
+				reduceK(_, _): true; vecK(_): true; selectK: true;
+				_: false;
+			};
+			if (!pure) { return false; }
+			for (x : ctx.ins[n]) { if (!(x _bankLookupInputOK)) { return false; } }
+			true
+		}
 	}
 }
 
@@ -830,6 +854,13 @@ fn _importExpr(e SignalExpr) Void {
 			_mapId(e.id, _addExprNode(NodeKind.debugK(label, period, consecutive, sn), ins,
 				ctx.nrate[ins[0]], ANY_NUM, scalarShape()));
 		}
+		rateLimit(r, what): {
+			let ins = e _resolveIns;
+			if (ctx.nrate[ins[0]] > r) {
+				_impError("%^ must be %^, and is %^" fmt(what, _rateWords(r), _rateWords(ctx.nrate[ins[0]])));
+			}
+			_mapId(e.id, ins[0]);
+		}
 		voiceDone: {
 			-- One per voice body (a second declaration replaces the first in
 			-- codegen's scan); a sink, so it survives the sink-rooted walk.
@@ -870,7 +901,7 @@ fn _importExpr(e SignalExpr) Void {
 			-- be evaluated at that moment (mirrors bankLookupInputOK).
 			for (n : ins) {
 				if (!(n _bankLookupInputOK)) {
-					_impError("bank lookup pitch/velocity must be a note param, control, constant, or init-rate value (computable at note-on)");
+					_impError("bank lookup pitch/velocity must be computed at note-on: from note parameters, controls and values known at init, by arithmetic, comparisons, casts, selections and shape operations (no audio signals, random numbers or state)");
 				}
 			}
 			-- BankLookup: rate FORCED to Reset (a latch), i32, sink; one

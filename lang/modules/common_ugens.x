@@ -781,7 +781,6 @@ fn xline(lo, hi, dur) S = lo * (hi / lo) pow(ramp(dur));
 -- the output continuous -- the same trick the original delay-indexed
 -- version used.
 
-fn lfnoise0(freq S, chans Int) S = lfnoise0(freq, chansShape(chans max(1)));
 fn lfnoise0(freq S, sh AsShape) S {
 	let trig = freq phasor eoc;
 	let y = delayVar() init(1, birand(sh, Rate.init));
@@ -789,7 +788,6 @@ fn lfnoise0(freq S, sh AsShape) S {
 	y(1)
 }
 
-fn lfnoise1(freq S, chans Int) S = lfnoise1(freq, chansShape(chans max(1)));
 fn lfnoise1(freq S, sh AsShape) S {
 	let p = freq phasor;
 	let trig = p eoc;
@@ -808,7 +806,6 @@ fn lfnoise1(freq S, sh AsShape) S {
 -- Cubic (Catmull-Rom) noise, one period of latency so the curve has a point
 -- ahead of it. Stands in for SC's LFNoise2 (parabolic) when translating SC
 -- examples, since only the cubic variant is available here.
-fn lfnoise3(freq S, chans Int) S = lfnoise3(freq, chansShape(chans max(1)));
 fn lfnoise3(freq S, sh AsShape) S {
 	let p = freq phasor;
 	let trig = p eoc;
@@ -883,39 +880,32 @@ fn pinkingFilterEcoMat(x S) S
     0.1848 * x + d write(aCoeffs * d(1) + bCoeffs * x) sum;
 }
 
-fn pinkmf(chans Int = 1) S = 0.25 * white(chans) pinkingFilterMat;
-fn pinkmfe(chans Int = 1) S = 0.25 * white(chans) pinkingFilterEcoMat;
+fn pinkmf(sh AsShape = 1) S = 0.25 * white(sh) pinkingFilterMat;
+fn pinkmfe(sh AsShape = 1) S = 0.25 * white(sh) pinkingFilterEcoMat;
 */
 
 
-fn white(chans Int = 1) S = birand(chans);
-fn white(sh AsShape) S = birand(sh);
+fn white(sh AsShape = 1) S = birand(sh);
 
 -- Measured at fs = 48 kHz: 1/f within +/-0.05 dB from 100 Hz to Nyquist
 -- (+/-0.2 dB from 20 Hz); flattens to white below ~10 Hz (lowest pole).
-fn pinkf(chans Int = 1) S = 0.25 * white(chans) pinkingFilter;
-fn pinkf(sh AsShape) S = 0.25 * white(sh) pinkingFilter;
+fn pinkf(sh AsShape = 1) S = 0.25 * white(sh) pinkingFilter;
 
 -- Measured at fs = 48 kHz: 1/f within +/-0.6 dB over 20 Hz-20 kHz;
 -- flattens to white below ~20 Hz.
-fn pinkfe(chans Int = 1) S = 0.25 * white(chans) pinkingFilterEco;
-fn pinkfe(sh AsShape) S = 0.25 * white(sh) pinkingFilterEco;
+fn pinkfe(sh AsShape = 1) S = 0.25 * white(sh) pinkingFilterEco;
 
 
-fn violet(chans Int = 1) S = 0.5 * white(chans) diff;
-fn violet(sh AsShape) S = 0.5 * white(sh) diff;
+fn violet(sh AsShape = 1) S = 0.5 * white(sh) diff;
 
-fn blue(chans Int = 1) S = 2.0 * pinkf(chans) diff;
-fn blue(sh AsShape) S = 2.0 * pinkf(sh) diff;
+fn blue(sh AsShape = 1) S = 2.0 * pinkf(sh) diff;
 
-fn red(chans Int = 1, a=0.05) S = red(chansShape(chans max(1)), a);
-fn red(sh AsShape, a Float = 0.05) S {
+fn red(sh AsShape = 1, a Float = 0.05) S {
 	let y = delayVar();
 	y <- (y(1) + sh birand * a) bfold_cheaper
 }
 
-fn gray(chans Int = 1) S = gray(chansShape(chans max(1)));
-fn gray(sh AsShape) S {
+fn gray(sh AsShape = 1) S {
 	let r = delayVar() init(1, rand64(sh, Rate.init));
 	(r <- r(1) ^ (1 << (rand64(sh) & 63))) f64 * 1.084202172485504434e-19 |> f32
 }
@@ -995,9 +985,8 @@ fn _pinks(n Dim) S {
 	((total + 40 * aux - 2522015791327477760 i64) f64) * 4.336808689942017736e-19 |> f32
 }
 
-fn pink(chans Int = 1) S = chans == 1 ? _pink1() : _pinks(chans asDim);
 -- Independent generators for each channel of the shape.
-fn pink(sh AsShape) S {
+fn pink(sh AsShape = 1) S {
 	let s = sh asShape;
 	if (s.rank == 0) { return _pink1(); }
 	let p = _pinks(s chansDim);
@@ -1005,31 +994,24 @@ fn pink(sh AsShape) S {
 }
 
 -- 1 with probability `prob`, else zero, each sample.
-fn coin(prob AsSignal, chans Int = 1) S = urand(chans) < prob;
-fn coin(prob AsSignal, sh AsShape) S = urand(sh) < prob;
+fn coin(prob AsSignal, sh AsShape = 1) S = urand(sh) < prob;
 
 -- velvet noise = `density` 1's each second (on average), otherwise zero.
-fn velvet(density AsSignal, chans Int = 1) S = coin(density * T(), chans);
-fn velvet(density AsSignal, sh AsShape) S = coin(density * T(), sh);
+fn velvet(density AsSignal, sh AsShape = 1) S = coin(density * T(), sh);
 
 -- dust = `density` values of random unipolar values each second (on average), otherwise zero.
-fn dust(density AsSignal, chans Int = 1) S = urand(chans) * velvet(density, chans);
-fn dust(density AsSignal, sh AsShape) S = urand(sh) * velvet(density, sh);
+fn dust(density AsSignal, sh AsShape = 1) S = urand(sh) * velvet(density, sh);
 
 -- dust2 = `density` values of random bipolar values each second (on average), otherwise zero.
-fn dust2(density AsSignal, chans Int = 1) S = birand(chans) * velvet(density, chans);
-fn dust2(density AsSignal, sh AsShape) S = birand(sh) * velvet(density, sh);
+fn dust2(density AsSignal, sh AsShape = 1) S = birand(sh) * velvet(density, sh);
 
 -- randomly panned, randomly timed, random amplitude impulses: a 2 x chans
 -- matrix (row 0 left, row 1 right); `sum(cols)` mixes it to stereo.
-fn pandust(density AsSignal, chans Int = 1) S = urand(chans) panfuns stack * velvet(density, chans);
-fn pandust(density AsSignal, sh AsShape) S = urand(sh) panfuns stack * velvet(density, sh);
+fn pandust(density AsSignal, sh AsShape = 1) S = urand(sh) panfuns stack * velvet(density, sh);
 
-fn dustep(freq AsSignal, chans Int = 1) S = white(chans) sampleAndHold(velvet(freq, chans));
-fn dustep(freq AsSignal, sh AsShape) S = white(sh) sampleAndHold(velvet(freq, sh));
+fn dustep(freq AsSignal, sh AsShape = 1) S = white(sh) sampleAndHold(velvet(freq, sh));
 
-fn exprand(a AsSignal, b AsSignal, chans Int = 1, rate = Rate.audio) S = urand(chans, rate) uniexp(a, b);
-fn exprand(a AsSignal, b AsSignal, sh AsShape, rate = Rate.audio) S = urand(sh, rate) uniexp(a, b);
+fn exprand(a AsSignal, b AsSignal, sh AsShape = 1, rate = Rate.audio) S = urand(sh, rate) uniexp(a, b);
 
 
 -- mouse input
@@ -1374,8 +1356,10 @@ fn comb(x S, delayTime AsSignal, maxDelayTime AsSignal, decayTime AsSignal, inte
 }
 
 -- no interpolation comb delay
+-- The delay time is fixed: a constant or a value known when the node is made.
 fn combn(x S, delayTime AsSignal, decayTime AsSignal) S {
-	x comb(delayTime, delayTime, decayTime, Interpolation.none)
+	let t = delayTime atMost(Rate.init, "the delay time of combn");
+	x comb(t, t, decayTime, Interpolation.none)
 }
 
 -- linear interpolation comb delay
@@ -1390,11 +1374,13 @@ fn combc(x S, delayTime AsSignal, maxDelayTime AsSignal, decayTime AsSignal) S {
 
 
 -- plain (no feedback) delay lines -- SC's DelayN/DelayC.
+-- The delay time is fixed: a constant or a value known when the node is made.
 fn delayn(x S, delayTime AsSignal, maxDelayTime AsSignal) S {
+	let t = delayTime atMost(Rate.init, "the delay time of delayn");
 	let maxDelaySamples = maxDelayTime * fs();
 	let y = delayVar(maxDelaySamples);
 	y <- x;
-	y(delayTime * fs(), Interpolation.none)
+	y(t * fs(), Interpolation.none)
 }
 
 fn delayc(x S, delayTime AsSignal, maxDelayTime AsSignal) S {
@@ -1418,8 +1404,10 @@ fn alpas(x S, delayTime AsSignal, maxDelayTime AsSignal, decayTime AsSignal, int
 }
 
 -- no interpolation all pass delay
+-- The delay time is fixed: a constant or a value known when the node is made.
 fn alpasn(x S, delayTime AsSignal, decayTime AsSignal) S {
-	x alpas(delayTime, delayTime, decayTime, Interpolation.none)
+	let t = delayTime atMost(Rate.init, "the delay time of alpasn");
+	x alpas(t, t, decayTime, Interpolation.none)
 }
 
 -- linear interpolation all pass delay

@@ -580,13 +580,14 @@ c &lt;- (c1 + t) i32 % n;</code></pre>
             channels are the port's channels, in that order.</p>
 
             <p>A shape is written as a <code>Shape</code> value or, anywhere a shape is expected, as
-            its dimensions, outermost first. The constraint <code>AsShape</code>
-            (<code>Shape | [Int]</code>) accepts both, and <code>asShape</code> converts:</p>
+            its dimensions, outermost first, or as a number of channels. The constraint
+            <code>AsShape</code> (<code>Shape | [Int] | [Dim] | Dim | Int</code>) accepts all of
+            them, and <code>asShape</code> converts:</p>
 
             <table>
                 <tr><th>Written</th><th>Means</th><th>Rank</th><th>Channels</th></tr>
-                <tr><td><code>scalarShape()</code></td><td>one value</td><td>0</td><td>1</td></tr>
-                <tr><td><code>[4]</code>, <code>row(4)</code></td><td>a row of 4</td><td>1</td><td>4</td></tr>
+                <tr><td><code>scalarShape()</code>, <code>1</code></td><td>one value</td><td>0</td><td>1</td></tr>
+                <tr><td><code>[4]</code>, <code>row(4)</code>, <code>4</code></td><td>a row of 4</td><td>1</td><td>4</td></tr>
                 <tr><td><code>[2, 3]</code>, <code>matrix(2, 3)</code></td><td>2 rows of 3</td><td>2</td><td>6</td></tr>
                 <tr><td><code>[2, 3, 4]</code>, <code>cuboid(2, 3, 4)</code></td><td>2 planes, each 3 rows of 4</td><td>3</td><td>24</td></tr>
                 <tr><td><code>[2, 2, 3, 4]</code>, <code>shape([2, 2, 3, 4])</code></td><td>rank 4, the most</td><td>4</td><td>48</td></tr>
@@ -599,8 +600,8 @@ c &lt;- (c1 + t) i32 % n;</code></pre>
 
             <p>Functions that make signals take an <code>AsShape</code>: <code>tensor</code>,
             <code>fill</code>, <code>inlet</code>, <code>control</code>, <code>urand</code>,
-            <code>birand</code>, <code>rand64</code>, and <code>reshape</code>. Those that took a
-            channel count still do, and a count is a row (a count of 1 is a scalar):</p>
+            <code>birand</code>, <code>rand64</code>, and <code>reshape</code>. A number is a count
+            of channels: a row, and a count of 1 is a scalar:</p>
 
 <pre><code><span class="hl-kw">fn</span> gainsAndNoise() S {
     <span class="hl-kw">let</span> spec = ControlSpec { lo: <span class="hl-num">0.0</span>, hi: <span class="hl-num">1.0</span>, init: <span class="hl-num">0.25</span>, warp: ControlWarp.linear };
@@ -722,9 +723,9 @@ broadcasts defSynth(<span class="hl-str">"broadcasts"</span>) <span class="hl-kw
                     <td>Scalars or arrays of them (arrays become multichannel constants)</td></tr>
                 <tr><td><code>AsSignal</code></td><td><code>SignalExpr | AsConstantSignal</code></td>
                     <td>Anything usable as a signal input</td></tr>
-                <tr><td><code>AsShape</code></td><td><code>Shape | [Int]</code></td>
-                    <td>A shape, or its dimensions outermost first (<a href="#chans">&sect;2.3</a>);
-                    <code>asShape</code> converts</td></tr>
+                <tr><td><code>AsShape</code></td><td><code>Shape | [Int] | [Dim] | Dim | Int</code></td>
+                    <td>A shape, its dimensions outermost first, or a number of channels
+                    (<a href="#chans">&sect;2.3</a>); <code>asShape</code> converts</td></tr>
             </table>
 
             <p>All the operators in <a href="#operators">&sect;4</a> have overloads accepting
@@ -739,7 +740,7 @@ broadcasts defSynth(<span class="hl-str">"broadcasts"</span>) <span class="hl-kw
                 <tr><td><code>asSignal(x)</code></td><td>Convert a scalar, array, or signal to <code>S</code>. Identity on signals.</td></tr>
                 <tr><td><code>scalar(x)</code></td><td>1-channel constant from a <code>Bool</code>/<code>Int</code>/<code>Fraction</code>/<code>Float</code>.</td></tr>
                 <tr><td><code>vec(v)</code></td><td>A row constant from an array; width = <code>v length</code>. A plain array used as a signal is the same.</td></tr>
-                <tr><td><code>fill(chans, x)</code><br><code>fill(shape, x)</code></td><td>Constant with <code>x</code> in every channel of a row of <code>chans</code>, or of any shape (an <code>AsShape</code>: <code>fill([2, 3], 0.5)</code>).</td></tr>
+                <tr><td><code>fill(shape, x)</code></td><td>Constant with <code>x</code> in every channel of a shape (an <code>AsShape</code>: <code>fill(4, 0.5)</code> is a row of 4, <code>fill([2, 3], 0.5)</code> 2 rows of 3).</td></tr>
                 <tr><td><code>tensor(shape, values)</code></td><td>A constant of any shape, the values in row-major order (the last dimension fastest), repeating to fill: <code>tensor([2, 3], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])</code>; <code>tensor([4, 4], [1.0, 0.0])</code> alternates 1 and 0.</td></tr>
                 <tr><td><code>tensor(nested)</code></td><td>A constant written as nested arrays, whose nesting is the shape: <code>tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])</code> is 2&times;3, as is <code>tensor([1.0, 2.0, 3.0; 4.0, 5.0, 6.0])</code> (a run of n semicolons in an array literal closes n levels). Up to 4 levels; every row at a level must have the same length.</td></tr>
             </table>
@@ -897,6 +898,7 @@ x reshape([<span class="hl-num">6</span>, -<span class="hl-num">1</span>])  <spa
                 <tr><td><code>inlet(typ, chans = 1, name = "in")</code><br><code>inlet(typ, shape, name)</code></td><td>Declare an input port. <code>typ</code> is a <code>NumType</code> (usually <code>FLOAT32</code>). A synthdef with inlets is an effect: the engine patches other nodes' outputs into it with <code>connect</code>. Unconnected, it holds 0, or a value set on it with <code>setInput</code> (<a href="#controls">&sect;7</a>).</td></tr>
                 <tr><td><code>outlet(a, name = "out")</code></td><td>Declare an output port carrying <code>a</code>. Every synthdef needs at least one; multiple named outlets are allowed. The outlet's channel count is the signal's.</td></tr>
                 <tr><td><code>debug(input, label = "debug", period = 4096, consecutive = 1)</code></td><td>Periodically dump the signal's value(s) to stderr: every <code>period</code> samples, print the next <code>consecutive</code> samples of all channels with the absolute sample time and <code>label</code>. Returns its input unchanged, so it drops into a pipeline: <code>x debug(<span class="hl-str">"x"</span>, <span class="hl-num">1024</span>, <span class="hl-num">4</span>)</code>.</td></tr>
+                <tr><td><code>atMost(input, rate, what)</code></td><td>Refuse the def unless <code>input</code> changes no faster than <code>rate</code>; the error names it as <code>what</code>. For an argument a ugen reads as fixed: <code>delayn</code> passes its delay time through <code>atMost(Rate.init, <span class="hl-str">"the delay time of delayn"</span>)</code>. Returns its input unchanged.</td></tr>
             </table>
 
 <pre><code><span class="cmt">-- A stereo effect: soft-clip whatever is patched in</span>
@@ -1303,7 +1305,10 @@ loadBuffer(<span class="hl-num">100</span>, <span class="hl-num">0</span>, <span
             <p>In the graph, <code>bank lookup(pitch, velocity)</code> resolves one sample of the
             bank. The lookup runs at <code>Rate.reset</code> &mdash; once per note-on inside a
             voicer (once at init in a non-voicer graph). Its inputs are <em>latched</em> at that
-            moment, so they must be note params, controls, constants, or init-rate values. The
+            moment, so they must be computed then: from note params, controls, constants and
+            init-rate values, by arithmetic, comparisons, casts, selections and shape operations
+            (<code>lookup(pitch + [<span class="hl-num">0</span>, <span class="hl-num">12</span>], vel)</code> looks up the note and the octave above, a channel each).
+            Audio signals, random numbers and anything with state are refused. The
             result is a <code>BankSample</code>: read it with <code>read</code>/<code>vread</code>
             exactly like a buffer, and use its metadata accessors to compute the playback rate.</p>
 
@@ -2256,10 +2261,12 @@ fillBuffer(<span class="hl-num">100</span>, <span class="hl-num">0</span>, <span
             <table>
                 <tr><th>Function</th><th>Description</th></tr>
                 <tr><td><code>comb(x, delayTime, maxDelayTime, decayTime, interp = lagrange)</code></td><td>Feedback comb filter &mdash; echoes / Karplus-Strong-style resonance.</td></tr>
-                <tr><td><code>combn(x, delayTime, decayTime)</code></td><td>Non-interpolated comb (fixed delay).</td></tr>
+                <tr><td><code>combn(x, delayTime, decayTime)</code></td><td>Non-interpolated comb with a fixed delay: <code>delayTime</code> must be a constant or a value known when the node is made (<code>Rate.init</code>), and is also the maximum. Anything else is refused.</td></tr>
                 <tr><td><code>combl</code> / <code>combc(x, delayTime, maxDelayTime, decayTime)</code></td><td>Linear / cubic interpolated combs (modulatable delay).</td></tr>
                 <tr><td><code>alpas(x, delayTime, maxDelayTime, decayTime, interp = lagrange)</code></td><td>Schroeder allpass delay &mdash; flat magnitude response, dense echoes; the reverb building block.</td></tr>
-                <tr><td><code>alpasn(x, delayTime, decayTime)</code>, <code>alpasl</code>, <code>alpasc(...)</code></td><td>Interpolation variants, as with comb.</td></tr>
+                <tr><td><code>alpasn(x, delayTime, decayTime)</code>, <code>alpasl</code>, <code>alpasc(...)</code></td><td>Interpolation variants, as with comb; <code>alpasn</code>'s delay time is fixed, as <code>combn</code>'s.</td></tr>
+                <tr><td><code>delayn(x, delayTime, maxDelayTime)</code></td><td>Plain delay line without interpolation. <code>delayTime</code> is fixed, as <code>combn</code>'s.</td></tr>
+                <tr><td><code>delayc(x, delayTime, maxDelayTime)</code></td><td>Plain delay line with cubic interpolation; the delay time may change.</td></tr>
                 <tr><td><code>apverb(x, delayTime, decayTime, n = 6)</code></td><td>A quick random reverb: <code>n</code> chained allpass delays with random times up to <code>delayTime</code>.</td></tr>
             </table>
 

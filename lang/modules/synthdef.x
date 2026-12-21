@@ -160,14 +160,16 @@ fn cuboid(planes AsDim, rows AsDim, cols AsDim) Shape = shape([planes asDim, row
 
 -- Anything that names a shape: a Shape, or its dimensions outermost first
 -- ([2, 3] is 2 rows of 3; [] is a scalar), or one Dim (a row of that many
--- channels). Every function taking a shape takes an AsShape:
--- tensor([2, 3], values), control("gains", spec, [4, 2]), white(n).
+-- channels), or a number of channels (one is a scalar, more a row). Every
+-- function taking a shape takes an AsShape: tensor([2, 3], values),
+-- control("gains", spec, [4, 2]), white(n).
 -- A list holding a Dim is a [Dim]: a number in it is written `2 asDim`.
-constraint AsShape = Shape | [Int] | [Dim] | Dim;
+constraint AsShape = Shape | [Int] | [Dim] | Dim | Int;
 fn asShape(s Shape) Shape = s;
 fn asShape(dims [Int]) Shape = shape(dims);
 fn asShape(dims [Dim]) Shape = shape(dims);
 fn asShape(n Dim) Shape = chansShape(n);
+fn asShape(n Int) Shape = chansShape(n max(1));
 
 -- Dimension d (0 .. MAX_RANK - 1) as a number.
 fn dimAt(s Shape, d Int) Int = s.dims[d] value;
@@ -475,9 +477,6 @@ fn scalar(x Float) S {
 	SignalExprKind.float([x], x numType, scalarShape()) _newSignalExpr
 }
 
-fn fill(chans Int, x Int) S = fill(chansShape(chans max(1)), x);
-fn fill(chans Int, x Fraction) S = fill(chansShape(chans max(1)), x);
-fn fill(chans Int, x Float) S = fill(chansShape(chans max(1)), x);
 
 -- How many values a constant of shape sh holds when they are all the same:
 -- one when the number of channels depends on an argument.
@@ -802,6 +801,9 @@ enum SignalExprKind {
 	spectralFrame Int,
 
 	debug(String, Int, Int),
+	-- Its input may change no faster than the rate given; the String names
+	-- the input in the error.
+	rateLimit(Rate, String),
 }
 
 ---------------------------------------------------------------------------
@@ -830,9 +832,8 @@ fn sharedIn(slot Int, rate Rate = Rate.audio) S {
 
 -- An input port. Shape and element type are fixed; what feeds it is up to
 -- the engine at run time (a connection, or a value set on it).
-fn inlet(typ NumType, chans Int = 1, name String = "in") S = inlet(typ, chansShape(chans max(1)), name);
 
-fn inlet(typ NumType, sh AsShape, name String = "in") S {
+fn inlet(typ NumType, sh AsShape = 1, name String = "in") S {
     SignalExprKind.inlet(typ, sh asShape, name, Option<InletSpec>.none) _newSignalExpr
 }
 
@@ -848,50 +849,34 @@ fn _specInlet(name String, spec ControlSpec, kind ControlKind, sh Shape) S {
         Option<InletSpec>.some(InletSpec { spec: spec, kind: kind })) _newSignalExpr
 }
 
-fn control(name String, spec ControlSpec, chans Int = 1) S =
-    _specInlet(name, spec, ControlKind.continuous, chansShape(chans max(1)));
-fn control(name String, spec ControlSpec, sh AsShape) S =
+fn control(name String, spec ControlSpec, sh AsShape = 1) S =
     _specInlet(name, spec, ControlKind.continuous, sh asShape);
 
 -- Momentary control (0..1, init 0): set with an impulse, so a nonzero value
 -- lasts one sample (retrigger an envelope, reset a phase). UIs render a button.
-fn trigger(name String, chans Int = 1) S =
-    _specInlet(name, ControlSpec { lo: 0.0, hi: 1.0, init: 0.0, warp: ControlWarp.linear },
-               ControlKind.trigger, chansShape(chans max(1)));
-fn trigger(name String, sh AsShape) S =
+fn trigger(name String, sh AsShape = 1) S =
     _specInlet(name, ControlSpec { lo: 0.0, hi: 1.0, init: 0.0, warp: ControlWarp.linear },
                ControlKind.trigger, sh asShape);
 
 -- Latched on/off control (0 or 1). UIs render a toggle.
-fn toggle(name String, init Float = 0.0, chans Int = 1) S =
-    _specInlet(name, ControlSpec { lo: 0.0, hi: 1.0, init: init, warp: ControlWarp.linear },
-               ControlKind.boolean, chansShape(chans max(1)));
-fn toggle(name String, init Float, sh AsShape) S =
+fn toggle(name String, init Float = 0.0, sh AsShape = 1) S =
     _specInlet(name, ControlSpec { lo: 0.0, hi: 1.0, init: init, warp: ControlWarp.linear },
                ControlKind.boolean, sh asShape);
 
 -- Integer choice control: 0 .. numChoices-1 in unit steps. UIs render a
 -- number box.
-fn choice(name String, numChoices Int, init Int = 0, chans Int = 1) S =
-    _specInlet(name, ControlSpec { lo: 0.0, hi: (numChoices - 1) toFloat, init: init toFloat,
-                                   warp: ControlWarp.step(1.0) },
-               ControlKind.select, chansShape(chans max(1)));
-fn choice(name String, numChoices Int, init Int, sh AsShape) S =
+fn choice(name String, numChoices Int, init Int = 0, sh AsShape = 1) S =
     _specInlet(name, ControlSpec { lo: 0.0, hi: (numChoices - 1) toFloat, init: init toFloat,
                                    warp: ControlWarp.step(1.0) },
                ControlKind.select, sh asShape);
 
--- A note parameter of the enclosing voicer: `chans` columns of its voiced
--- synth's `notes` input (gate is column 0; the others follow in the order
--- they are declared). Set per note by noteOn / noteSetParams.
-fn noteParam(name String, spec ControlSpec, chans Int = 1) S {
-    SignalExprKind.noteParam(spec, chans max(1) pow2Compat, name) _newSignalExpr
-}
--- A shaped note parameter: as many columns as the shape has channels,
--- read as that shape.
-fn noteParam(name String, spec ControlSpec, sh AsShape) S {
+-- A note parameter of the enclosing voicer: as many columns of its voiced
+-- synth's `notes` input as the shape has channels (gate is column 0; the
+-- others follow in the order they are declared), read as that shape. Set
+-- per note by noteOn / noteSetParams.
+fn noteParam(name String, spec ControlSpec, sh AsShape = 1) S {
     let s = sh asShape;
-    let p = noteParam(name, spec, s chans);
+    let p = SignalExprKind.noteParam(spec, s chans, name) _newSignalExpr;
     s.rank <= 1 ? p : p reshape(s)
 }
 
@@ -982,6 +967,15 @@ fn debug(input S, label String = "debug", period Int = 4096, consecutive Int = 1
     input
 }
 
+-- The def is refused unless `input` changes no faster than `r`: for an
+-- argument a ugen reads as fixed, such as the delay time of `delayn`.
+-- `what` names it in the error. Returns the input unchanged.
+fn atMost(input AsSignal, r Rate, what String) S {
+    let x = input asSignal;
+    SignalExprKind.rateLimit(r, what) _newSignalExpr([x]);
+    x
+}
+
 ---------------------------------------------------------------------------
 -- Random numbers
 
@@ -989,27 +983,20 @@ fn debug(input S, label String = "debug", period Int = 4096, consecutive Int = 1
 -- directly: the synthc importer has no lowering for RandOp.frand/irand (see
 -- lang/modules/synthc/importer.x, "FRand/IRand is not supported by the
 -- synthdef compiler") and urand's lowering is already exercised end-to-end.
-fn frand(lo Float, hi Float, chans Int = 1, rate Rate = Rate.audio) S =
-    lo + (hi - lo) * urand(chans, rate);
-fn frand(lo Float, hi Float, sh AsShape, rate Rate = Rate.audio) S =
+fn frand(lo Float, hi Float, sh AsShape = 1, rate Rate = Rate.audio) S =
     lo + (hi - lo) * urand(sh, rate);
 -- Uniform integer in [lo, hi] inclusive. Same urand-based construction as
 -- frand above, for the same reason (no synthc lowering for RandOp.irand);
 -- the min() guards the one-in-2^24 f32 case where u*(n) rounds up to n.
-fn irand(lo Int, hi Int, chans Int = 1, rate Rate = Rate.audio) S =
-    (lo + min(hi - lo, (urand(chans, rate) * (hi - lo + 1)) floor)) i32;
-fn irand(lo Int, hi Int, sh AsShape, rate Rate = Rate.audio) S =
+fn irand(lo Int, hi Int, sh AsShape = 1, rate Rate = Rate.audio) S =
     (lo + min(hi - lo, (urand(sh, rate) * (hi - lo + 1)) floor)) i32;
-fn urand(chans Int = 1, rate Rate = Rate.audio) S = urand(chansShape(chans max(1)), rate);
-fn birand(chans Int = 1, rate Rate = Rate.audio) S = birand(chansShape(chans max(1)), rate);
-fn rand64(chans Int = 1, rate Rate = Rate.audio) S = rand64(chansShape(chans max(1)), rate);
-fn urand(sh AsShape, rate Rate = Rate.audio) S {
+fn urand(sh AsShape = 1, rate Rate = Rate.audio) S {
     SignalExprKind.random(RandOp.unipolar, rate, sh asShape) _newSignalExpr
 }
-fn birand(sh AsShape, rate Rate = Rate.audio) S {
+fn birand(sh AsShape = 1, rate Rate = Rate.audio) S {
     SignalExprKind.random(RandOp.bipolar, rate, sh asShape) _newSignalExpr
 }
-fn rand64(sh AsShape, rate Rate = Rate.audio) S {
+fn rand64(sh AsShape = 1, rate Rate = Rate.audio) S {
     SignalExprKind.random(RandOp.bits, rate, sh asShape) _newSignalExpr
 }
 

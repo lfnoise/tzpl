@@ -20,6 +20,13 @@ documentation site as the Changelog page.
   given to `fill` and `reshape`.
 - A sample bank lookup with several channels of pitch or velocity makes a
   lookup for each.
+- A sample bank lookup's pitch and velocity may be computed from note
+  parameters, controls and values known at init, as `pitch + [0, 12]` for
+  the note and the octave above. Only those, unchanged, were accepted.
+- A number is a shape (`AsShape`): a count of channels. The overloads that
+  took `chans Int` beside an `AsShape` are gone; calls are unchanged.
+- `atMost(input, rate, what)` refuses a def whose input changes faster than
+  the rate given.
 
 ### Changed
 
@@ -32,6 +39,9 @@ documentation site as the Changelog page.
   known range is refused; clip it, or give the maximum separately.
 - The random numbers `pink(n)` draws for n above 1 come in another order;
   its spectrum is the same.
+- `combn`, `delayn` and `alpasn` refuse a delay time that is not a constant
+  or a value known when the node is made. Use `combl`, `combc`, `delayc`,
+  `alpasl` or `alpasc` for a delay time that changes.
 
 - `ksPluck` (instruments.x) plays about 10 dB louder, as loud as `wtLead`
   at the same amp; it was 11 dB quieter than `wtLead` and 17 dB quieter
