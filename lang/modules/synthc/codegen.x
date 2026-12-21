@@ -5337,6 +5337,7 @@ fn genInitFun(ctx Ctx, name String) String {
 		if (ctx _isVoiceGraph(_loopRootGraph(ctx, li))) { s = s $ genLoop(ctx, li); }
 	}
 	s = s $ ctx genParamGroupInit;
+	s = s $ ctx genConstOutInit;
 	s = s $ "\treturn tzpl_errNone;\n}\n\n";
 	s
 }
@@ -5905,6 +5906,113 @@ fn genGatherFun(ctx Ctx, name String) String {
 		}
 	}
 	s $ "}\n\n"
+}
+
+---------------------------------------------------------------------------
+-- Constant outputs (ABI tzpl_OutPort). An output is reported constant for the
+-- block when its value is a pure function, sample by sample, of inputs that
+-- are constant this call and of values fixed between calls (init, reset);
+-- the engine passes the flag on to the inputs it feeds, so the next node's
+-- parameter groups can skip their per-sample work. A library ugen's inputs
+-- are plain inlets (audio rate), so this is decided at run time from the
+-- inputs' own flags, not from where the analysis placed the node.
+--
+-- The flag means "one value since the start of the block": a block can reach
+-- a node in several calls (its own voice reset, a graph edit), and a later
+-- call clears the flag if the value moved. version is bumped whenever the
+-- value differs from the last constant one reported.
+
+struct ConstOut { x NIdx, srcs [NIdx] }
+
+-- Collect the inlets n is computed from into srcs; false if n depends on
+-- anything else that can change within a call (state, delays, random draws,
+-- buffers, voicers, control flow).
+fn _constOutCone(ctx Ctx, n NIdx, seen [Int: Bool], srcs [NIdx]) Bool {
+	if (seen[n] isSome) { return true; }
+	seen[n] = true;
+	match (ctx.kind[n]) {
+		inletK(_, _, _): { srcs push!(n); return true; }
+		_: {}
+	}
+	if (ctx.nrate[n] <= Rate.reset) { return true; }
+	let pure = match (ctx.kind[n]) {
+		unopK(_): true; binopK(_): true; compareopK(_): true; castopK(_): true;
+		reduceK(_, _): true; vecK(_): true; selectK: true;
+		_: false;
+	};
+	if (!pure) { return false; }
+	for (x : ctx.ins[n]) { if (!(ctx _constOutCone(x, seen, srcs))) { return false; } }
+	true
+}
+
+fn _constOuts(ctx Ctx) [ConstOut] {
+	var out [ConstOut] = [];
+	if (formsOff("noconstout")) { return out; }
+	for (x : ctx.outlets) {
+		if (ctx.ins[x] isEmpty) { continue; }
+		var srcs [NIdx] = [];
+		var seen [Int: Bool] = [:];
+		if (ctx _constOutCone(ctx.ins[x][0], seen, srcs)) { out push!(ConstOut { x: x, srcs: srcs }); }
+	}
+	out
+}
+
+fn _outSerial(ctx Ctx, x NIdx) Int = match (ctx.kind[x]) { outletK(_, sn): sn; inletK(_, sn, _): sn; _: NONE; };
+
+fn genConstOutDecls(ctx Ctx) String {
+	let cos = ctx _constOuts;
+	if (cos isEmpty) { return ""; }
+	var s = "\t// constant outputs: the last constant value reported, and whether one was\n";
+	for (co : cos) {
+		let sn = ctx _outSerial(co.x);
+		let t = cppType(ctx.typ[co.x]);
+		if (ctx _symChans(co.x)) {
+			_symAlloc("oc_last%^" fmt(sn), ctx _csz(co.x));
+			_symAlloc("oc_on%^" fmt(sn), ctx _csz(co.x));
+			s = s $ "\t%^* oc_last%^;\n\tu8* oc_on%^;\n" fmt(t, sn, sn);
+		} else {
+			s = s $ "\t%^ oc_last%^[%^];\n\tu8 oc_on%^[%^];\n" fmt(t, sn, ctx _csz(co.x), sn, ctx _csz(co.x));
+		}
+	}
+	s $ "\n"
+}
+
+fn genConstOutInit(ctx Ctx) String {
+	var s = "";
+	for (co : ctx _constOuts) {
+		let sn = ctx _outSerial(co.x);
+		s = s $ (ctx _symChans(co.x) ? "\tmemset(p->oc_on%^, 0, (size_t)(%^));\n" fmt(sn, ctx _csz(co.x))
+		                             : "\tmemset(p->oc_on%^, 0, sizeof(p->oc_on%^));\n" fmt(sn, sn));
+	}
+	s
+}
+
+-- At the end of process, after the outputs are written.
+fn genConstOutFlags(ctx Ctx) String {
+	let cos = ctx _constOuts;
+	if (cos isEmpty) { return ""; }
+	var s = "\t// constant outputs: constant since the start of the block\n";
+	for (co : cos) {
+		let sn = ctx _outSerial(co.x);
+		let t = cppType(ctx.typ[co.x]);
+		s = s $ "\t{\n\t\tbool k = true;\n";
+		var done [Int] = [];
+		for (x : co.srcs) {
+			let isn = ctx _outSerial(x);
+			if (done contains(isn)) { continue; }
+			done push!(isn);
+			s = s $ "\t\tfor (int c = 0; c < %^; ++c) k = k && p->ins[%^].isConst[c];\n" fmt(ctx _csz(x), isn);
+		}
+		s = s $ "\t\ttzpl_OutPort& o = p->outs[%^];\n" fmt(sn);
+		s = s $ "\t\tfor (int c = 0; c < %^; ++c) {\n" fmt(ctx _csz(co.x));
+		s = s $ "\t\t\tif (!k) { o.isConst[c] = 0; p->oc_on%^[c] = 0; continue; }\n" fmt(sn);
+		s = s $ "\t\t\t%^ v = ((const %^*)o.chans[c])[off];\n" fmt(t, t);
+		s = s $ "\t\t\tbool moved = !p->oc_on%^[c] || !(v == p->oc_last%^[c]);\n" fmt(sn, sn);
+		s = s $ "\t\t\tif (moved) { ++o.version[c]; p->oc_last%^[c] = v; p->oc_on%^[c] = 1; }\n" fmt(sn, sn);
+		s = s $ "\t\t\to.isConst[c] = off == 0 ? 1 : (o.isConst[c] && !moved);\n";
+		s = s $ "\t\t}\n\t}\n";
+	}
+	s
 }
 
 ---------------------------------------------------------------------------
@@ -7783,6 +7891,7 @@ fn genTickFun(ctx Ctx, name String) String {
 	for (t : texts) { s = s $ t; }
 	s = s $ ctx _voiceIdleUpdate;
 	s = s $ "\t%^_scatter(p, off, n);\n" fmt(name);
+	s = s $ ctx genConstOutFlags;
 	if (ctx _pgActive) {
 		s = s $ "\tp->pg_first = 0;\n";
 		if (ctx _pgVoices > 0) {
@@ -8324,6 +8433,7 @@ fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false,
 	s = s $ genDeclConstVars(ctx);
 	s = s $ genDeclInstVars(ctx);
 	s = s $ ctx genParamGroupDecls;
+	s = s $ ctx genConstOutDecls;
 	-- The functions come before the struct's end and alloc/free in
 	-- generation order (not in the text): with run-time voices they add
 	-- scratch members.

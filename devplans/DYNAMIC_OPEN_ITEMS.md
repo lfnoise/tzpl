@@ -43,15 +43,20 @@ close, not a reason to leave it out.
 6. **A `G` carries its shape** (decided 2026-12-21): a node, a port and a `Shape`. Each
    wrapper computes its output shape from its inputs' shapes by the rule synthc uses (lcm per
    dimension, `Dim`s allowed), which is what sizes a node from its inputs.
-7. **Generated plugins mark constant outputs.** The ABI has `isConst[c]` / `version[c]` on
-   outputs as well as inputs, and the engine passes an output's flag on to the inputs it
-   feeds (`tzpl_node.cpp`). synthc's parameter groups read the input flags, but generated
-   plugins never set the output ones (they stay 0). So a library `lpf` whose frequency comes
-   from another library node, even a constant one such as `* 2`, sees it change every sample
-   and computes its coefficients every sample, where the fused def computes them once. To
-   do: set `isConst` (and bump `version` when the value changes) on an output that is
-   constant, or computed only from inputs constant for the block. A filter frequency can
-   arrive at audio rate; this is only about its cost when it does not move.
+7. **Generated plugins mark constant outputs.** Done (2026-12-21). An output is reported
+   constant for the block when its value is computed with no state (unary, binary, compare
+   and cast operations, reductions, channel operations, select) from inputs constant this
+   call, and from values fixed between calls (init, reset). It is decided at run time from
+   the inputs' own flags, since a library ugen's inputs are plain inlets, audio rate. The
+   flag means "one value since the start of the block" (a later call of the same block
+   clears it if the value moved), and `version` is bumped whenever the value differs from
+   the last constant one reported (`codegen.x`, `genConstOutFlags`; `TZPL_FORMS=noconstout`
+   turns it off). `forms_equiv --constout` checks that a reported output is constant and its
+   version moves with it, over the dump corpus and the general bodies; 68 of 277 corpus
+   synths report one with their inputs held. Benchmark `ctlpair` (a control times 1.5
+   feeding a resonant lowpass's frequency): 0.091 ms per pair-second, against 0.447 without.
+   For the saving, the input fed must be a control (it has a spec), so that what depends on
+   it is a parameter group: the library's parameter inputs are to be controls.
 8. **Library def names are protected** (decided 2026-12-21). Defs are matched by name only,
    so a user's `defSynth(fn, "lpf")` would replace the library's `lpf` (or, without a
    compiler, silently resolve to it). The mechanism is open: the plan proposes a reserved

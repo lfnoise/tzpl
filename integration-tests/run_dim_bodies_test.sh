@@ -55,6 +55,8 @@ corpus() {
             cp "$WORK"/compile/dylib/"$stem"_r* "$WORK/ref/dylib/" 2>/dev/null || true
         done
         res="$(TZPL_RNG_SEED=0x5eed "$DRV" "$WORK/compilesym" "$WORK/ref")" || FAILED=1
+        # constant outputs of the general bodies (forms_equiv --constout)
+        co="$(TZPL_RNG_SEED=0x5eed "$DRV" --constout "$WORK/compilesym")" || { echo "$co" | grep -v '^CONSTOUT PASS' | sed "s/^/[$tag $a] /"; FAILED=1; }
         echo "$res" | grep -v '^PASS ' | sed "s/^/[$tag $a] /"
         n="$(echo "$res" | grep -c '^PASS ' || true)"
         r="$(echo "$res" | grep -c '^REFUSED ' || true)"

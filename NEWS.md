@@ -29,6 +29,12 @@ documentation site as the Changelog page.
   `chans`, `sh` or `a`); `chans` is left to mean a shape's channel count.
 - `atMost(input, rate, what)` refuses a def whose input changes faster than
   the rate given.
+- A synth reports an output as constant for the block when it is computed,
+  with no state, from inputs that are themselves constant this block (or from
+  values fixed at init). The engine passes that on, so a node fed by it
+  computes what depends only on that input once, not every sample: a
+  resonant lowpass whose frequency comes from another node's `control * 1.5`
+  costs about a fifth of what it did (benchmark `ctlpair`).
 - A buffer or sample bank read takes a `shape` (it was `chans`, a count):
   the buffer channels read, broadcast against the index as any operand is. A count is a row, as
   before; `[2, 1]` puts the channels on the first axis, so a row of n

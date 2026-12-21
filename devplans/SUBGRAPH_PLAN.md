@@ -147,7 +147,8 @@ sample banks (milestone 4 exposes them by name).
   silently.
 - Constant inputs cost little: generated plugins already skip parameter-only work when an
   input's `isConst` / `version` is unchanged. Between library nodes this needs the source to
-  flag its constant outputs, which generated plugins do not do yet (milestone 4).
+  flag its constant outputs, which generated plugins do (2026-12-21); the input fed must be a
+  control, with a spec, for what depends on it to be computed once.
 - The interpolation kind is an argument of the wrapper (`comb`, `alpas`, `delay` with
   `interp`), not part of the name the author writes; each kind is its own def under an
   internal name.
@@ -226,9 +227,9 @@ Status:
      for library defs (such as `ugen.lpf`; the spelling is open, since the def name is also
      used in C++ symbols and file names), which `defSynth` refuses except when generating the
      library. The wrapper module hides the prefix.
-   - **Constant outputs.** Generated plugins set `isConst` / `version` on their outputs, so a
-     ugen fed by another ugen that does not move skips its per-sample parameter work
-     (`DYNAMIC_OPEN_ITEMS.md`, item 7).
+   - **Constant outputs** (done 2026-12-21). Generated plugins set `isConst` / `version` on
+     their outputs, so a ugen fed by another ugen that does not move skips its per-sample
+     parameter work (`DYNAMIC_OPEN_ITEMS.md`, item 7).
 5. **Live module** `<-` for graph defs; cookbook chapter.
 
 Platform ports (iOS audio backend, AudioWorklet backend with one silo and no blocking, wasm
