@@ -20,30 +20,17 @@
 -- that does not move costs nothing per sample. A plain inlet is computed
 -- every sample whatever feeds it.
 --
--- So far: the f32 unary and binary primitive ops, filters.x, and the
--- comb, all-pass and plain delays (one def per interpolation kind, their
--- maximum delay time init-only).
+-- Here: the f32 unary and binary primitive ops, filters.x, and the comb,
+-- all-pass and plain delays (one def per interpolation kind, their maximum
+-- delay time init-only). ugenlib/ugens.x, generated from the signatures of
+-- common_ugens.x, effects.x and instruments.x by tools/ugenlib/gen_manifest.py,
+-- has the rest, and the whole defs (the fx* effects and the instruments).
 
 import synthdef.*;
 import filters.*;
 import common_ugens.*;
-
-struct UPort {
-    name String,
-    spec Option<ControlSpec>,   -- none: a plain inlet
-    initOnly Bool,              -- with a spec: an init-only control
-}
-
-struct UEntry {
-    name String,
-    ins [UPort],
-    outs [String],
-    body fn([S]) [S],
-}
-
-fn sigPort(name String) UPort = UPort { name, Option<ControlSpec>.none, false };
-fn ctlPort(name String, spec ControlSpec) UPort = UPort { name, Option<ControlSpec>.some(spec), false };
-fn initPort(name String, spec ControlSpec) UPort = UPort { name, Option<ControlSpec>.some(spec), true };
+import ugenlib.entry.*;
+import ugenlib.ugens.*;
 
 -- The name an op's def takes: its enum case ("UnaryOp.sin" -> "sin").
 fn opName(full String) String {
@@ -186,5 +173,6 @@ fn libraryEntries() [UEntry] {
     for (op : libBinaryOps) { es push!(binaryEntry(op)); }
     es append!(filterEntries());
     es append!(delayEntries());
+    es append!(ugenEntries());
     es
 }

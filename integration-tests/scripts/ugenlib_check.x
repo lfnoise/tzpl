@@ -34,7 +34,9 @@ import filters.*;
 import synthc.compile.*;
 import audio_engine.*;
 import graphdef as gd;
+import ugenlib.entry.*;
 import ugenlib.manifest.*;
+import ugenlib.ugens.*;
 import ugenlib.gen.*;
 
 fn check(what String, ok Bool) Void { println((ok ? "PASS " : "FAIL ") $ what); }
@@ -73,9 +75,10 @@ fn checkPorts(e UEntry) Bool {
             || !(ins[i].shape isEmpty)) { return false; }
         i = i + 1;
     }
+    -- an output may be wider than chans: a stereo effect gives 2 x chans
     i = 0;
     while (i < outs length) {
-        if (outs[i].name != e.outs[i] || !(outs[i].shape isEmpty)) { return false; }
+        if (outs[i].name != e.outs[i]) { return false; }
         i = i + 1;
     }
     defArgs(name) length == 1 && defArgs(name)[0].name == "chans" && defArgs(name)[0].init == 1
@@ -100,11 +103,15 @@ if (mode == "guard") {
     }
 } else {
     let entries = libraryEntries();
-    let failed = defineLibrary(entries) await;
-    check("the library defines all %^ defs" fmt(entries length), failed isEmpty);
+    let wholes = wholeEntries();
+    let failed = defineLibrary() await;
+    check("the library defines all %^ defs (failed: %^)" fmt(entries length + wholes length, failed toString), failed isEmpty);
     var bad [String] = [];
     for (e : entries) { if (!(e checkPorts)) { bad push!(e libDefName); } }
     check("every def has the manifest's ports and a chans argument (wrong: %^)" fmt(bad toString), bad isEmpty);
+    var missing [String] = [];
+    for (w : wholes) { if (!hasSynthDef(w libDefName)) { missing push!(w libDefName); } }
+    check("every whole def is registered (missing: %^)" fmt(missing toString), missing isEmpty);
 
     -- the sources, ordinary defs
     for (k : [1, 2, 3]) { defSynth(fn() S { src(k) outlet }, "ulsrc" $ k toString) await; }

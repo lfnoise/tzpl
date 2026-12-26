@@ -11,13 +11,16 @@
 import synthdef.*;
 import synthc.compile.*;
 import audio_engine as ae;
+import ugenlib.entry.*;
 import ugenlib.manifest.*;
+import ugenlib.ugens.*;
 
 -- The channel counts each def gets a specialised body for; others use the
 -- general body.
 let libSizes = [[1], [2]];
 
 fn libDefName(e UEntry) String = ae.libraryDefPrefix $ e.name;
+fn libDefName(w UWhole) String = ae.libraryDefPrefix $ w.name;
 
 -- The graph function of an entry: its ports, `chans` channels wide, fed to
 -- its body, whose results are its outlets.
@@ -56,4 +59,26 @@ async fn defineLibrary(entries [UEntry]) [String] {
     failed
 }
 
-async fn defineLibrary() [String] = defineLibrary(libraryEntries()) await;
+-- Define every whole def, as it is. Prints one line per def; returns the
+-- failures.
+async fn defineWholes(wholes [UWhole]) [String] {
+    var failed [String] = [];
+    for (w : wholes) {
+        let name = w libDefName;
+        match (defSynthChecked(w.graph, name, w.tags) await) {
+            ok(_): { println("UGENLIB OK " $ name); }
+            err(msg): {
+                println("UGENLIB FAIL " $ name $ ": " $ msg);
+                failed push!(name);
+            }
+        }
+    }
+    failed
+}
+
+-- The whole library: every entry, then every whole def.
+async fn defineLibrary() [String] {
+    var failed = defineLibrary(libraryEntries()) await;
+    failed append!(defineWholes(wholeEntries()) await);
+    failed
+}

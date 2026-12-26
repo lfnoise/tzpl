@@ -41,6 +41,15 @@ documentation site as the Changelog page.
   (`u_rlpf`, `u_mul`), with a `chans` argument (default 1; bodies made for 1
   and 2 channels, the general body for others) and its parameters as
   controls.
+- The ugen library covers `common_ugens.x`, `effects.x` and `instruments.x`:
+  477 defs. Every signal function is a `u_` def (its first argument an
+  inlet, its parameters controls with specs, maximum delays init-only), and
+  the `fx*` effects and the six instruments are whole defs (`u_fxReverb`,
+  `u_ksPluck`). Overloads with different parameters are numbered:
+  `u_lag` is `lag(x, t)` and `u_lag_3` is `lag(x, u, d)`.
+- `echo`, `pingpong`, `multitap`, `matrixDelay`, `dampcomb`, `granulator` and
+  `pitchShift` take their maximum delay (or window) as a signal known at
+  init, not only a `Float`.
 - The ugen library has the comb, all-pass and plain delays, one def per
   interpolation: `u_combn`, `u_combl`, `u_combc`, `u_combLagrange`,
   `u_combSinc`, and the same for `alpas` and `delay` (`u_delayl`, ...).

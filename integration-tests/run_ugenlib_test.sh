@@ -2,8 +2,11 @@
 # The ugen library (lang/modules/ugenlib): scripts/ugenlib_check.x.
 #
 #   guard  without TZPL_UGENLIB_GEN: defSynth and defGraph refuse u_ names.
+#   ugens  lang/modules/ugenlib/ugens.x is what tools/ugenlib/gen_manifest.py
+#          writes (it is generated from the ugen modules' signatures).
 #   null   with TZPL_UGENLIB_GEN=1: every manifest entry compiles as u_<name>
-#          with the manifest's ports and a chans argument; six graph defs
+#          with the manifest's ports and a chans argument, and every whole
+#          def (the fx* effects, the instruments) is registered; six graph defs
 #          patched from library defs (filters and delays, widths 1, 2 and 3,
 #          the last the general body) play with the same expressions fused into one def, negated:
 #          the render must be exactly silent.
@@ -36,9 +39,13 @@ run_mode() {  # <mode> <expected PASS count> [env...]
     [ "$got" -eq "$want" ] || fail "[$mode] expected $want script checks, got $got"
 }
 
+# ugenlib/ugens.x is generated from the signatures of common_ugens.x,
+# effects.x and instruments.x: it must be what the generator writes now
+python3 "$ROOT/tools/ugenlib/gen_manifest.py" --check || fail "ugenlib/ugens.x is stale: run tools/ugenlib/gen_manifest.py"
+
 run_mode guard 5
-run_mode null 13 TZPL_UGENLIB_GEN=1
-run_mode sine 13 TZPL_UGENLIB_GEN=1
+run_mode null 14 TZPL_UGENLIB_GEN=1
+run_mode sine 14 TZPL_UGENLIB_GEN=1
 
 python3 - "$WORK/null.wav" "$WORK/sine.wav" <<'PY' || FAILED=1
 import struct, sys
