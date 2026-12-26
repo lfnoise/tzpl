@@ -38,6 +38,11 @@ code form, and the block engine:
 
     bash integration-tests/run_synthc_dump_test.sh        # --update to regenerate
     bash integration-tests/run_forms_equivalence_test.sh  # needs build/integration-tests/forms_equiv
+    bash integration-tests/run_ugenlib_cpp_test.sh        # app/ugenlib is current
+
+The ugen library's generated C++ (`app/ugenlib`) is checked in and linked
+into every build: after changing synthc's code generation, a ugen, or the
+library, regenerate it with `tools/ugenlib/gen_cpp.sh` and commit the result.
     ./build/integration-tests/test_block_engine
 
 Benchmarks: `bash benchmarks/block_engine/run.sh` (see its README).

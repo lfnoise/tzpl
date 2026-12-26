@@ -41,6 +41,18 @@ documentation site as the Changelog page.
   (`u_rlpf`, `u_mul`), with a `chans` argument (default 1; bodies made for 1
   and 2 channels, the general body for others) and its parameters as
   controls.
+- Graph defs have buffers and sample banks: `buffer("wave")` and
+  `sampleBank("kit")` in a graph def, bound to a node's own with `bind`
+  (several nodes can share one). Loading or filling buffer k of the graph
+  def's node goes into each node bound to it. graphugens has `osc(b, fm,
+  pm)` and `vread(b, index, interp)` on them, and a whole sample player
+  (`u_smpPerc` and the others) plays inside a voiced graph def through the
+  graph def's bank.
+- The ugen library is in every build: its generated C++ is checked in
+  (`app/ugenlib`) and linked into the apps (`TZPL_BUILD_UGENLIB`, on by
+  default), so graph defs can use it with no compiler at run time. After
+  changing a ugen, the library or synthc's code generation, run
+  `tools/ugenlib/gen_cpp.sh`; `run_ugenlib_cpp_test.sh` fails until then.
 - `graphugens`: graph defs written with the usual ugen names. `import
   graphugens.*` gives `sinosc`, `rlpf`, `comb`, `tremolo`, ... and `+ - * /`
   on graph values (`G`), each adding a library node as wide as its
@@ -111,6 +123,15 @@ documentation site as the Changelog page.
   run, with a drum kit defined in the example.
 
 ### Fixed
+
+- Fraction and Complex globals and dynamic variables were not garbage
+  collection roots: they are stored boxed, but their slots were laid out as
+  two-word inline values with no root flag, so a collection could free the
+  value and later allocations reuse it. `common_ugens`' `kSecsToMin` (1/60)
+  read as garbage in long sessions, which put a wrong constant into
+  `bpmhz`, `bpmnn`, `bpmoct` and `bpmcents`.
+- A module's Fraction or Complex global read qualified (`m.k`) loaded the
+  box's pointer as the value; it is unboxed now, as an unqualified read is.
 
 - A filter fed an affine expression of its input, such as `lfsaw * 0.3`,
   could compute wrong samples while its parameters held still (in its block

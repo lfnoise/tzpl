@@ -484,9 +484,20 @@ endif() # TZPL_BUILD_APP_JUCE
 # (that run needs a host tzpl_app, so this is a second configure). Each file
 # exports one symbol, tzpl_StaticPlugin tzplp_<def>; the table of them is
 # generated here and registered on every engine at startup (main.cpp).
+#
+# The ugen library's sources are checked in (app/ugenlib, written by
+# tools/ugenlib/gen_cpp.sh), so with TZPL_BUILD_UGENLIB (on by default) every
+# build links the library in, in one configure.
+set(TZPL_STATIC_PLUGIN_SOURCES "")
+if(TZPL_BUILD_UGENLIB)
+    file(GLOB _ugenlib_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ugenlib/*_static.cpp")
+    list(APPEND TZPL_STATIC_PLUGIN_SOURCES ${_ugenlib_sources})
+endif()
 if(TZPL_STATIC_PLUGINS_DIR)
-    file(GLOB TZPL_STATIC_PLUGIN_SOURCES CONFIGURE_DEPENDS
-         "${TZPL_STATIC_PLUGINS_DIR}/*_static.cpp")
+    file(GLOB _dir_sources CONFIGURE_DEPENDS "${TZPL_STATIC_PLUGINS_DIR}/*_static.cpp")
+    list(APPEND TZPL_STATIC_PLUGIN_SOURCES ${_dir_sources})
+endif()
+if(TZPL_STATIC_PLUGIN_SOURCES)
     list(SORT TZPL_STATIC_PLUGIN_SOURCES)
     set(_decls "")
     set(_rows "")
@@ -499,7 +510,7 @@ if(TZPL_STATIC_PLUGINS_DIR)
     list(LENGTH TZPL_STATIC_PLUGIN_SOURCES _count)
     set(_table "${CMAKE_CURRENT_BINARY_DIR}/tzpl_static_plugins.cpp")
     file(CONFIGURE OUTPUT "${_table}" CONTENT
-"// Generated from TZPL_STATIC_PLUGINS_DIR by app/CMakeLists.txt.
+"// Generated from app/ugenlib and TZPL_STATIC_PLUGINS_DIR by app/CMakeLists.txt.
 #include \"tzpl_plugin_abi.h\"
 ${_decls}
 extern \"C\" const tzpl_StaticPlugin* const tzpl_staticPlugins[] = {
@@ -517,7 +528,7 @@ extern \"C\" const int tzpl_numStaticPlugins = ${_count};
     if(APPLE)
         target_link_libraries(tzpl_static_plugins PUBLIC "-framework Accelerate")
     endif()
-    message(STATUS "Static plugins: ${_count} def(s) from ${TZPL_STATIC_PLUGINS_DIR}")
+    message(STATUS "Static plugins: ${_count} def(s) (ugen library: ${TZPL_BUILD_UGENLIB}; dir: '${TZPL_STATIC_PLUGINS_DIR}')")
 
     target_link_libraries(tzpl_app PRIVATE tzpl_static_plugins)
     if(TARGET tzpl_app_juce)

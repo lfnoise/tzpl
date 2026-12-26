@@ -111,8 +111,14 @@ lives on the outer node and `noteOn` / `playNote` work by the subgraph's node ID
 
 **Not in the first version:** editing inside an instance, addressing inner nodes (set/tap),
 inner fan-in mixers, per-channel routing between inner nodes (it is nearly free here and would
-give SC-style multichannel expansion from mono ugens; a good follow-on), inner buffers and
-sample banks (milestone 4 exposes them by name).
+give SC-style multichannel expansion from mono ugens; a good follow-on).
+
+**Buffers and banks** (built 2026-12-26). A graph def has buffers and sample banks of its own
+(`GraphDefDesc::buffers` / `banks`, numbered like a plugin's), each bound to inner stores; the
+subgraph node's swap puts the same one into each, and it is freed once. In the language:
+`buffer(name)` / `sampleBank(name)` and `bind` (graphdef.x); the library has `u_osc` and
+`u_bufRd` / `L` / `N`, and graphugens `osc(b, fm, pm)` and `vread(b, index, interp)`. Test:
+`run_graphdef_buffers_test.sh`, and the probe plugin case in `test_block_engine`.
 
 ### Static plugin registry (no dlopen, no compiler)
 
@@ -251,16 +257,23 @@ Status:
    `defSynth` def), with `defPorts`. NRT integration test.
 3. **Static registry.** synthc static mode, batch generator, `registerStaticPlugins`, CMake
    options. Test: a build with `TZPL_NO_COMPILER` plays `fxReverb` from the static table.
-4. **Ugen library.** Manifest and generator (first slice built 2026-12-21: ops and filters),
-   wrapper module; inner buffers / banks exposed on graph
-   defs (needed for `osc` and the sample players); voiced graph defs. Also, so that the library
-   is always there:
-   - **Linked in by default.** Today `TZPL_STATIC_PLUGINS_DIR` is empty unless given, and
-     `build.sh` does not give it. Every build, with a compiler or without, gets the library.
-   - **Bootstrap.** Generating the library's C++ needs a host `tzpl_app`, so today it takes a
-     second configure. Decided (2026-12-21): one configure builds everything. The generated C++
-     is checked in, with a test that regenerates it and fails on any difference, and iOS and
-     web builds use the same sources.
+4. **Ugen library.** Manifest and generator (first slice built 2026-12-21: ops and filters;
+   the rest 2026-12-26), wrapper module (graphugens, built 2026-12-26); inner buffers / banks
+   exposed on graph defs, for `osc` and the sample players (built 2026-12-26: see Buffers and
+   banks above); voiced graph defs (the engine had them; a whole sample player played as one,
+   through its bank, is in `run_graphdef_buffers_test.sh`). Also, so that the library is
+   always there:
+   - **Linked in by default** (built 2026-12-26). `TZPL_BUILD_UGENLIB` (on) compiles
+     `app/ugenlib/*_static.cpp` into `tzpl_static_plugins` with whatever
+     `TZPL_STATIC_PLUGINS_DIR` holds, so every build, with a compiler or without, registers
+     the 481 defs at startup. Cost: 9.9 MB of C++, a 72 MB archive, about 45 s of a clean
+     `-j` build on an M-series machine (7.6 CPU minutes); `tzpl_app` is 10.9 MB.
+   - **Bootstrap** (built 2026-12-26). One configure builds everything: the generated C++ is
+     checked in (`app/ugenlib`), written by `tools/ugenlib/gen_cpp.sh` (which runs
+     `tools/ugenlib/export.x` with `TZPL_STATIC_PLUGIN_OUT`; the language's random generator
+     is seeded, since the granulators bake in values drawn when their graph is built).
+     `run_ugenlib_cpp_test.sh` regenerates it and fails on any difference. iOS and web builds
+     use the same sources.
    - **Library names are protected** (decided and built 2026-12-21). Defs are matched by name
      only. With a compiler, `defSynth(fn, "lpf")` would replace a registered `lpf`: existing
      graph defs keep the old one, new ones get the replacement. Without a compiler the same line

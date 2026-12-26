@@ -132,7 +132,7 @@ Flat (audio-domain):
 - `common_ugens.x` -- Audio unit generators (oscillators, noise, envelopes)
 - `synthdef.x` -- SynthDef integration framework
 - `dims.x` -- Symbolic dimensions (`Dim`, `arg`): sizes that depend on a def's instantiation arguments, with exact arithmetic and recorded conditions; re-exported by `synthdef`
-- `graphdef.x` -- Graph defs: patch registered defs into a graph that is defined once and played as one node (no compiler needed; the engine's subgraph nodes)
+- `graphdef.x` -- Graph defs: patch registered defs into a graph that is defined once and played as one node (no compiler needed; the engine's subgraph nodes); its own buffers and sample banks bind to its nodes' (`buffer`, `sampleBank`, `bind`)
 - `graphugens.x` -- The ugen library for graph defs under the names of `common_ugens.x`/`filters.x`/`effects.x` (operators on `G`, filters, delays; the rest generated in `ugenlib/wrappers.x`): each call adds a `u_` node as wide as its arguments broadcast to
 - `wavetables.x` -- Band-limited wavetable bank generation (for the `osc` family; NRT, uses the fft builtins)
 - `dsp_math.x` -- DSP math utilities
@@ -156,7 +156,10 @@ Flat (audio-domain):
   of `common_ugens.x`, `effects.x` and `instruments.x`, the rest and the
   whole defs (`fx*`, the instruments); `gen.x` defines them all (run with
   `TZPL_UGENLIB_GEN=1`). Rerun the generator after changing a ugen's
-  signature; `run_ugenlib_test.sh` fails while `ugens.x` is stale.
+  signature; `run_ugenlib_test.sh` fails while `ugens.x` is stale. The
+  library's C++ is checked in (`app/ugenlib`, linked into every build):
+  regenerate it with `tools/ugenlib/gen_cpp.sh` after changing a ugen, the
+  library or synthc's codegen; `run_ugenlib_cpp_test.sh` fails while stale.
 - `music/` -- the music libraries (import as `music.<name>`), documented in
   `docs/Music_Libraries.html`: `core`/`event`/`tuning`/`rand` (shared Event,
   Pitch, tunings over any real division of any period), plus four composition
