@@ -517,23 +517,6 @@ void buildSubgraph(Engine* e, Node* outer) {
     }
     if (g.voicedNode >= 0) sd->voiced = sd->nodes[g.voicedNode];
 
-    // Inner connections: fixed for the node's life, so set once, here. One
-    // that closes a cycle reads its own buffers, which the silo fills from
-    // the source a sample (or a block) late.
-    for (GraphDef::Link const& l : g.links) {
-        OutPort& src = sd->nodes[l.srcNode]->outs[l.srcPort];
-        InPort& dst = sd->nodes[l.dstNode]->ins[l.dstPort];
-        dst.srcPort_ = &src;
-        dst.fbEdge_ = l.closesCycle;
-        for (int w = 0; w < dst.chans_; ++w) {
-            int j = tzpl::broadcastChannel(src.type_.shape, dst.type_.shape, w);
-            dst.srcMap_[w] = j;
-            if (l.closesCycle) fillBuffer(dst.ownBufs_[w], dst.type_.elem, 0., 0, maxBlock);
-            dst.chanPtrs_[w] = l.closesCycle ? dst.ownBufs_[w] : src.bufs_[j];
-            ++dst.ownVersion_[w];
-        }
-    }
-
     for (GraphDef::Value const& v : g.values) {
         InPort& p = sd->nodes[v.node]->ins[v.port];
         for (int c = 0; c < p.chans_; ++c) {
@@ -562,8 +545,27 @@ void buildSubgraph(Engine* e, Node* outer) {
         outer->borrowOutput(k, sd->nodes[g.outlets[k].node]->outs[g.outlets[k].port]);
 
     // Now each inner node sees its fixed values and, through the inlets, the
-    // outer node's initial values: an init-only input reads them in init.
+    // outer node's initial values, which its init reads. An input fed by an
+    // inner connection is not wired yet, so init sees its default, as a
+    // top-level node's init does before any connect.
     for (Node* n : sd->nodes) n->init();
+
+    // Inner connections: fixed for the node's life, so set once, here. One
+    // that closes a cycle reads its own buffers, which the silo fills from
+    // the source a sample (or a block) late.
+    for (GraphDef::Link const& l : g.links) {
+        OutPort& src = sd->nodes[l.srcNode]->outs[l.srcPort];
+        InPort& dst = sd->nodes[l.dstNode]->ins[l.dstPort];
+        dst.srcPort_ = &src;
+        dst.fbEdge_ = l.closesCycle;
+        for (int w = 0; w < dst.chans_; ++w) {
+            int j = tzpl::broadcastChannel(src.type_.shape, dst.type_.shape, w);
+            dst.srcMap_[w] = j;
+            if (l.closesCycle) fillBuffer(dst.ownBufs_[w], dst.type_.elem, 0., 0, maxBlock);
+            dst.chanPtrs_[w] = l.closesCycle ? dst.ownBufs_[w] : src.bufs_[j];
+            ++dst.ownVersion_[w];
+        }
+    }
 }
 
 }

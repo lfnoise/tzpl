@@ -14,7 +14,14 @@
 --     0.03 s, dt 0.02 s, fed the same: a pulse over [1920, 2880).
 --   icD made with off [0.25, -0.5], and icG made with off 0.125 (to both
 --     channels): a constant 0.375 on channel 0, -0.375 on channel 1.
--- So channel 0 is 0.375, 1.375 during each pulse; channel 1 is 0.75
+--   icS, whose delay state starts from the ordinary control "start" (spec
+--     init 0.25) and holds it, so its output is start's value at init:
+--     made with start 0.0625; in icSG (start from an inlet) made with
+--     start 0.03125; and in icSL, where start is linked from another inner
+--     node, which init does not see (the link is wired after init), so it
+--     reads the default, 0.25. Together 0.34375, to both channels. A later
+--     setInput on start is accepted and changes nothing.
+-- So channel 0 is 0.71875, 1.71875 during each pulse; channel 1 is 0.75
 -- lower throughout.
 import audio_engine.*;
 import synthdef.*;
@@ -57,6 +64,20 @@ check("a graph def linking a node into an init-only input is refused", !gd.defGr
 }));
 check("so icBad is not defined", !hasSynthDef("icBad"));
 
+-- out = start's value when the node was made, 2 channels
+check("define icS", defSynthChecked(fn() S {
+    let start = control("start", lspec(-1.0, 1.0, 0.25), 2);
+    let d = delayVar() init(1, start);
+    d write(d read(1));
+    d read(1) outlet
+}, "icS") await isOk);
+check("define icSG", gd.defGraph("icSG", fn() Void {
+    gd.ugen("icS", ["start": gd.inlet("start")]) gd.outlet;
+}));
+check("define icSL", gd.defGraph("icSL", fn() Void {
+    gd.ugen("icS", ["start": gd.ugen("icD", ["in": gd.inlet("in")])]) gd.outlet;
+}));
+
 safetyLimiter(false);
 begin();
 newNode("icD", 100, [Int](), ["maxT": [0.05], "dt": [0.04]]);
@@ -69,10 +90,18 @@ setInput(102, "in", 1.0);
 connect(102, 0, 0, 0);
 newNode("icG", 103, [Int](), ["off": 0.125]);
 connect(103, 0, 0, 0);
+newNode("icS", 105, [Int](), ["start": 0.0625]);
+connect(105, 0, 0, 0);
+newNode("icSG", 106, [Int](), ["start": 0.03125]);
+connect(106, 0, 0, 0);
+newNode("icSL", 107);
+connect(107, 0, 0, 0);
 check("the bundle is accepted", sched(0) == 0);
 begin();
 setInput(100, "in", 0.0);
 setInput(102, "in", 0.0);
+setInput(105, "start", 0.5);
+setInput(106, "start", 0.5);
 check("the inputs return to 0 at 0.01 s", sched(0, 0, 0.01) == 0);
 
 println("-- the next bundles are refused --");

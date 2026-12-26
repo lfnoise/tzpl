@@ -1021,7 +1021,11 @@ sched(<span class="hl-num">0</span>);</code></pre>
 
             <p><code>newNode(def, id, args, values)</code> gives any input a starting value
             (a <code>Float</code>, or a <code>[Float]</code> repeated over its channels); it is
-            the only way to set an init-only one. A bundle that later sets or connects an
+            the only way to set an init-only one. Whatever the synth computes when the node is
+            made (a <code>delayVar</code>'s <code>init</code> value, for one) sees these
+            values; an input with none given reads its spec's init. A connection in the same
+            bundle comes after that, so at that moment a connected input also reads its starting
+            value, not its source. A bundle that later sets or connects an
             init-only input is refused with <code>errInitOnlyInput</code>, and
             <code>defInputs</code> marks such inputs <code>initOnly</code>. In a graph def, an
             init-only input of an inner node can be fed by a constant or by an inlet, which is

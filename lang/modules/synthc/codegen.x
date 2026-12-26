@@ -613,20 +613,16 @@ fn genExpr(ctx Ctx, n NIdx, cel String) String {
 	match (ctx.kind[n]) { varK(name): { return name; } _: {} }
 	if (`cgInitValue && !(ctx.notesInlets contains(n))) {
 		match (ctx.kind[n]) {
-			inletK(_, sn, sp): {
-				-- An init-only input (initControl): the value the node was
-				-- made with, which the engine writes into the port before
-				-- init. Its channel for `cel` broadcasts as any operand's.
-				let initOnly = match (sp) { some(x): x.initOnly; none: false; };
-				if (initOnly) {
-					let ty = cppType(ctx.typ[n]);
-					let ci = ctx _nchV(n) == 1 ? "0" : (_indexWrapShape(ctx _shV(n), `cgDstShape, `cgLoopChans, cel) |> _unbracket);
-					return "%^(((%^ const*)p->ins[%^].chans[%^])[0])" fmt(ty, ty, sn, ci);
-				}
-				-- Any other input is what it is when nothing is connected
-				-- or set, its spec's init (else 0).
-				let v = match (sp) { some(x): x.spec.init; none: 0.0; };
-				return "%^(%^)" fmt(cppType(ctx.typ[n]), constStr(ConstVal.floats([v]), FLOAT64));
+			inletK(_, sn, _): {
+				-- The value the node was made with: the engine writes it (newNode's
+				-- initial value, else the spec's init, else 0) into the port before
+				-- init, and connections come later. Its channel for `cel`
+				-- broadcasts as any operand's.
+				let ty = cppType(ctx.typ[n]);
+				let ci = (`cgSymLoop || ctx _symChans(n)) ? ctx _symIdx(n, cel, 0)
+					: ctx _nchV(n) == 1 ? "0"
+					: (_indexWrapShape(ctx _shV(n), `cgDstShape, `cgLoopChans, cel) |> _unbracket);
+				return "%^(((%^ const*)p->ins[%^].chans[%^])[0])" fmt(ty, ty, sn, ci);
 			}
 			_: {}
 		}

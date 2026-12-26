@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Init-only inputs (synthdef's initControl): newNode's initial values reach
 # the plugin's init, size a delay ring there, pass through a graph def's
-# inlets to its inner nodes, and bundles that set or connect an init-only
+# inlets to its inner nodes, set where an ordinary control's value is read
+# at init, and bundles that set or connect an init-only
 # input are refused (scripts/init_only_check.x).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${TZPL_BUILD_DIR:-$ROOT/build}/app/tzpl_app"
 SCRIPTS="$ROOT/integration-tests/scripts"
 MODS=(-I "$ROOT/lang/modules" -I "$ROOT/bridge/modules")
-EXPECTED=13
+EXPECTED=16
 WORK="${INIT_ONLY_WORK:-/tmp/tzpl_init_only}"
 
 [ -x "$APP" ] || { echo "tzpl_app not built at $APP"; exit 1; }
@@ -55,7 +56,7 @@ n = len(frames) // ch
 check('render is long enough (%d frames)' % n, n > 5000)
 # [lo, hi) windows away from the pulse edges at 1920, 2880, 3840 and 4800
 # (linear reads put a sample of ramp on each)
-for c, base in ((0, 0.375), (1, -0.375)):
+for c, base in ((0, 0.71875), (1, -0.03125)):
     sig = frames[c::ch]
     for lo, hi, add in ((16, 1900, 0.0), (1940, 2860, 1.0), (2900, 3820, 0.0),
                         (3860, 4780, 1.0), (4820, n, 0.0)):

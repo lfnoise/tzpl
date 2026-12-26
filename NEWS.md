@@ -115,7 +115,10 @@ documentation site as the Changelog page.
   most 128 samples, whatever the control, and one for an audio-rate delay
   time did not compile.
 - An initial value that depends on an input (`z1(x, i)`) is the input's
-  initial value. It was 0.
+  initial value. It was 0. It is the value `newNode` gave the input, else its
+  spec's init. Inside a graph def, an inner input that another inner node
+  feeds reads its spec's init there, as a top-level input does before a
+  connect.
 - `fadeout` with times shared by several channels could crash.
 - A value found by a sample bank lookup outside a voicer follows the bank
   when one is loaded. Anything computed from it stayed as it was when the
