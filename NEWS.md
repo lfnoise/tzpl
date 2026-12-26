@@ -41,6 +41,13 @@ documentation site as the Changelog page.
   (`u_rlpf`, `u_mul`), with a `chans` argument (default 1; bodies made for 1
   and 2 channels, the general body for others) and its parameters as
   controls.
+- The ugen library has the comb, all-pass and plain delays, one def per
+  interpolation: `u_combn`, `u_combl`, `u_combc`, `u_combLagrange`,
+  `u_combSinc`, and the same for `alpas` and `delay` (`u_delayl`, ...).
+  Their `maxDelayTime` is an init-only input, given in `newNode` or as a
+  graph def's value or inlet; the delay and decay times are controls, so an
+  LFO can be patched into them. The kinds without interpolation read a
+  fixed delay, so their delay time is init-only too.
 - Init-only controls: `initControl(name, spec, shape)` makes an input the
   synth reads once, when the node is made, like SuperCollider's
   `maxDelayTime` or an initial phase. It is init rate, so it can be a

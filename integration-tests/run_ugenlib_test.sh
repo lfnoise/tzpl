@@ -3,9 +3,9 @@
 #
 #   guard  without TZPL_UGENLIB_GEN: defSynth and defGraph refuse u_ names.
 #   null   with TZPL_UGENLIB_GEN=1: every manifest entry compiles as u_<name>
-#          with the manifest's ports and a chans argument; three graph defs
-#          patched from library defs (widths 1, 2 and 3, the last the general
-#          body) play with the same expressions fused into one def, negated:
+#          with the manifest's ports and a chans argument; six graph defs
+#          patched from library defs (filters and delays, widths 1, 2 and 3,
+#          the last the general body) play with the same expressions fused into one def, negated:
 #          the render must be exactly silent.
 #   sine   the same without the fused defs: not silent, so the null is not
 #          just silence.
@@ -37,8 +37,8 @@ run_mode() {  # <mode> <expected PASS count> [env...]
 }
 
 run_mode guard 5
-run_mode null 8 TZPL_UGENLIB_GEN=1
-run_mode sine 8 TZPL_UGENLIB_GEN=1
+run_mode null 13 TZPL_UGENLIB_GEN=1
+run_mode sine 13 TZPL_UGENLIB_GEN=1
 
 python3 - "$WORK/null.wav" "$WORK/sine.wav" <<'PY' || FAILED=1
 import struct, sys

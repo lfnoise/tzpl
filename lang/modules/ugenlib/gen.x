@@ -26,7 +26,7 @@ fn entryGraphFn(e UEntry) GraphFn = fn() S {
     var ins [S] = [];
     for (p : e.ins) {
         match (p.spec) {
-            Option.some(sp): { ins push!(control(p.name, sp, n)); }
+            Option.some(sp): { ins push!(p.initOnly ? initControl(p.name, sp, n) : control(p.name, sp, n)); }
             Option.none: { ins push!(inlet(FLOAT32, n, p.name)); }
         }
     }

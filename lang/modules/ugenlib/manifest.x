@@ -11,21 +11,27 @@
 -- source into a wider input, so a 1-channel frequency can feed a 2-channel
 -- filter.
 --
--- A port is a plain inlet (a signal, read every sample) or a control (an
--- inlet with a spec). Give a parameter a spec: what depends only on controls
+-- A port is a plain inlet (a signal, read every sample), a control (an
+-- inlet with a spec), or an init-only control (synthdef's initControl: read
+-- once, when the node is made, from newNode's initial values; setting or
+-- connecting it later refuses the bundle). Give a parameter a spec: what depends only on controls
 -- is computed in a parameter group, once per change, and since generated
 -- plugins report constant outputs, a parameter fed by another library node
 -- that does not move costs nothing per sample. A plain inlet is computed
 -- every sample whatever feeds it.
 --
--- First slice: the f32 unary and binary primitive ops, and filters.x.
+-- So far: the f32 unary and binary primitive ops, filters.x, and the
+-- comb, all-pass and plain delays (one def per interpolation kind, their
+-- maximum delay time init-only).
 
 import synthdef.*;
 import filters.*;
+import common_ugens.*;
 
 struct UPort {
     name String,
     spec Option<ControlSpec>,   -- none: a plain inlet
+    initOnly Bool,              -- with a spec: an init-only control
 }
 
 struct UEntry {
@@ -35,8 +41,9 @@ struct UEntry {
     body fn([S]) [S],
 }
 
-fn sigPort(name String) UPort = UPort { name, Option<ControlSpec>.none };
-fn ctlPort(name String, spec ControlSpec) UPort = UPort { name, Option<ControlSpec>.some(spec) };
+fn sigPort(name String) UPort = UPort { name, Option<ControlSpec>.none, false };
+fn ctlPort(name String, spec ControlSpec) UPort = UPort { name, Option<ControlSpec>.some(spec), false };
+fn initPort(name String, spec ControlSpec) UPort = UPort { name, Option<ControlSpec>.some(spec), true };
 
 -- The name an op's def takes: its enum case ("UnaryOp.sin" -> "sin").
 fn opName(full String) String {
@@ -120,11 +127,64 @@ fn filterEntries() [UEntry] = [
              fn(x [S]) [S] { [x[0] pling(x[1], x[2], x[3])] } },
 ];
 
+-- Delays. Times are in seconds. The ring is sized from maxDelayTime, so it
+-- is init-only; the delay and decay times are controls, computed every
+-- sample while patched from a moving signal (a chorus's LFO). The kinds
+-- without interpolation read a fixed delay, so their delay time is
+-- init-only too (and a comb or all-pass sizes its ring from it).
+let delayTimeSpec = lspec(0.0, 10.0, 0.2);
+let decayTimeSpec = lspec(-30.0, 30.0, 1.0);
+
+-- The interpolating kinds, with the suffix their defs take.
+let delayKinds = [
+    (Interpolation.linear, "l"), (Interpolation.cubic, "c"),
+    (Interpolation.lagrange, "Lagrange"), (Interpolation.sinc, "Sinc"),
+];
+
+-- x delayed by t seconds, read with `interp`, from a ring of maxT seconds
+fn _delayLine(x S, t S, maxT S, interp Interpolation) S {
+    let y = delayVar(maxT * fs());
+    y <- x;
+    y(t * fs(), interp)
+}
+
+-- The comb, all-pass and plain delay of one interpolating kind.
+fn _delayKindEntries(k Interpolation, sfx String) [UEntry] {
+    let dt = ctlPort("delayTime", delayTimeSpec);
+    let maxT = initPort("maxDelayTime", delayTimeSpec);
+    let decay = ctlPort("decayTime", decayTimeSpec);
+    [
+        UEntry { "comb" $ sfx, [_in(), dt, maxT, decay], ["out"],
+                 fn(x [S]) [S] { [x[0] comb(x[1], x[2], x[3], k)] } },
+        UEntry { "alpas" $ sfx, [_in(), dt, maxT, decay], ["out"],
+                 fn(x [S]) [S] { [x[0] alpas(x[1], x[2], x[3], k)] } },
+        UEntry { "delay" $ sfx, [_in(), dt, maxT], ["out"],
+                 fn(x [S]) [S] { [x[0] _delayLine(x[1], x[2], k)] } },
+    ]
+}
+
+fn delayEntries() [UEntry] {
+    let dtInit = initPort("delayTime", delayTimeSpec);
+    let maxT = initPort("maxDelayTime", delayTimeSpec);
+    let decay = ctlPort("decayTime", decayTimeSpec);
+    var es [UEntry] = [
+        UEntry { "combn", [_in(), dtInit, decay], ["out"],
+                 fn(x [S]) [S] { [x[0] combn(x[1], x[2])] } },
+        UEntry { "alpasn", [_in(), dtInit, decay], ["out"],
+                 fn(x [S]) [S] { [x[0] alpasn(x[1], x[2])] } },
+        UEntry { "delayn", [_in(), dtInit, maxT], ["out"],
+                 fn(x [S]) [S] { [x[0] delayn(x[1], x[2])] } },
+    ];
+    for (kd : delayKinds) { es append!(_delayKindEntries(kd.0, kd.1)); }
+    es
+}
+
 -- Every entry of the library.
 fn libraryEntries() [UEntry] {
     var es [UEntry] = [];
     for (op : libUnaryOps) { es push!(unaryEntry(op)); }
     for (op : libBinaryOps) { es push!(binaryEntry(op)); }
     es append!(filterEntries());
+    es append!(delayEntries());
     es
 }

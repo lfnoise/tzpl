@@ -141,8 +141,8 @@ sample banks (milestone 4 exposes them by name).
   once, when the node is made, from `newNode`'s initial values (`tzpl_initRate` on the port;
   setting or connecting it later refuses the bundle), so `maxDelayTime` and initial phases can
   be ports of library defs. A graph def's inlet feeding one is init-only too; inner nodes run
-  their init after their inputs are wired. Test: `run_init_only_test.sh`. The manifest needs a
-  third port kind for them when the delays go in.
+  their init with their inputs from inlets and values in place. Test: `run_init_only_test.sh`.
+  The manifest's third port kind, `initPort`, is built with `initControl` (2026-12-26).
 - `lang/modules/ugenlib/gen.x` wraps each entry in a graph function (`inlet` / `control` ->
   ugen -> `outlet`) and defines it with `defSynth`, so the same run compiles and loads the
   library or, with `TZPL_STATIC_PLUGIN_OUT`, exports it.
@@ -154,6 +154,12 @@ sample banks (milestone 4 exposes them by name).
   filters of `filters.x`, 65 defs. `integration-tests/run_ugenlib_test.sh` checks every def's
   ports against the manifest and plays graph defs patched from library defs (at 1, 2 and 3
   channels) against the same expressions fused into one def: equal sample for sample.
+- Built (2026-12-26): the delays, 15 defs. `combn`/`alpasn`/`delayn` (delay time init-only)
+  and, for each of linear, cubic, lagrange and sinc, `comb`/`alpas`/`delay` + `l`, `c`,
+  `Lagrange`, `Sinc`, with `maxDelayTime` init-only and the delay and decay times controls.
+  `common_ugens.x` has no general `delay(x, delayTime, maxDelayTime, interp)` yet; the wrapper
+  module adds it (a module function named `delay` does not hide the language's `delay`: they
+  differ in arguments).
 - Coverage: the ~50 unary and 28 binary primitive ops as generic nodes; the signal-typed ugens
   of `common_ugens.x` and `filters.x`; the `effects.x` ugen layer. Whole defs for what cannot be
   a single node: the 27 `fx*` effects, the 6 instrument factories, anything built on `voicer`,
