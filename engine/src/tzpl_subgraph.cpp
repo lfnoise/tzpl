@@ -74,6 +74,42 @@ tzpl_SErr Subgraph_resetVoice(tzpl_SynthData* synth, int32_t voice, int32_t off)
     return v->funs.resetVoice(v->synth, voice, off);
 }
 
+// Buffer / bank `id` of the subgraph node goes into every inner store bound
+// to it; they all hold the same one, so the one handed back stands for all.
+// Runs on the RT thread (swap commands) and from ~Node (a null swap, before
+// Subgraph_free deletes the inner nodes, whose own null swaps then free
+// nothing).
+template <class T, class Swap>
+T* swapBound(tzpl_SynthData* synth, i64 id, T* x, std::vector<std::vector<GraphDef::Bind>> const& binds, Swap swap) {
+    auto* sd = static_cast<SubgraphData*>(synth);
+    if (id < 0 || id >= (i64)binds.size()) return x;   // not ours: hand it back to be freed
+    T* old = nullptr;
+    bool first = true;
+    for (GraphDef::Bind const& b : binds[(usize)id]) {
+        Node* n = sd->nodes[(usize)b.node];
+        T* o = swap(n, b.id, x);
+        if (first) old = o;
+        first = false;
+    }
+    return first ? x : old;
+}
+
+GraphDef const& graphOf(tzpl_SynthData* synth) {
+    return *reinterpret_cast<Node*>(synth->node)->def->graph_;
+}
+
+tzpl_Buffer* Subgraph_swapBuffer(tzpl_SynthData* synth, int64_t bufID, tzpl_Buffer* buf) {
+    return swapBound(synth, bufID, buf, graphOf(synth).bufBinds, [](Node* n, i64 id, tzpl_Buffer* b) {
+        return n->funs.swapBuffer(n->synth, id, b);
+    });
+}
+
+tzpl_SampleBank* Subgraph_swapSampleBank(tzpl_SynthData* synth, int64_t bankID, tzpl_SampleBank* bank) {
+    return swapBound(synth, bankID, bank, graphOf(synth).bankBinds, [](Node* n, i64 id, tzpl_SampleBank* b) {
+        return n->def->info_.swapSampleBank(n->synth, id, b);
+    });
+}
+
 //=============================================================================================
 #pragma mark DEFINITION
 
@@ -403,6 +439,44 @@ tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& d, std::string* errMsg) {
         g->outs.push_back(PortInfo{o.name.c_str(), src->type});
     }
 
+    // Buffers and banks: each bind names a store the inner def has; a
+    // buffer's binds agree on its type.
+    for (int k = 0; k < (int)gd.buffers.size(); ++k) {
+        GraphDefDesc::Store const& st = gd.buffers[k];
+        BufferInfo const* first = nullptr;
+        for (GraphDefDesc::Bind const& b : st.binds) {
+            if (b.node < 0 || b.node >= numNodes)
+                return bad(tzpl_errNodeNotFound, std::format("buffer '{}': no node {}", st.name, b.node));
+            NodeDefInfo const& info = defs[b.node]->info_;
+            BufferInfo const* bi = nullptr;
+            for (int i = 0; i < info.num_buffers; ++i)
+                if (info.buffers[i].bufID == b.id) bi = &info.buffers[i];
+            if (!bi || !info.funs.swapBuffer)
+                return bad(tzpl_errControlNotFound, std::format("buffer '{}': node {} ('{}') has no buffer {}",
+                           st.name, b.node, gd.nodes[b.node], b.id));
+            if (!first) first = bi;
+            if (bi->type.elem != first->type.elem)
+                return bad(tzpl_errTypeMismatch, std::format("buffer '{}': the buffers bound to it differ in type", st.name));
+        }
+        tzpl_SignalType type{};
+        if (first) type = first->type;
+        g->bufInfos.push_back(BufferInfo{st.name.c_str(), type, k});
+    }
+    for (int k = 0; k < (int)gd.banks.size(); ++k) {
+        GraphDefDesc::Store const& st = gd.banks[k];
+        for (GraphDefDesc::Bind const& b : st.binds) {
+            if (b.node < 0 || b.node >= numNodes)
+                return bad(tzpl_errNodeNotFound, std::format("sample bank '{}': no node {}", st.name, b.node));
+            NodeDefInfo const& info = defs[b.node]->info_;
+            bool has = false;
+            for (int i = 0; i < info.num_banks; ++i) has = has || info.banks[i].bankID == b.id;
+            if (!has || !info.swapSampleBank)
+                return bad(tzpl_errControlNotFound, std::format("sample bank '{}': node {} ('{}') has no sample bank {}",
+                           st.name, b.node, gd.nodes[b.node], b.id));
+        }
+        g->bankInfos.push_back(SampleBankInfo{st.name.c_str(), k});
+    }
+
     // Sort from the outlets, in order.
     Sorter sorter(numNodes, incoming, gd.links);
     for (GraphDefDesc::Outlet const& o : gd.outlets)
@@ -435,6 +509,17 @@ tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& d, std::string* errMsg) {
         }
     }
     for (GraphDefDesc::Outlet const& o : gd.outlets) g->outlets.push_back({pos[o.node], o.port});
+    auto binds = [&](std::vector<GraphDefDesc::Store> const& stores) {
+        std::vector<std::vector<GraphDef::Bind>> out;
+        for (GraphDefDesc::Store const& st : stores) {
+            out.emplace_back();
+            for (GraphDefDesc::Bind const& b : st.binds)
+                if (pos[b.node] >= 0) out.back().push_back({pos[b.node], b.id});
+        }
+        return out;
+    };
+    g->bufBinds = binds(gd.buffers);
+    g->bankBinds = binds(gd.banks);
 
     NodeDefInfo info{};
     info.name = gd.name.c_str();
@@ -462,6 +547,17 @@ tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& d, std::string* errMsg) {
         info.maxVoices = vd->info_.maxVoices;
         info.noteDefaults = vd->info_.noteDefaults;
         info.funs.resetVoice = Subgraph_resetVoice;
+    }
+
+    if (!g->bufInfos.empty()) {
+        info.num_buffers = (int)g->bufInfos.size();
+        info.buffers = g->bufInfos.data();
+        info.funs.swapBuffer = Subgraph_swapBuffer;
+    }
+    if (!g->bankInfos.empty()) {
+        info.num_banks = (int)g->bankInfos.size();
+        info.banks = g->bankInfos.data();
+        info.swapSampleBank = Subgraph_swapSampleBank;
     }
 
     for (std::string const& t : gd.tags) g->tags.push_back(t.c_str());

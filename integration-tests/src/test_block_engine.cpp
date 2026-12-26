@@ -1372,6 +1372,44 @@ void testSubgraphs() {
         for (int k = 0; k < 200; ++k) upper = upper || rec("rec", 2)[k] != 0.f || rec("rec", 3)[k] != 0.f;
         check(!upper, "voices 2 and 3 never sound");
     }
+    for (int block : {1, 64}) {
+        // A graph def's buffer bound into two inner nodes, its bank into
+        // one: replacing them through the subgraph node reaches each.
+        gCase = std::format("subgraph buffers and banks block {}", block);
+        Rig r(block, 64);
+        createAddOpNode(r.e);
+        createBufProbeNode(r.e);
+        addRec(r, "rec", tzpl::shapeRow(2), 10);   // + is stereo
+        GraphDefDesc d;
+        d.name = "bsub";
+        d.nodes = {"bufprobe", "bufprobe", "+"};
+        d.links = {{0, 0, 2, 0}, {1, 0, 2, 1}};
+        d.outlets = {{"out", 2, 0}};
+        d.buffers = {{"wave", {{0, 0}, {1, 0}}}};
+        d.banks = {{"samples", {{1, 0}}}};
+        check(defineGraph(r.e, d) == tzpl_errNone, "defineGraph bsub");
+        DefDesc dd;
+        check(getDefDesc(r.e, "bsub", dd) && dd.buffers.size() == 1 && dd.buffers[0].name == "wave"
+              && dd.buffers[0].bufID == 0 && dd.banks.size() == 1 && dd.banks[0].name == "samples",
+              "bsub has buffer 'wave' and bank 'samples'");
+        r.now([&] { newNode("bsub", 11); connect({11, 0}, {10, 0}); });
+        tzpl_Buffer* b = tzpl_createBuffer(1, 4);
+        b->data[0][0] = 0.25;
+        // (a swap takes effect at the start of the block it falls in: these
+        // are on block boundaries)
+        check(r.at(64., [&] { replaceBuffer(11, 0, b); }) == tzpl_errNone, "replaceBuffer on the subgraph node");
+        check(r.at(128., [&] { replaceSampleBank(11, 0, tzpl_createSampleBank(3)); }) == tzpl_errNone,
+              "replaceSampleBank on the subgraph node");
+        check(r.at(192., [&] { resizeBuffer(11, 0, 1, 8); }) == tzpl_errNone, "resizeBuffer on the subgraph node");
+        r.renderTo(256);
+        checkSeries(rec("rec"), 0, 256, [](int k) {
+            return k < 64 ? 0. : k < 128 ? 0.5 : k < 192 ? 3000.5 : 3000.;
+        }, 0., "both probes read the buffer; one the bank; a resize clears it");
+        // Freed once: the subgraph node's null swap empties every bound
+        // store before the inner nodes go (ASan reports a double free).
+        r.now([&] { freeNode(11); });
+        r.renderTo(320);
+    }
     {
         gCase = "subgraph definition errors";
         Rig r(64, 64);
@@ -1406,6 +1444,11 @@ void testSubgraphs() {
         check(defineGraph(r.e, d) == tzpl_errOutputOutOfRange, "no such inner output");
         d = base(); d.outlets.clear();
         check(defineGraph(r.e, d) == tzpl_errOutputOutOfRange, "no outlets");
+        d = base(); d.buffers = {{"wave", {{0, 0}}}};
+        check(defineGraph(r.e, d, &msg) == tzpl_errControlNotFound && msg.find("has no buffer 0") != std::string::npos,
+              "a buffer bound to a node with no such buffer: " + msg);
+        d = base(); d.banks = {{"samples", {{7, 0}}}};
+        check(defineGraph(r.e, d) == tzpl_errNodeNotFound, "a bank bound to no such node");
         check(r.now([&] { newNode("bad", 12); }) == tzpl_errNodeDefNotFound, "a failed definition registers nothing");
         check(defineGraph(r.e, base()) == tzpl_errNone, "the base def is fine");
         d = base(); d.name = "outer"; d.nodes[0] = "bad";

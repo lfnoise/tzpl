@@ -249,6 +249,59 @@ void engine::createCounterNode(Engine* e) {
 }
 
 // ===========================================================================
+// bufprobe
+// ===========================================================================
+
+struct BufProbe : tzpl_SynthData {
+    tzpl_Buffer* buf = nullptr;
+    tzpl_SampleBank* bank = nullptr;
+};
+
+static void BufProbe_process(tzpl_SynthData* synth, int32_t off, int32_t n) {
+    auto* o = static_cast<BufProbe*>(synth);
+    f32 x = 0.f;
+    if (o->buf && o->buf->length > 0) x += (f32)o->buf->data[0][0];
+    if (o->bank) x += 1000.f * (f32)o->bank->numSamples;
+    f32* out = outChan<f32>(synth, 0, 0) + off;
+    for (int i = 0; i < n; ++i) out[i] = x;
+}
+
+static tzpl_Buffer* BufProbe_swapBuffer(tzpl_SynthData* synth, int64_t id, tzpl_Buffer* b) {
+    auto* o = static_cast<BufProbe*>(synth);
+    if (id != 0) return b;
+    std::swap(o->buf, b);
+    return b;
+}
+
+static tzpl_SampleBank* BufProbe_swapBank(tzpl_SynthData* synth, int64_t id, tzpl_SampleBank* b) {
+    auto* o = static_cast<BufProbe*>(synth);
+    if (id != 0) return b;
+    std::swap(o->bank, b);
+    return b;
+}
+
+void engine::createBufProbeNode(Engine* e) {
+    NodeDefInfo info{};
+    info.name = "bufprobe";
+    info.num_ins = 0;
+    info.num_outs = 1;
+    info.outs = portArray({PortInfo{"out", f32Type(1)}});
+    info.funs.alloc = allocT<BufProbe>;
+    info.funs.free = freeT<BufProbe>;
+    info.funs.init = initNone;
+    info.funs.process = BufProbe_process;
+    info.funs.swapBuffer = BufProbe_swapBuffer;
+    static BufferInfo bufs[1] = {{"table", f32Type(1), 0}};
+    static SampleBankInfo banks[1] = {{"bank", 0}};
+    info.num_buffers = 1;
+    info.buffers = bufs;
+    info.num_banks = 1;
+    info.banks = banks;
+    info.swapSampleBank = BufProbe_swapBank;
+    addNodeDef(e, info);
+}
+
+// ===========================================================================
 // vtest -- voiced probe
 // ===========================================================================
 

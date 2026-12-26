@@ -29,10 +29,12 @@
 -- Here: the operators (+ - * / % on G, and with numbers; neg; min, max, pow,
 -- atan2, hypot, copysign; the unary math functions on a G), the filters, and
 -- the delays (comb, alpas and delay with an Interpolation, and combn,
--- combl, combc, ...). The rest of common_ugens.x, effects.x and
+-- combl, combc, ...), and the buffer readers (osc, vread on a buffer of
+-- the graph def). The rest of common_ugens.x, effects.x and
 -- instruments.x is in ugenlib/wrappers.x (generated), exported from here.
 -- The fx* effects and the instruments are whole defs: ugen("u_fxReverb",
--- ["in": x]).
+-- ["in": x]); a sample player's bank binds to one of the graph def's:
+-- ugen("u_smpPerc", ...) bind(sampleBank("kit")).
 
 import audio_engine.*;
 import graphdef.*;
@@ -181,3 +183,20 @@ fn alpasc(x AsG, delayTime AsG, maxDelayTime AsG, decayTime AsG) G = alpas(x, de
 fn delayn(x AsG, delayTime AsG, maxDelayTime AsG) G = delay(x, delayTime, maxDelayTime, Interpolation.none);
 fn delayl(x AsG, delayTime AsG, maxDelayTime AsG) G = delay(x, delayTime, maxDelayTime, Interpolation.linear);
 fn delayc(x AsG, delayTime AsG, maxDelayTime AsG) G = delay(x, delayTime, maxDelayTime, Interpolation.cubic);
+
+---------------------------------------------------------------------------
+-- Buffers. b is a buffer of the graph def (buffer("name"), graphdef.x):
+-- load it through the graph def's node, loadBuffer(id, k, path) for the
+-- k-th buffer made. Several readers can share one.
+
+-- A wavetable oscillator (common_ugens' osc) on a bank made by
+-- wavetables.x, at its default table size and count.
+fn osc(b GBuffer, fm AsG, pm AsG = 0.0) G = libUgen("u_osc", [fm asG, pm asG]) bind(b);
+
+-- Channel 0 of b at frame index (wrapping at the buffer's length), read
+-- with none, linear or cubic interpolation (there are no library defs for
+-- lagrange and sinc).
+fn vread(b GBuffer, index AsG, interp Interpolation = Interpolation.cubic) G {
+    let sfx = match (interp) { none: "N"; linear: "L"; cubic: ""; lagrange: "Lagrange"; sinc: "Sinc"; };
+    libUgen("u_bufRd" $ sfx, [index asG]) bind(b)
+}

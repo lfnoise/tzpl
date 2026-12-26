@@ -72,6 +72,26 @@
 -- def at 1, 2 and 3, which must be linear in the size (a library def's
 -- are). graphugens uses them; ugen and node do not.
 --
+-- Buffers and sample banks. A graph def has its own, numbered from 0 in
+-- the order made, as a synthdef's are: load, resize or replace buffer k of
+-- a node of the graph def (loadBuffer(id, k, path) and the rest) and it
+-- goes into each inner buffer bound to it, so several nodes can read one
+-- table:
+--
+--     defGraph("pad", fn() Void {
+--         let wave = buffer("wave");
+--         let a = node("u_osc") bind(wave) input(0, g(220.0));
+--         let b = node("u_osc") bind(wave) input(0, g(331.0));
+--         ugen("u_add", [a out, b out]) outlet;
+--     });
+--
+--   buffer(name), sampleBank(name)    a buffer / bank of the graph def
+--   n bind(b), x bind(b)              bind the node's buffer (bank) 0 to b
+--                                     (x: a node's output, for its node)
+--   n bind(k, b)                      the node's buffer (bank) k
+--
+-- An inner buffer bound to none is unreachable.
+--
 -- For the ugens under their usual names (sinosc, rlpf, comb, + and * on G),
 -- import graphugens, which exports this module.
 --
@@ -105,6 +125,10 @@ struct GNode {
     def String,
 }
 
+-- A buffer, and a sample bank, of the graph def being built.
+struct GBuffer { id Int }
+struct GBank { id Int }
+
 var _building = false;
 var _nodes = [String]();
 var _links = [Int]();
@@ -118,6 +142,10 @@ var _outlets = [Int]();
 var _errors = [String]();
 var _nodeArgs = [Int]();
 var _outWidths = [[Dim]]();   -- per node, the width of each output
+var _bufNames = [String]();
+var _bufBinds = [Int]();       -- buffer, node, the node's buffer ID each
+var _bankNames = [String]();
+var _bankBinds = [Int]();      -- bank, node, the node's bank ID each
 
 fn _reset() Void {
     _nodes clear!;
@@ -132,6 +160,10 @@ fn _reset() Void {
     _errors clear!;
     _nodeArgs clear!;
     _outWidths clear!;
+    _bufNames clear!;
+    _bufBinds clear!;
+    _bankNames clear!;
+    _bankBinds clear!;
 }
 
 fn _err(msg String) Void { _errors push!(msg); }
@@ -375,6 +407,51 @@ fn ugen(def String) G = node(def) out;
 fn ugenOuts(def String, args [G]) [G] = _ugenNode(def, args) _outs;
 fn ugenOuts(def String, named [String: G]) [G] = _ugenNode(def, named) _outs;
 
+-- A buffer / sample bank of the graph def, named for introspection (the
+-- plugin browser); a node of the graph def's buffer k is the k-th made.
+fn buffer(name String) GBuffer {
+    _check();
+    if (_bufNames contains(name)) { _err("two buffers named '" $ name $ "'"); }
+    _bufNames push!(name);
+    GBuffer { _bufNames length - 1 }
+}
+fn sampleBank(name String) GBank {
+    _check();
+    if (_bankNames contains(name)) { _err("two sample banks named '" $ name $ "'"); }
+    _bankNames push!(name);
+    GBank { _bankNames length - 1 }
+}
+
+-- Bind buffer (bank) `inner` of node n to b. Returns n.
+fn bind(n GNode, inner Int, b GBuffer) GNode {
+    _check();
+    _bufBinds append!([b.id, n.idx, inner]);
+    n
+}
+fn bind(n GNode, inner Int, b GBank) GNode {
+    _check();
+    _bankBinds append!([b.id, n.idx, inner]);
+    n
+}
+fn bind(n GNode, b GBuffer) GNode = bind(n, 0, b);
+fn bind(n GNode, b GBank) GNode = bind(n, 0, b);
+
+-- The same for the node x is an output of. Returns x.
+fn _boundNode(x G, what String) Bool {
+    if (x.kind != 0) { _err(what $ " bound to something that is not a node's output"); }
+    x.kind == 0
+}
+fn bind(x G, inner Int, b GBuffer) G {
+    if (_boundNode(x, "a buffer")) { GNode { x.a, _nodes[x.a] } bind(inner, b); }
+    x
+}
+fn bind(x G, inner Int, b GBank) G {
+    if (_boundNode(x, "a sample bank")) { GNode { x.a, _nodes[x.a] } bind(inner, b); }
+    x
+}
+fn bind(x G, b GBuffer) G = bind(x, 0, b);
+fn bind(x G, b GBank) G = bind(x, 0, b);
+
 -- Make x an output of the graph def. Returns x.
 fn outlet(x G, name String) G {
     _check();
@@ -422,7 +499,8 @@ fn defGraph(name String, tags [String], build fn() Void) Bool {
     let err = defineGraphRaw(name, _nodes, _links, _valueAddrs, _valueData,
                              _inletNames, _inletDsts, _inletSpecs,
                              _outletNames, _outlets, tags,
-                             argNames, argInits, _nodeArgs);
+                             argNames, argInits, _nodeArgs,
+                             _bufNames, _bufBinds, _bankNames, _bankBinds);
     if (err != 0) {
         println("defGraph '" $ name $ "': " $ graphDefError());
         return false;

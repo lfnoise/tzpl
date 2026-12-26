@@ -249,6 +249,18 @@ struct GraphDefDesc {
     struct ArgRef { bool isRef = false; i64 value = 1; std::vector<ArgOp> expr; };
     struct NodeArgs { int node; std::vector<ArgRef> args; };
     std::vector<NodeArgs> nodeArgs;
+
+    // Buffers and sample banks of the subgraph node: buffer k (bufID k, as
+    // a plugin's are numbered) is the inner buffers `binds` lists -- inner
+    // node `node`'s buffer `id`. Loading, resizing or replacing buffer k of
+    // the subgraph node puts the same tzpl_Buffer in each of them (several
+    // oscillators can read one table), and it is freed once. The binds of
+    // one buffer must agree on its signal type. An inner buffer bound to
+    // none stays as the plugin leaves it. Banks likewise.
+    struct Bind { int node; i64 id; };
+    struct Store { std::string name; std::vector<Bind> binds; };
+    std::vector<Store> buffers;
+    std::vector<Store> banks;
 };
 
 // Register a graph def under desc.name (NRT; superseding an older def of

@@ -166,6 +166,27 @@ fn delayEntries() [UEntry] {
     es
 }
 
+-- Buffer readers: each def has one buffer (0), which a graph def binds to
+-- one of its own (graphdef.x's buffer / bind). osc reads a wavetable bank
+-- from wavetables.x (its default table size and count); bufRd reads
+-- channel 0 at a frame index (cubic, L linear, N nearest; f32, as every
+-- library output is), wrapping at the
+-- buffer's length.
+fn bufferEntries() [UEntry] {
+    let pm = ctlPort("pm", lspec(0.0, 1.0, 0.0));
+    let index = sigPort("index");
+    [
+        UEntry { "osc", [ctlPort("fm", espec(0.01, 20000.0, 440.0)), pm], ["out"],
+                 fn(x [S]) [S] { [bufferVar() osc(x[0], x[1])] } },
+        UEntry { "bufRd", [index], ["out"],
+                 fn(x [S]) [S] { [bufferVar() vread(x[0], Interpolation.cubic) f32] } },
+        UEntry { "bufRdL", [index], ["out"],
+                 fn(x [S]) [S] { [bufferVar() vread(x[0], Interpolation.linear) f32] } },
+        UEntry { "bufRdN", [index], ["out"],
+                 fn(x [S]) [S] { [bufferVar() vread(x[0], Interpolation.none) f32] } },
+    ]
+}
+
 -- Every entry of the library.
 fn libraryEntries() [UEntry] {
     var es [UEntry] = [];
@@ -173,6 +194,7 @@ fn libraryEntries() [UEntry] {
     for (op : libBinaryOps) { es push!(binaryEntry(op)); }
     es append!(filterEntries());
     es append!(delayEntries());
+    es append!(bufferEntries());
     es append!(ugenEntries());
     es
 }

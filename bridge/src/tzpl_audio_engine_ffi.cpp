@@ -1007,8 +1007,15 @@ static thread_local std::string tGraphError;
 //                                         -- (GraphDefDesc::ArgOp: 0 constant, 1 argument
 //                                         -- by index, 2 add, 3 multiply, 4 divide, 5 lcm,
 //                                         -- 6 divide rounding up)
+//
+// The overload with four more arrays adds the graph def's buffers and
+// sample banks (GraphDefDesc::buffers / banks):
+//                   bufNames [String],
+//                   bufBinds [Int],       -- buffer, node, the node's buffer ID each
+//                   bankNames [String],
+//                   bankBinds [Int]) Int  -- bank, node, the node's bank ID each
 // A GraphDefDesc, flattened (see engine::defineGraph). graphdef.x builds it.
-static void ffi_defineGraphRaw(ts::VM& vm, u16 dst, u16, u16 argBase) {
+static void defineGraphRaw(ts::VM& vm, u16 dst, u16 argBase, bool withStores) {
     engine::Engine* eng = getEngine(vm);
     tGraphError.clear();
     if (!eng) { vm.reg(dst).i = tzpl_errAudioNotInitialized; return; }
@@ -1114,7 +1121,31 @@ static void ffi_defineGraphRaw(ts::VM& vm, u16 dst, u16, u16 argBase) {
         d.nodeArgs.push_back(std::move(na));
     }
 
+    if (withStores) {
+        auto stores = [&](int namesArg, std::vector<engine::GraphDefDesc::Store>& out) {
+            for (std::string& n : strings(namesArg)) out.push_back({std::move(n), {}});
+            auto binds = ints(namesArg + 1);
+            if (binds.size() % 3) return false;
+            for (usize i = 0; i < binds.size(); i += 3) {
+                int k = binds[i];
+                if (k < 0 || k >= (int)out.size()) return false;
+                out[(usize)k].binds.push_back({binds[i + 1], (engine::i64)binds[i + 2]});
+            }
+            return true;
+        };
+        if (!stores(14, d.buffers)) return malformed("bufBinds");
+        if (!stores(16, d.banks)) return malformed("bankBinds");
+    }
+
     vm.reg(dst).i = engine::defineGraph(eng, d, &tGraphError);
+}
+
+static void ffi_defineGraphRaw(ts::VM& vm, u16 dst, u16, u16 argBase) {
+    defineGraphRaw(vm, dst, argBase, false);
+}
+
+static void ffi_defineGraphRawStores(ts::VM& vm, u16 dst, u16, u16 argBase) {
+    defineGraphRaw(vm, dst, argBase, true);
 }
 
 // fn graphDefError() String -- why the last defineGraphRaw failed ("" if it did not)
@@ -2348,6 +2379,11 @@ void registerAudioEngineFFI(ts::Compiler& compiler) {
                                   StringArray, IntArray, FloatArray, StringArray, IntArray,
                                   StringArray, StringArray, IntArray, IntArray},
                                                             ffi_defineGraphRaw);
+    reg("defineGraphRaw",   Int, {String, StringArray, IntArray, IntArray, FloatArray,
+                                  StringArray, IntArray, FloatArray, StringArray, IntArray,
+                                  StringArray, StringArray, IntArray, IntArray,
+                                  StringArray, IntArray, StringArray, IntArray},
+                                                            ffi_defineGraphRawStores);
     reg("graphDefError",    String, {},                     ffi_graphDefError);
 
     // Silo VM management (NRT only)

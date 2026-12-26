@@ -636,8 +636,16 @@ unchanged. An outer cycle through a subgraph node runs the whole subgraph a samp
 **Voices.** An inlet named `notes` that feeds the `notes` input of a voiced inner def makes the
 graph def voiced: the engine voicer lives on the subgraph node and `resetVoice` is forwarded.
 
+**Buffers and banks.** `GraphDefDesc::buffers` / `banks` give the graph def stores of its own,
+numbered 0, 1, ... like a plugin's, each bound to inner stores (a node and that node's buffer
+or bank ID). The synthesized def lists them (`num_buffers` / `num_banks`, so the plugin browser
+and `getDefDesc` see them) and its `swapBuffer` / `swapSampleBank` put what they are given into
+every bound inner store, handing back the one the first held: several inner nodes share one
+buffer, and it is freed once (the node's null swaps in `~Node` empty every bound store before
+`Subgraph_free` deletes the inner nodes). An inner store bound to none is unreachable.
+
 Not supported (yet): addressing or rewiring inner nodes, fan-in inside a graph def (use an
-explicit sum node), links that need a fold adapter, inner sample buffers and banks.
+explicit sum node), links that need a fold adapter.
 
 ## 7. Polyphonic Voice Management (`tzpl_note_voicer.hpp`)
 

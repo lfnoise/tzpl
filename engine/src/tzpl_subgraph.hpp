@@ -76,6 +76,12 @@ struct GraphDef {
 
     int voicedNode = -1;   // the inner node behind the "notes" inlet
 
+    // Buffer / bank k: the inner (node in run order, id) it is swapped into.
+    struct Bind { int node; i64 id; };
+    std::vector<std::vector<Bind>> bufBinds, bankBinds;
+    std::vector<BufferInfo> bufInfos;
+    std::vector<SampleBankInfo> bankInfos;
+
     // The graph def's own arguments (what NodeDefInfo::argDefs.args points
     // at), and whether any inner node is made with arguments.
     std::vector<tzpl_ArgDef> args;
