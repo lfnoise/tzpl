@@ -103,10 +103,10 @@ Every fault the census found is fixed (`UGEN_CENSUS.md`). Left:
   points and length. To look at: keep the old bank until the last note that uses it ends.
   The engine frees it right after the swap now (`ReplaceSampleBankCmd`), so it would have to
   count the voices still on it.
-- **A maximum delay that depends on a signal with no known range is refused.** Bounds are found
-  through arithmetic, `clip`, `select` and the common functions, not through a recurrence such
-  as a lagged control. `combn`, `delayn` and `alpasn` take only a fixed delay time
-  (`Rate.init` at most), so this applies to a `delayVar` written by hand.
+- **A maximum delay must be a constant or init rate**, or the def is refused (decided
+  2026-12-21). It is never inferred from the ranges of controls or inputs: doing that right
+  needs interval arithmetic through whatever math made the signal. `combn`, `delayn` and
+  `alpasn` take only a fixed delay time (`Rate.init` at most) as before.
 
 ## Not verified (from the design)
 

@@ -37,6 +37,19 @@ check("define pairD", defSynthChecked(fn() S {
 check("pairD is 6 wide for [6]", defOutputs("pairD", [6])[0].shape == [6]);
 check("pairD has no ports for an odd size", defOutputs("pairD", [3]) isEmpty);
 
+-- a delay line is sized when its node is made: its maximum must be a
+-- constant or known then (init rate), never a control's range
+fn echoDef(seconds fn() S) GraphFn = fn() S {
+    let d = delayVar(seconds() * fs());
+    d <- control("in", lspec(-1.0, 1.0, 0.0), arg("chans", 2));
+    d vread(control("dt", lspec(0.0, 0.5, 0.1)) * fs(), Interpolation.linear) |> outlet
+};
+check("a maximum delay known at init is accepted",
+    defSynthChecked(echoDef(fn() S { 0.5 asSignal }), "maxInitD") await isOk);
+let maxCtl = defSynthChecked(echoDef(fn() S { control("max", lspec(0.0, 1.0, 0.5)) }), "maxCtlD") await;
+check("a maximum delay from a control is refused", match (maxCtl) {
+    err(m): m contains("maximum delay of a delayVar must be a constant"); ok(_): false; });
+
 -- two arguments: a matrix of gains by a row of inputs
 check("define matD", defSynthChecked(fn() S {
     let o = arg("outs", 2);

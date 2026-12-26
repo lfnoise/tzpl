@@ -54,9 +54,10 @@ documentation site as the Changelog page.
   several channels used to read at the position in its first channel only,
   so `osc` at 3 frequencies played one. A def that relied on that reads
   more channels now.
-- A delay line whose maximum delay depends on a control is made long enough
-  for the control's whole range. A maximum that depends on a signal with no
-  known range is refused; clip it, or give the maximum separately.
+- The maximum delay of a `delayVar` must be a constant or known when the
+  node is made (an init-rate signal). One that depends on a control or an
+  input is refused; give an explicit bound. (It used to read the input as 0
+  when the node was made, so the line was the shortest size.)
 - The random numbers `pink(n)` draws for n above 1 come in another order;
   its spectrum is the same.
 - `combn`, `delayn` and `alpasn` refuse a delay time that is not a constant

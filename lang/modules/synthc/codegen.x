@@ -4970,82 +4970,18 @@ fn genDelayInit(ctx Ctx) String {
 	s
 }
 
--- The most a maximum delay can be. A value known at init is itself; one
--- that depends on inputs is bounded by their ranges (Iv,
--- tzpl_matrix_transform.hpp), since the line is sized once, when the node is
--- made. `lo` and `hi` say whether each end is bounded.
-struct IvText { s String, lo Bool, hi Bool }
-fn _ivFn(f String, a IvText, b IvText, lo Bool, hi Bool) IvText =
-	IvText { s: "%^(%^, %^)" fmt(f, a.s, b.s), lo: lo, hi: hi };
-
-fn _ivText(ctx Ctx, n NIdx, cel String) IvText {
-	let ins = ctx.ins[n];
-	if (ctx.nrate[n] <= Rate.init) { return IvText { s: "iv(f64(%^))" fmt(genExpr(ctx, n, cel)), lo: true, hi: true }; }
-	let unknown = IvText { s: "Iv{-1e300, 1e300}", lo: false, hi: false };
-	fn spec(lo Float, hi Float) IvText = IvText { s: "Iv{%^, %^}" fmt(min(lo, hi), max(lo, hi)), lo: true, hi: true };
-	match (ctx.kind[n]) {
-		inletK(_, _, sp):     match (sp) { some(x): spec(x.spec.lo, x.spec.hi); none: unknown; };
-		noteParamK(sp, _, _): spec(sp.lo, sp.hi);
-		castopK(_):           ctx _ivText(ins[0], cel);
-		compareopK(_):        IvText { s: "Iv{0., 1.}", lo: true, hi: true };
-		selectK: {
-			var r = ctx _ivText(ins[1], cel);
-			var i = 2;
-			while (i < ins length) {
-				let x = ctx _ivText(ins[i], cel);
-				r = _ivFn("iv_union", r, x, r.lo && x.lo, r.hi && x.hi);
-				i = i + 1;
-			}
-			r
-		}
-		unopK(op): {
-			let unit = match (op) { sin: true; cos: true; sinpi: true; cospi: true; tanh: true; _: false; };
-			if (unit) { return IvText { s: "Iv{-1., 1.}", lo: true, hi: true }; }
-			let a = ctx _ivText(ins[0], cel);
-			match (op) {
-				neg: IvText { s: "iv_neg(%^)" fmt(a.s), lo: a.hi, hi: a.lo };
-				abs: IvText { s: "iv_abs(%^)" fmt(a.s), lo: true, hi: a.lo && a.hi };
-				_: {
-					-- increasing functions
-					let up = match (op) { floor: true; ceil: true; trunc: true; round: true; sqrt: true; exp: true; exp2: true; _: false; };
-					if (!up || !(a.lo && a.hi)) { return unknown; }
-					IvText { s: "[&]{ Iv a = %^; return Iv{f64(%^), f64(%^)}; }()"
-						fmt(a.s, genUnopStr(op, false, "a.lo"), genUnopStr(op, false, "a.hi")), lo: true, hi: true }
-				}
-			}
-		}
-		binopK(op): {
-			let a = ctx _ivText(ins[0], cel);
-			let b = ctx _ivText(ins[1], cel);
-			let all = a.lo && a.hi && b.lo && b.hi;
-			match (op) {
-				add: _ivFn("iv_add", a, b, a.lo && b.lo, a.hi && b.hi);
-				sub: _ivFn("iv_sub", a, b, a.lo && b.hi, a.hi && b.lo);
-				min: _ivFn("iv_min", a, b, a.lo && b.lo, a.hi || b.hi);
-				max: _ivFn("iv_max", a, b, a.lo || b.lo, a.hi && b.hi);
-				mul: all ? _ivFn("iv_mul", a, b, true, true) : unknown;
-				div: {
-					let r = ctx valueRange(ins[1]);
-					all && (r.0 > 0.0 || r.1 < 0.0) ? _ivFn("iv_div", a, b, true, true) : unknown
-				}
-				_: unknown;
-			}
-		}
-		_: unknown;
-	}
-}
-
--- Run-time delay lines whose maximum delay has no bound, as messages.
+-- Run-time delay lines whose maximum delay is not known when the node is
+-- made, as messages. The ring is sized once, at init, so its bound must be a
+-- constant or an init-rate signal; a bound that moves (a control, an input,
+-- anything derived from them) is refused rather than bounded by inferring
+-- its range, which needs interval arithmetic through whatever math produced
+-- it. Give the bound explicitly.
 fn _unboundedDelays(ctx Ctx) [String] {
 	var out [String] = [];
-	var `cgInInit Bool = true;
 	for (d : ctx.delays) {
 		if (d.allocSize != 0 || d.maxDelay == NONE) { continue; }
-		let v = ctx.ins[d.maxDelay][0];
-		var `cgSymLoop Bool = ctx.chans[v] isSymbolic;
-		var `cgLoopDim Dim = ctx.chans[v];
-		if (!((ctx _ivText(v, "0")).hi)) {
-			let m = "the maximum delay of a delayVar depends on a signal of no known range (clip it, or give the maximum separately)";
+		if (ctx.nrate[ctx.ins[d.maxDelay][0]] > Rate.init) {
+			let m = "the maximum delay of a delayVar must be a constant or known when the node is made (an init-rate signal), not a control or an input; give an explicit bound";
 			if (!(out contains(m))) { out push!(m); }
 		}
 	}
@@ -5057,7 +4993,7 @@ fn _unboundedDelays(ctx Ctx) [String] {
 -- write head and a mask.
 fn _maxDelayC(ctx Ctx, d DelayInfo, ind String) (String, String) {
 	let v = ctx.ins[d.maxDelay][0];
-	fn one(cel String) String = ctx.nrate[v] <= Rate.init ? genExpr(ctx, v, cel) : "%^.hi" fmt((ctx _ivText(v, cel)).s);
+	fn one(cel String) String = genExpr(ctx, v, cel);
 	if (ctx.chans[v] == 1) { return ("", one("0")); }
 	let nm = "d%^_max" fmt(d.serial);
 	var `cgDstShape Shape = ctx.shape[v];

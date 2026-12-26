@@ -168,25 +168,6 @@ TZPL_BEND_VEC(f64x2)
 TZPL_BEND_VEC(f64x4)
 #undef TZPL_BEND_VEC
 
-// A range of values. A delay line is sized when its node is made by the most
-// its maximum delay can be, from the ranges of the inputs it depends on.
-struct Iv { f64 lo, hi; };
-inline Iv iv(f64 x) { return {x, x}; }
-inline Iv iv_add(Iv a, Iv b) { return {a.lo + b.lo, a.hi + b.hi}; }
-inline Iv iv_sub(Iv a, Iv b) { return {a.lo - b.hi, a.hi - b.lo}; }
-inline Iv iv_mul(Iv a, Iv b) {
-    f64 p = a.lo * b.lo, q = a.lo * b.hi, r = a.hi * b.lo, s = a.hi * b.hi;
-    return {std::min(std::min(p, q), std::min(r, s)), std::max(std::max(p, q), std::max(r, s))};
-}
-inline Iv iv_div(Iv a, Iv b) { return iv_mul(a, {1. / b.hi, 1. / b.lo}); }
-inline Iv iv_min(Iv a, Iv b) { return {std::min(a.lo, b.lo), std::min(a.hi, b.hi)}; }
-inline Iv iv_max(Iv a, Iv b) { return {std::max(a.lo, b.lo), std::max(a.hi, b.hi)}; }
-inline Iv iv_union(Iv a, Iv b) { return {std::min(a.lo, b.lo), std::max(a.hi, b.hi)}; }
-inline Iv iv_neg(Iv a) { return {-a.hi, -a.lo}; }
-inline Iv iv_abs(Iv a) {
-    return {a.lo > 0 ? a.lo : a.hi < 0 ? -a.hi : 0., std::max(std::fabs(a.lo), std::fabs(a.hi))};
-}
-
 // The sign of x, and of a - b: -1, 0 or 1. A select is faster than the
 // difference of two compares in a recurrence and for doubles.
 template <typename T>

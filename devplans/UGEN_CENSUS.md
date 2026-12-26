@@ -60,8 +60,9 @@ In the compiler:
 2. **A delay time or an initial value per channel** stopped the compiler in `comb` and `alpas`
    with cubic, lagrange or sinc, `combn`, `alpasn` and `z1(a, i)`. In fixed code, what was
    computed from an input when a node is made saw 0: `combn` made a line of 128 samples whatever
-   its delay time. An input now reads as its initial value there, and a line whose maximum
-   depends on inputs is sized from their ranges.
+   its delay time. An input now reads as its initial value there. A line whose maximum
+   depends on inputs was first sized from their ranges; that was removed
+   (2026-12-21): the maximum must be a constant or init rate, or the def is refused.
 3. **A cast the compiler inserts had no shape** (`_appendCastNode`): a port of the wrong width
    and a crash in `fadeout` with shared times, in fixed code too.
 4. **Padding lanes drew random numbers** (`exprand`).
