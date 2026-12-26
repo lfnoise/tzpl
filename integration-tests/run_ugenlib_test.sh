@@ -2,8 +2,8 @@
 # The ugen library (lang/modules/ugenlib): scripts/ugenlib_check.x.
 #
 #   guard  without TZPL_UGENLIB_GEN: defSynth and defGraph refuse u_ names.
-#   ugens  lang/modules/ugenlib/ugens.x is what tools/ugenlib/gen_manifest.py
-#          writes (it is generated from the ugen modules' signatures).
+#   ugens  lang/modules/ugenlib/ugens.x and wrappers.x are what tools/ugenlib/gen_manifest.py
+#          writes (generated from the ugen modules' signatures).
 #   null   with TZPL_UGENLIB_GEN=1: every manifest entry compiles as u_<name>
 #          with the manifest's ports and a chans argument, and every whole
 #          def (the fx* effects, the instruments) is registered; six graph defs

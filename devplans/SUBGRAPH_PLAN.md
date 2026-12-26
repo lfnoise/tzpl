@@ -201,6 +201,14 @@ sample banks (milestone 4 exposes them by name).
   changing imports.
 - `live` module: a `p <- graphDef` path that skips compilation; control names come from
   `defPorts`.
+- Built (2026-12-26): `G` has a width (a `Dim`); node outputs take theirs from the def at the
+  node's sizes (linear in a symbolic size, probed at 1, 2, 3). `graphugens.x` has the operators,
+  filters and delays by hand and exports `ugenlib/wrappers.x`, generated with `ugens.x` (one
+  wrapper per entry, the function's name and port order, a source's shape as a width). A
+  wrapper's node is made at the lcm of its arguments' widths (`ugenlib/wrap.x`). Built-in
+  functions win over a wrapper for numbers (`0.5 sin` stays a Float). Mixing graphugens with
+  synthdef in one script works, but a call with numbers only (`sinosc(1.0)`) is synthdef's; write
+  `sinosc(g(1.0))`. Test: `run_graphugens_test.sh` (wrapper graphs null against hand graphs).
 
 ## Milestones (one PR each)
 

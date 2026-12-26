@@ -27,8 +27,11 @@
 --   g(1.5), g([1.0, 2.0])  a constant to feed an input with.
 --   inlet(name)            an input of the graph def. Its shape and spec are
 --                          those of the first inner input it feeds.
+--   inlet(name, width)     the same, said to be `width` channels wide (for
+--                          graphugens, which makes nodes as wide as what
+--                          feeds them; see width below).
 --   control(name, lo, hi, init)      an inlet with its own (linear) spec;
---   controlExp(name, lo, hi, init)   exponential.
+--   controlExp(name, lo, hi, init)   exponential. Both take a width too.
 --   outlet(x), outlet(x, name)       an output of the graph def.
 --
 -- Sizes. A def may take instantiation arguments (a channel count, a voice
@@ -62,6 +65,16 @@
 --     sum input(0, inlet("in")) input(1, sum out);     -- y = in + y[n-1]
 --     sum out outlet;
 --
+-- Widths. Every G has a width, its channel count (`x width`, a Dim): a
+-- constant's number of values, an inlet's or control's declared width (1
+-- unless given), a node output's at the node's sizes. A node made with a
+-- size that is an argument of the graph def has its output widths from its
+-- def at 1, 2 and 3, which must be linear in the size (a library def's
+-- are). graphugens uses them; ugen and node do not.
+--
+-- For the ugens under their usual names (sinosc, rlpf, comb, + and * on G),
+-- import graphugens, which exports this module.
+--
 -- A graph def nests one level: `def` cannot itself be a graph def.
 
 import audio_engine.*;
@@ -75,7 +88,12 @@ struct G {
     a Int,           -- node (kind 0) or inlet (kind 2) index
     b Int,           -- output port (kind 0)
     vals [Float],    -- kind 1
+    width Dim,       -- its number of channels (graphugens sizes nodes by it)
 }
+
+-- The number of channels of x: a constant's values, an inlet's declared
+-- width (1 unless given), a node output's at the node's sizes.
+fn width(x G) Dim = x.width;
 
 -- A size for an inner node: a Dim (a constant, an argument of the graph
 -- def, or arithmetic on them).
@@ -99,6 +117,7 @@ var _outletNames = [String]();
 var _outlets = [Int]();
 var _errors = [String]();
 var _nodeArgs = [Int]();
+var _outWidths = [[Dim]]();   -- per node, the width of each output
 
 fn _reset() Void {
     _nodes clear!;
@@ -112,6 +131,7 @@ fn _reset() Void {
     _outlets clear!;
     _errors clear!;
     _nodeArgs clear!;
+    _outWidths clear!;
 }
 
 fn _err(msg String) Void { _errors push!(msg); }
@@ -121,21 +141,29 @@ fn _check() Void {
 }
 
 -- A constant.
-fn g(x Float) G = G { 1, 0, 0, [x] };
-fn g(x Int) G = G { 1, 0, 0, [x toFloat] };
-fn g(xs [Float]) G = G { 1, 0, 0, xs };
+fn g(x Float) G = G { 1, 0, 0, [x], 1 asDim };
+fn g(x Int) G = G { 1, 0, 0, [x toFloat], 1 asDim };
+fn g(xs [Float]) G = G { 1, 0, 0, xs, xs length asDim };
 
-fn _addInlet(name String, hasSpec Bool, lo Float, hi Float, init Float, warp Int) G {
+fn _addInlet(name String, hasSpec Bool, lo Float, hi Float, init Float, warp Int, width Dim) G {
     _check();
     if (_inletNames contains(name)) { _err("inlet '" $ name $ "' declared twice"); }
     _inletNames push!(name);
     _inletSpecs append!([hasSpec ? 1.0 : 0.0, lo, hi, init, warp toFloat]);
-    G { 2, _inletNames length - 1, 0, [Float]() }
+    G { 2, _inletNames length - 1, 0, [Float](), width }
 }
 
-fn inlet(name String) G = _addInlet(name, false, 0.0, 0.0, 0.0, 0);
-fn control(name String, lo Float, hi Float, init Float) G = _addInlet(name, true, lo, hi, init, 1);
-fn controlExp(name String, lo Float, hi Float, init Float) G = _addInlet(name, true, lo, hi, init, 2);
+-- The width only says how wide the nodes it feeds through graphugens are
+-- made; the inlet itself takes the shape of the first inner input it feeds.
+fn inlet(name String) G = _addInlet(name, false, 0.0, 0.0, 0.0, 0, 1 asDim);
+fn inlet(name String, width Dim) G = _addInlet(name, false, 0.0, 0.0, 0.0, 0, width);
+fn inlet(name String, width Int) G = _addInlet(name, false, 0.0, 0.0, 0.0, 0, width asDim);
+fn control(name String, lo Float, hi Float, init Float) G = _addInlet(name, true, lo, hi, init, 1, 1 asDim);
+fn control(name String, lo Float, hi Float, init Float, width Dim) G = _addInlet(name, true, lo, hi, init, 1, width);
+fn control(name String, lo Float, hi Float, init Float, width Int) G = _addInlet(name, true, lo, hi, init, 1, width asDim);
+fn controlExp(name String, lo Float, hi Float, init Float) G = _addInlet(name, true, lo, hi, init, 2, 1 asDim);
+fn controlExp(name String, lo Float, hi Float, init Float, width Dim) G = _addInlet(name, true, lo, hi, init, 2, width);
+fn controlExp(name String, lo Float, hi Float, init Float, width Int) G = _addInlet(name, true, lo, hi, init, 2, width asDim);
 
 -- `arg(name, init)`, an argument of the graph def, is dims.x's: a size,
 -- `init` when newNode gives none; the same name is the same argument.
@@ -183,6 +211,7 @@ fn nodeN(def String, sizes [GSize]) GNode {
     if (hasSynthDef(def) && sizes length > defArgNames(def) length) {
         _err("'" $ def $ "' takes " $ (defArgNames(def) length toString) $ " sizes, not " $ (sizes length toString));
     }
+    if (hasSynthDef(def)) { _outWidths[n.idx] = _sizedOutWidths(def, sizes); }
     if (!(sizes isEmpty)) {
         _nodeArgs append!([n.idx, sizes length]);
         for (z : sizes) {
@@ -195,11 +224,55 @@ fn nodeN(def String, sizes [GSize]) GNode {
     n
 }
 
+-- The channel count of each output of `def` made with `args`.
+fn _outCounts(def String, args [Int]) [Int] {
+    var cs [Int] = [];
+    for (p : defOutputs(def, args)) { cs push!(p.shape isEmpty ? 1 : p.shape product); }
+    cs
+}
+
+-- The width of each output of a node of `def` made with `sizes`. With a
+-- size that is an argument of the graph def, the def is asked at 1, 2 and
+-- 3 and the width must be linear in it (as a library def's is: chans, or
+-- 2 x chans for a stereo effect).
+fn _sizedOutWidths(def String, sizes [GSize]) [Dim] {
+    var out [Dim] = [];
+    var known = true;
+    for (z : sizes) { if (z isSymbolic) { known = false; } }
+    if (known) {
+        var ints [Int] = [];
+        for (z : sizes) { ints push!(z value); }
+        for (c : _outCounts(def, ints)) { out push!(c asDim); }
+        return out;
+    }
+    if (sizes length != 1) {
+        _err("'" $ def $ "' made with more than one size that is an argument: its output widths are not known");
+        for (c : _outCounts(def, [Int]())) { out push!(c asDim); }
+        return out;
+    }
+    let c1 = _outCounts(def, [1]);
+    let c2 = _outCounts(def, [2]);
+    let c3 = _outCounts(def, [3]);
+    var k = 0;
+    while (k < c1 length) {
+        let a = c2[k] - c1[k];
+        if (c3[k] != c1[k] + 2 * a) {
+            _err("the width of output " $ (k toString) $ " of '" $ def $ "' is not linear in its size");
+        }
+        out push!(sizes[0] * a + (c1[k] - a));
+        k = k + 1;
+    }
+    out
+}
+
 -- Add a node of def `def`.
 fn node(def String) GNode {
     _check();
     if (!hasSynthDef(def)) { _err("no def named '" $ def $ "'"); }
     _nodes push!(def);
+    var ws [Dim] = [];
+    if (hasSynthDef(def)) { for (c : _outCounts(def, [Int]())) { ws push!(c asDim); } }
+    _outWidths push!(ws);
     GNode { _nodes length - 1, def }
 }
 
@@ -209,7 +282,8 @@ fn out(n GNode, k Int) G {
     if (hasSynthDef(n.def) && (k < 0 || k >= defPortNames(n.def, true) length)) {
         _err("'" $ n.def $ "' has no output " $ (k toString));
     }
-    G { 0, n.idx, k, [Float]() }
+    let ws = _outWidths[n.idx];
+    G { 0, n.idx, k, [Float](), (k >= 0 && k < ws length) ? ws[k] : 1 asDim }
 }
 fn out(n GNode) G = out(n, 0);
 
@@ -291,7 +365,7 @@ fn _outs(n GNode) [G] {
     let count = defPortNames(n.def, true) length;
     var outs = [G]();
     var k = 0;
-    while (k < count) { outs push!(G { 0, n.idx, k, [Float]() }); k = k + 1; }
+    while (k < count) { outs push!(out(n, k)); k = k + 1; }
     outs
 }
 

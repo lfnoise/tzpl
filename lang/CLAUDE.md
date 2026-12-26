@@ -133,6 +133,7 @@ Flat (audio-domain):
 - `synthdef.x` -- SynthDef integration framework
 - `dims.x` -- Symbolic dimensions (`Dim`, `arg`): sizes that depend on a def's instantiation arguments, with exact arithmetic and recorded conditions; re-exported by `synthdef`
 - `graphdef.x` -- Graph defs: patch registered defs into a graph that is defined once and played as one node (no compiler needed; the engine's subgraph nodes)
+- `graphugens.x` -- The ugen library for graph defs under the names of `common_ugens.x`/`filters.x`/`effects.x` (operators on `G`, filters, delays; the rest generated in `ugenlib/wrappers.x`): each call adds a `u_` node as wide as its arguments broadcast to
 - `wavetables.x` -- Band-limited wavetable bank generation (for the `osc` family; NRT, uses the fft builtins)
 - `dsp_math.x` -- DSP math utilities
 - `effects.x` -- Common audio effects: ugen-layer functions (tremolo, chorus,

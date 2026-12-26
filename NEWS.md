@@ -41,6 +41,13 @@ documentation site as the Changelog page.
   (`u_rlpf`, `u_mul`), with a `chans` argument (default 1; bodies made for 1
   and 2 channels, the general body for others) and its parameters as
   controls.
+- `graphugens`: graph defs written with the usual ugen names. `import
+  graphugens.*` gives `sinosc`, `rlpf`, `comb`, `tremolo`, ... and `+ - * /`
+  on graph values (`G`), each adding a library node as wide as its
+  arguments broadcast to (the least common multiple of their widths, as in
+  a synthdef), so `inlet("in", 2) rlpf(sinosc(rate) * 600.0 + 900.0, 0.2)`
+  makes a stereo filter fed by one oscillator. Every `G` has a width;
+  `inlet` and `control` take one.
 - The ugen library covers `common_ugens.x`, `effects.x` and `instruments.x`:
   477 defs. Every signal function is a `u_` def (its first argument an
   inlet, its parameters controls with specs, maximum delays init-only), and
