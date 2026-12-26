@@ -184,7 +184,11 @@ void TypeChecker::declareVar(const std::string& name, Type* type, bool isMutable
         u32 globalIdx;
         // Phase 4g.5: inline-composite globals occupy sizeWords_ consecutive
         // slots so their payload is stored inline; everything else is one slot.
-        bool inlineMulti = type
+        // Complex and Fraction are the exception: a global holds them BOXED
+        // (one word, an Obj*; codegen's emitGlobalStore / emitGlobalLoad box
+        // and unbox), so the slot is a GC root like any pointer's.
+        bool boxed = type && (type == compiler_.complexType() || type == compiler_.fractionType());
+        bool inlineMulti = type && !boxed
             && type->repr_ == Type::Repr::Inline
             && type->sizeWords_ > 1;
         // GC roots must use storesObjPtr(), the runtime question "does a Word
@@ -209,7 +213,7 @@ void TypeChecker::declareVar(const std::string& name, Type* type, bool isMutable
         } else if (inlineMulti) {
             globalIdx = compiler_.addInlineDataGlobal((u32)type->sizeWords_, type);
         } else {
-            globalIdx = compiler_.addDataGlobal(type ? storesObjPtrUnboxed(type) : true);
+            globalIdx = compiler_.addDataGlobal(boxed || (type ? storesObjPtrUnboxed(type) : true));
         }
         VarInfo info{};
         info.type = type;

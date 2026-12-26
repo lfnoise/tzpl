@@ -9788,11 +9788,9 @@ u16 CodeGen::genFieldExpr(FieldExpr_* expr) {
             ModuleInfo* mod = modIt->second;
             auto expIt = mod->exports.find(expr->field);
             if (expIt != mod->exports.end()) {
-                u16 dst = allocReg();
-                emitOp(op_load_global);
-                emitRegs(dst);
-                emitInt(expIt->second.globalIndex);
-                return dst;
+                // As an unqualified global: a Fraction or Complex is boxed
+                // in its slot and unboxed here, an inline composite copied.
+                return emitGlobalLoad((u32)expIt->second.globalIndex, expr->resolvedType);
             }
             error(expr->loc, "Module '" + ident->name +
                   "' does not export '" + expr->field + "'");
