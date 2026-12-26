@@ -443,6 +443,18 @@ tzpl_SErr newNode(const char* defName, i64 nodeID);
 // voices). So newNode(def, id, [4]) means four voices either way.
 // See devplans/DYNAMIC_SHAPE_ABI.md.
 tzpl_SErr newNode(const char* defName, i64 nodeID, std::span<i64 const> args);
+// With initial input values: each named input starts at `values` (repeated
+// cyclically over its channels) instead of its spec's init, from before the
+// node's plugin init runs. This is the only way to give an init-only input
+// (type.rate tzpl_initRate, synthdef's initControl) a value: a bundle that
+// sets or connects one later is refused with tzpl_errInitOnlyInput. A name
+// the def has no input for refuses the bundle with tzpl_errInputOutOfRange.
+struct InputValue {
+    std::string port;
+    std::vector<f64> values;
+};
+tzpl_SErr newNode(const char* defName, i64 nodeID, std::span<i64 const> args,
+                  std::span<InputValue const> values);
 tzpl_SErr freeNode(i64 nodeID);
 tzpl_SErr freeAllNodes();
 

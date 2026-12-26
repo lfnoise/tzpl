@@ -143,7 +143,8 @@ fn scanControls(g SignalGraph) [String] {
 fn _scanControlsInto(g SignalGraph, out [String]) Void {
     for (e : g.exprs) {
         match (e.kind) {
-            inlet(typ, sh, nm, sp): match (sp) { some(_): out push!(nm); none: 0; };
+            -- not an init-only input (initControl): setInput on one is refused
+            inlet(typ, sh, nm, sp): match (sp) { some(x): if (!x.initOnly) { out push!(nm); } none: 0; };
             voicer(v, sub, sil): sub _scanControlsInto(out);
             if_(a, b): { a _scanControlsInto(out); b _scanControlsInto(out); }
             for_(c, sub): sub _scanControlsInto(out);

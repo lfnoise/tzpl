@@ -716,10 +716,12 @@ struct SignalType {
 }
 
 -- An input's UI metadata (the old controls): its spec, whose init is the
--- value the input holds while unconnected, and the widget kind.
+-- value the input holds while unconnected, and the widget kind. `initOnly`
+-- marks an initControl: read once, when the node is made.
 struct InletSpec {
 	spec ControlSpec,
 	kind ControlKind,
+	initOnly Bool,
 }
 
 struct DelayVar {
@@ -844,13 +846,24 @@ fn outlet(a S, name String = "out") S {
 -- A control: an f32 input with a spec. Its spec's init is its value while
 -- nothing sets or connects it; UIs derive a widget from the kind. Like any
 -- input it can be set, ramped, or patched from another signal at run time.
-fn _specInlet(name String, spec ControlSpec, kind ControlKind, sh Shape) S {
+fn _specInlet(name String, spec ControlSpec, kind ControlKind, sh Shape, initOnly Bool) S {
     SignalExprKind.inlet(FLOAT32, sh, name,
-        Option<InletSpec>.some(InletSpec { spec: spec, kind: kind })) _newSignalExpr
+        Option<InletSpec>.some(InletSpec { spec: spec, kind: kind, initOnly: initOnly })) _newSignalExpr
 }
+fn _specInlet(name String, spec ControlSpec, kind ControlKind, sh Shape) S =
+    _specInlet(name, spec, kind, sh, false);
 
 fn control(name String, spec ControlSpec, shape AsShape = 1) S =
     _specInlet(name, spec, ControlKind.continuous, shape asShape);
+
+-- An init-only control: an f32 input read once, when the node is made (its
+-- value is the one newNode gives it, else its spec's init), and constant
+-- after that, like SuperCollider's maxDelayTime or an initial phase. Being
+-- init rate it can size things that are fixed for the node's life, such as
+-- the maximum delay of a delayVar. The engine refuses a bundle that sets or
+-- connects it later.
+fn initControl(name String, spec ControlSpec, shape AsShape = 1) S =
+    _specInlet(name, spec, ControlKind.continuous, shape asShape, true);
 
 -- Momentary control (0..1, init 0): set with an impulse, so a nonzero value
 -- lasts one sample (retrigger an envelope, reset a phase). UIs render a button.

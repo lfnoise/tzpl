@@ -58,6 +58,7 @@ std::string errText(int err) {
         case tzpl_errNoActiveBundle:     return "no active command bundle";
         case tzpl_errTooLate:            return "scheduled too late";
         case tzpl_errRegionOutOfRange:   return "region out of range";
+        case tzpl_errInitOnlyInput:      return "input is init-only (set it when the node is made)";
         default:
             return "engine error " + std::to_string(err);
     }

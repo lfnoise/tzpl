@@ -83,6 +83,7 @@ enum Err {
     errResourceLimit,
     errBadSampleBank,
     errRegionOutOfRange,
+    errInitOnlyInput,
 }
 
 -- Nodes (bundled commands):
@@ -92,6 +93,17 @@ enum Err {
 --                               a channel count). defArgs(def) lists what a
 --                               def takes; missing ones take their defaults.
 --   newNode(def, id, ["voices": 4])   the same, by name.
+--   newNode(def, id, args, ["maxDelayTime": 2.0])
+--                               with initial input values (args by position
+--                               or by name; [Int]() for none): each named
+--                               input starts at its value (or a [Float],
+--                               cyclic over its channels) instead of its
+--                               spec's init, from before the node first
+--                               runs. The only way to give an init-only input
+--                               (initControl) a value: a later setInput or
+--                               connect on one refuses the bundle with
+--                               errInitOnlyInput. An input name the def does
+--                               not have refuses it with errInputOutOfRange.
 --                               A voiced def always takes `voices`: a plugin
 --                               built for a fixed maximum limits the node to
 --                               that many of its voices. The bundle fails
@@ -256,6 +268,8 @@ fn spawn(clock Int, c Coroutine<Float>) Int {
 -- shape is the dims in use, outermost first ([] for a scalar); elem is the
 -- element type (0 i32, 1 i64, 2 f32, 3 f64). lo/hi/init are the port's
 -- control spec when hasSpec; init is the value an unconnected input holds.
+-- initOnly marks an init-only input (initControl): give it a value with
+-- newNode's initial values; setInput and connect on it are refused.
 struct DefPort {
     name String,
     shape [Int],
@@ -264,6 +278,7 @@ struct DefPort {
     lo Float,
     hi Float,
     init Float,
+    initOnly Bool,
 }
 
 fn _defPorts(def String, outs Bool) [DefPort] =
@@ -272,8 +287,8 @@ fn _defPorts(def String, outs Bool) [DefPort] =
 fn _defPortsFrom(names [String], data [Float]) [DefPort] {
     var ports = [DefPort]();
     var i = 0;
-    while (i < names length && (i + 1) * 12 <= data length) {
-        let at = i * 12;
+    while (i < names length && (i + 1) * 13 <= data length) {
+        let at = i * 13;
         let rank = data[at] toInt;
         var dims = [Int]();
         var k = 0;
@@ -281,7 +296,8 @@ fn _defPortsFrom(names [String], data [Float]) [DefPort] {
         ports push!(DefPort {
             name: names[i], shape: dims, elem: data[at + 5] toInt,
             hasSpec: data[at + 6] != 0.0,
-            lo: data[at + 7], hi: data[at + 8], init: data[at + 9] });
+            lo: data[at + 7], hi: data[at + 8], init: data[at + 9],
+            initOnly: data[at + 12] == 1.0 });
         i = i + 1;
     }
     ports
@@ -338,5 +354,36 @@ fn newNode(def String, id Int, named [String: Int]) Int {
         some(args): newNode(def, id, args);
         -- No def accepts a 0: the bundle is refused when submitted.
         none: newNode(def, id, [0]);
+    }
+}
+
+-- With initial input values (see the list above).
+fn newNode(def String, id Int, args [Int], values [String: [Float]]) Int {
+    var names [String] = [];
+    var counts [Int] = [];
+    var flat [Float] = [];
+    for (k : values keys) {
+        let v = values[k] unwrap;
+        names push!(k);
+        counts push!(v length);
+        flat append!(v);
+    }
+    newNodeValues(def, id, args, names, counts, flat)
+}
+fn newNode(def String, id Int, args [Int], values [String: Float]) Int {
+    var m [String: [Float]] = [:];
+    for (k : values keys) { m[k] = [values[k] unwrap]; }
+    newNode(def, id, args, m)
+}
+fn newNode(def String, id Int, named [String: Int], values [String: [Float]]) Int {
+    match (positionalArgs(def, named)) {
+        some(args): newNode(def, id, args, values);
+        none: newNode(def, id, [0], values);
+    }
+}
+fn newNode(def String, id Int, named [String: Int], values [String: Float]) Int {
+    match (positionalArgs(def, named)) {
+        some(args): newNode(def, id, args, values);
+        none: newNode(def, id, [0], values);
     }
 }

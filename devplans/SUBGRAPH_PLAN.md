@@ -137,7 +137,12 @@ sample banks (milestone 4 exposes them by name).
 - `lang/modules/ugenlib/manifest.x`: one entry per ugen: its name, its input ports in order
   (a plain inlet, or a control with its `ControlSpec`), its outlet names, and a body that applies
   the ugen to the inputs. Still to come: arguments frozen per variant (interpolation kind, table
-  sizes) and init-time inputs (`maxDelayTime`).
+  sizes). Init-time inputs are built (2026-12-25): synthdef's `initControl` is an input read
+  once, when the node is made, from `newNode`'s initial values (`tzpl_initRate` on the port;
+  setting or connecting it later refuses the bundle), so `maxDelayTime` and initial phases can
+  be ports of library defs. A graph def's inlet feeding one is init-only too; inner nodes run
+  their init after their inputs are wired. Test: `run_init_only_test.sh`. The manifest needs a
+  third port kind for them when the delays go in.
 - `lang/modules/ugenlib/gen.x` wraps each entry in a graph function (`inlet` / `control` ->
   ugen -> `outlet`) and defines it with `defSynth`, so the same run compiles and loads the
   library or, with `TZPL_STATIC_PLUGIN_OUT`, exports it.

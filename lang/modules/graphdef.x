@@ -222,6 +222,13 @@ fn input(n GNode, port Int, x G) GNode {
         return n;
     }
     if (x.kind == 0) {
+        -- An init-only input (initControl) takes a value when the node is
+        -- made: from a constant, or an inlet (which is then init-only too).
+        let p = defInputs(n.def)[port];
+        if (p.initOnly) {
+            _err("input '" $ p.name $ "' of '" $ n.def $ "' is init-only: feed it a constant or an inlet, not a node's output");
+            return n;
+        }
         _links append!([x.a, x.b, n.idx, port]);
     } else if (x.kind == 1) {
         _valueAddrs append!([n.idx, port, x.vals length]);

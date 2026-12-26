@@ -424,7 +424,8 @@ tzpl_SynthData* Node::setupSynth(Engine* e, NodeDefInfo const& info, NodeShape c
     return synth;
 }
 
-Node::Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID, NodeShape const* shape)
+Node::Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID, NodeShape const* shape,
+           InputInits const* inits, bool runInit)
     : nodeID(nodeID), silo_(silo), def(def)
 {
 #if DEBUG_NODES
@@ -446,6 +447,19 @@ Node::Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID, NodeShape const* sha
     // (true for a graph def with arguments too, whose voiced inner node is sized)
     bool sized = info.argDefs.num_args > 0;
     synth = setupSynth(e, info, shape);
+    // Initial values, before anything reads the inputs: the inner nodes of
+    // a graph def (which read the outer inputs at their init) and init.
+    if (inits) {
+        for (InputInit const& v : *inits) {
+            InPort& port = ins[v.port];
+            if (v.values.empty()) continue;
+            for (int c = 0; c < port.chans_; ++c) {
+                f64 x = v.values[(usize)c % v.values.size()];
+                port.stages_[c].value = x;
+                fillBuffer(port.ownBufs_[c], port.type_.elem, x, 0, synth->maxBlock);
+            }
+        }
+    }
     if (def->graph_) buildSubgraph(e, this);
 
     if (info.voiced) {
@@ -476,7 +490,7 @@ Node::Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID, NodeShape const* sha
         }
     }
 
-    init();
+    if (runInit) init();
 }
 
 Node::~Node() {

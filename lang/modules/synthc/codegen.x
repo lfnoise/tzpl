@@ -603,6 +603,9 @@ fn _simdWiden(wantT NumType, haveT NumType, e String) String =
 -- integers as long, not as the long long that i64 is there.
 fn _laneType(t NumType) String = t == INT64 ? "long" : cppType(t);
 
+-- "[i]" -> "i"
+fn _unbracket(ix String) String = ix substring(1, ix length - 2);
+
 -- Inline a node's value expression at channel `cel`.
 fn genExpr(ctx Ctx, n NIdx, cel String) String {
 	-- A loop variable (VarExpr) always emits as the bare C++ loop-var name,
@@ -610,9 +613,18 @@ fn genExpr(ctx Ctx, n NIdx, cel String) String {
 	match (ctx.kind[n]) { varK(name): { return name; } _: {} }
 	if (`cgInitValue && !(ctx.notesInlets contains(n))) {
 		match (ctx.kind[n]) {
-			inletK(_, _, sp): {
-				-- no port has a sample yet: an input is what it is when
-				-- nothing is connected or set, its spec's init (else 0)
+			inletK(_, sn, sp): {
+				-- An init-only input (initControl): the value the node was
+				-- made with, which the engine writes into the port before
+				-- init. Its channel for `cel` broadcasts as any operand's.
+				let initOnly = match (sp) { some(x): x.initOnly; none: false; };
+				if (initOnly) {
+					let ty = cppType(ctx.typ[n]);
+					let ci = ctx _nchV(n) == 1 ? "0" : (_indexWrapShape(ctx _shV(n), `cgDstShape, `cgLoopChans, cel) |> _unbracket);
+					return "%^(((%^ const*)p->ins[%^].chans[%^])[0])" fmt(ty, ty, sn, ci);
+				}
+				-- Any other input is what it is when nothing is connected
+				-- or set, its spec's init (else 0).
 				let v = match (sp) { some(x): x.spec.init; none: 0.0; };
 				return "%^(%^)" fmt(cppType(ctx.typ[n]), constStr(ConstVal.floats([v]), FLOAT64));
 			}

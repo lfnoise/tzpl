@@ -41,6 +41,17 @@ documentation site as the Changelog page.
   (`u_rlpf`, `u_mul`), with a `chans` argument (default 1; bodies made for 1
   and 2 channels, the general body for others) and its parameters as
   controls.
+- Init-only controls: `initControl(name, spec, shape)` makes an input the
+  synth reads once, when the node is made, like SuperCollider's
+  `maxDelayTime` or an initial phase. It is init rate, so it can be a
+  `delayVar`'s maximum. `newNode(def, id, args, values)` gives any input a
+  starting value from before the node first runs, and is the only way to set
+  an init-only one: a bundle that sets or connects one later is refused
+  (`errInitOnlyInput`). Plugins mark these inputs `tzpl_initRate`;
+  `defInputs` reports them as `initOnly`. A graph def's inlet that feeds an
+  init-only input is init-only too, and passes its value to the inner node
+  before that node's init (inner nodes are now initialised after their
+  inputs are wired, so they also see the graph def's fixed values).
 - Def names that start with `u_` are reserved for the ugen library:
   `defSynth` and `defGraph` refuse them.
 - A buffer or sample bank read takes a `shape` (it was `chans`, a count):

@@ -746,7 +746,8 @@ fn _importExpr(e SignalExpr) Void {
 			-- plain inlet is declared as a signal input and placed at audio.
 			let sn Int = `scInletSerials;
 			`scInletSerials = sn + 1;
-			let r = match (spec) { some(_): Rate.block; none: Rate.audio; };
+			-- An init-only control (initControl) is read once, at init.
+			let r = match (spec) { some(x): (x.initOnly ? Rate.init : Rate.block); none: Rate.audio; };
 			_mapId(e.id, _addExprNode(NodeKind.inletK(name, sn, spec), [Int](),
 				r, typ, sh));
 		}

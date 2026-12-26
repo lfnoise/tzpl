@@ -351,6 +351,9 @@ tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& d, std::string* errMsg) {
         if (!tzpl::broadcastsTo(src->type.shape, dst->type.shape))
             return bad(tzpl_errChanMismatch, std::format("link {}: shape {} does not broadcast to {}", li,
                        tzpl::shapeString(src->type.shape), tzpl::shapeString(dst->type.shape)));
+        if (dst->type.rate == tzpl_initRate)
+            return bad(tzpl_errInitOnlyInput, std::format("link {}: input {} ('{}') of node {} is init-only: "
+                       "feed it from an inlet or a value", li, l.dstPort, dst->name, l.dstNode));
         if (!claim(l.dstNode, l.dstPort))
             return bad(tzpl_errAlreadyAdded, std::format("link {}: input {} of node {} already has a source "
                        "(sum with an explicit node)", li, l.dstPort, l.dstNode));
@@ -373,6 +376,10 @@ tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& d, std::string* errMsg) {
             if (!first) first = dst;
             if (first->type.elem != dst->type.elem)
                 return bad(tzpl_errTypeMismatch, std::format("inlet '{}': element types differ", in.name));
+            // The inlet is init-only when what it feeds is (its type is the
+            // first input's), so it cannot feed both kinds.
+            if ((first->type.rate == tzpl_initRate) != (dst->type.rate == tzpl_initRate))
+                return bad(tzpl_errInitOnlyInput, std::format("inlet '{}' feeds both init-only and other inputs", in.name));
             if (!tzpl::broadcastsTo(first->type.shape, dst->type.shape))
                 return bad(tzpl_errChanMismatch, std::format("inlet '{}': shape {} does not broadcast to {}", in.name,
                            tzpl::shapeString(first->type.shape), tzpl::shapeString(dst->type.shape)));
@@ -495,7 +502,9 @@ void buildSubgraph(Engine* e, Node* outer) {
         sd->nodes.reserve(g.nodes.size());
         for (usize k = 0; k < g.nodes.size(); ++k) {
             GraphDef::Inner const& in = g.nodes[k];
-            Node* n = new Node(e, outer->silo_, in.def, -1, g.sizedNodes ? &shapes[k] : nullptr);
+            // init runs below, once the node's inputs are wired
+            Node* n = new Node(e, outer->silo_, in.def, -1, g.sizedNodes ? &shapes[k] : nullptr,
+                               nullptr, false);
             n->started_ = true;   // runs whenever the subgraph node does
             n->sccLen_ = in.sccLen;
             if (!sd->nodes.empty()) sd->nodes.back()->sorted_next = n;
@@ -551,6 +560,10 @@ void buildSubgraph(Engine* e, Node* outer) {
     // Outlets: the outer port is the inner one.
     for (int k = 0; k < (int)g.outlets.size(); ++k)
         outer->borrowOutput(k, sd->nodes[g.outlets[k].node]->outs[g.outlets[k].port]);
+
+    // Now each inner node sees its fixed values and, through the inlets, the
+    // outer node's initial values: an init-only input reads them in init.
+    for (Node* n : sd->nodes) n->init();
 }
 
 }

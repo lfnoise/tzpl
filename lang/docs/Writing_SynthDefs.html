@@ -982,6 +982,8 @@ n stop;</code></pre>
                 <tr><th>Function</th><th>Kind</th><th>Description</th></tr>
                 <tr><td><code>control(name, spec, shape = 1)</code></td><td>continuous</td>
                     <td>Ranged value; UIs render a slider.</td></tr>
+                <tr><td><code>initControl(name, spec, shape = 1)</code></td><td>continuous</td>
+                    <td>Init-only: read once, when the node is made, and constant after that (below).</td></tr>
                 <tr><td><code>trigger(name, shape = 1)</code></td><td>trigger</td>
                     <td>Momentary input (0..1, init 0). Fire it with <code>impulseInput</code>: the value lasts one sample, then the input returns to 0 &mdash; retrigger an envelope, reset a phase. UIs render a button.</td></tr>
                 <tr><td><code>toggle(name, init = 0.0, shape = 1)</code></td><td>boolean</td>
@@ -993,6 +995,37 @@ n stop;</code></pre>
                 <tr><td><code>gate()</code></td><td>&mdash;</td>
                     <td>The per-note gate: column 0 of <code>notes</code>, set by the engine &mdash; 1 while the note is held, 0 after note-off.</td></tr>
             </table>
+
+            <h3>Init-only controls</h3>
+            <p>Some parameters are fixed for a node's life: the longest delay a delay line must
+            hold, an oscillator's starting phase. <code>initControl</code> makes an input that the
+            synth reads once, when the node is made. Its value is the one <code>newNode</code>
+            gives it, or else its spec's init. Because it is known then, it can size things that
+            are allocated when the node is made, which a <code>delayVar</code>'s maximum must
+            be.</p>
+
+<pre><code><span class="hl-kw">fn</span> echo() S {
+    <span class="hl-kw">let</span> maxT = initControl(<span class="hl-str">"maxDelayTime"</span>, lspec(<span class="hl-num">0.0</span>, <span class="hl-num">10.0</span>, <span class="hl-num">1.0</span>));
+    <span class="hl-kw">let</span> d = delayVar(maxT * fs());
+    <span class="hl-kw">let</span> x = inlet(FLOAT32, <span class="hl-num">1</span>, <span class="hl-str">"in"</span>);
+    <span class="hl-kw">let</span> tap = d vread((control(<span class="hl-str">"time"</span>, lspec(<span class="hl-num">0.0</span>, <span class="hl-num">10.0</span>, <span class="hl-num">0.3</span>)) * fs()) clip(<span class="hl-num">2.0</span>, maxT * fs()));
+    d &lt;- x + <span class="hl-num">0.5</span> * tap;
+    x + tap |&gt; outlet
+}
+defSynth(echo, <span class="hl-str">"echo"</span>) <span class="hl-kw">await</span>;
+
+begin();
+newNode(<span class="hl-str">"echo"</span>, <span class="hl-num">100</span>, [Int](), [<span class="hl-str">"maxDelayTime"</span>: <span class="hl-num">4.0</span>]);   <span class="cmt">-- a 4 second line</span>
+setInput(<span class="hl-num">100</span>, <span class="hl-str">"time"</span>, <span class="hl-num">2.5</span>);
+sched(<span class="hl-num">0</span>);</code></pre>
+
+            <p><code>newNode(def, id, args, values)</code> gives any input a starting value
+            (a <code>Float</code>, or a <code>[Float]</code> repeated over its channels); it is
+            the only way to set an init-only one. A bundle that later sets or connects an
+            init-only input is refused with <code>errInitOnlyInput</code>, and
+            <code>defInputs</code> marks such inputs <code>initOnly</code>. In a graph def, an
+            init-only input of an inner node can be fed by a constant or by an inlet, which is
+            then init-only itself, but not by another node's output.</p>
 
             <h3>ControlSpec and warps</h3>
 

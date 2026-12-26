@@ -61,6 +61,14 @@ struct SampleBankInfo
     i64 bankID;
 };
 
+// A value an input starts at when its node is made (newNode's initial
+// values): `values` repeat cyclically over the port's channels.
+struct InputInit {
+    int port;
+    std::vector<f64> values;
+};
+using InputInits = std::vector<InputInit>;
+
 struct NodeDefInfo
 {
     const char* name;
@@ -340,8 +348,13 @@ struct Node {
 
     Node(Engine* e, Silo* silo, NodeDefInfo const& inInfo); // subnode
     // `shape`: from resolveNodeShape; nullptr for the def's default
-    // arguments. Throws a tzpl_SErr on failure.
-    Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID, NodeShape const* shape = nullptr);
+    // arguments. `inits`: values the inputs start at in place of their
+    // spec's init, written before the plugin's init runs, so an init-only
+    // input reads them there. `runInit` false leaves init to the caller
+    // (buildSubgraph runs its inner nodes' once their inputs are wired).
+    // Throws a tzpl_SErr on failure.
+    Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID, NodeShape const* shape = nullptr,
+         InputInits const* inits = nullptr, bool runInit = true);
     ~Node();
 
     void init()   { if (funs.init)   { funs.init(synth); } }

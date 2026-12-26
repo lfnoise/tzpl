@@ -1310,9 +1310,18 @@ void sendCmds(Engine* e, Silo* s, Command* cmd) noexcept {
 static tzpl_SErr applyNewNode(Engine* e, Silo* s, CommandList& out,
                               ShadowEdits& edits,
                               char const* name, i64 nodeID,
-                              std::span<i64 const> args = {}) {
+                              std::span<i64 const> args = {},
+                              std::span<InputValue const> values = {}) {
     NodeDef* def = getNodeDef(e, name); // getNodeDef has its own lock.
     if (!def) return tzpl_errNodeDefNotFound;
+
+    // Initial input values, by input name.
+    InputInits inits;
+    for (InputValue const& v : values) {
+        int k = def->inputIndex(v.port.c_str());
+        if (k < 0) return tzpl_errInputOutOfRange;
+        inits.push_back({k, v.values});
+    }
 
     // Instantiation arguments (see newNode): the node's port shapes, and
     // whether the def accepts them at all.
@@ -1327,7 +1336,7 @@ static tzpl_SErr applyNewNode(Engine* e, Silo* s, CommandList& out,
 
     Node* node = nullptr;
     try {
-        node = new Node(e, s, def, nodeID, &shape);
+        node = new Node(e, s, def, nodeID, &shape, inits.empty() ? nullptr : &inits);
     } catch (tzpl_SErr& err) {
         printf("newNode failed %d\n", err);
         return err;
@@ -1350,6 +1359,8 @@ static tzpl_SErr applyConnect(Engine* e, Silo* s, CommandList& out,
     InPort* dstPort;
     err = s->nrt_getInPort(dst, dstPort);
     if (err != tzpl_errNone) return err;
+    // An init-only input takes its value when its node is made, only.
+    if (dstPort->type_.rate == tzpl_initRate) return tzpl_errInitOnlyInput;
 
     // Element types must match; shapes broadcast, or fold through a hidden
     // adapter (see tzpl_chanadapt.hpp).
@@ -1582,6 +1593,8 @@ static tzpl_SErr applySetInput(Engine* e, Silo* s, CommandList& out,
     InPort* port;
     tzpl_SErr err = s->nrt_getInPort(dst, port);
     if (err != tzpl_errNone) return err;
+    // An init-only input takes its value when its node is made, only.
+    if (port->type_.rate == tzpl_initRate) return tzpl_errInitOnlyInput;
     if (values.empty()) return tzpl_errNone;
 
     std::vector<int> chans;
@@ -1798,12 +1811,15 @@ struct NewNodeOp : BundleOp
     std::string defName_;
     i64 nodeID_;
     std::vector<i64> args_;
+    std::vector<InputValue> values_;
 
-    NewNodeOp(char const* defName, i64 nodeID, std::span<i64 const> args = {})
-        : defName_(defName), nodeID_(nodeID), args_(args.begin(), args.end()) {}
+    NewNodeOp(char const* defName, i64 nodeID, std::span<i64 const> args = {},
+              std::span<InputValue const> values = {})
+        : defName_(defName), nodeID_(nodeID), args_(args.begin(), args.end()),
+          values_(values.begin(), values.end()) {}
 
     tzpl_SErr apply(Engine* e, Silo* s, CommandList& out, ShadowEdits& edits) override {
-        return applyNewNode(e, s, out, edits, defName_.c_str(), nodeID_, args_);
+        return applyNewNode(e, s, out, edits, defName_.c_str(), nodeID_, args_, values_);
     }
 };
 
@@ -2116,6 +2132,13 @@ tzpl_SErr newNode(const char* name, i64 nodeID) {
 tzpl_SErr newNode(const char* name, i64 nodeID, std::span<i64 const> args) {
     if (!tBundle.engine) return tzpl_errNoActiveBundle;
     tBundle.add(new NewNodeOp(name, nodeID, args));
+    return tzpl_errNone;
+}
+
+tzpl_SErr newNode(const char* name, i64 nodeID, std::span<i64 const> args,
+                  std::span<InputValue const> values) {
+    if (!tBundle.engine) return tzpl_errNoActiveBundle;
+    tBundle.add(new NewNodeOp(name, nodeID, args, values));
     return tzpl_errNone;
 }
 

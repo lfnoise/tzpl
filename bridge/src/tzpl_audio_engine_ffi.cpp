@@ -108,6 +108,7 @@ static char const* errName(tzpl_SErr err) {
         case tzpl_errResourceLimit:          return "errResourceLimit";
         case tzpl_errBadSampleBank:          return "errBadSampleBank";
         case tzpl_errRegionOutOfRange:       return "errRegionOutOfRange";
+        case tzpl_errInitOnlyInput:          return "errInitOnlyInput";
     }
     return "errUnknown";
 }
@@ -359,7 +360,11 @@ static void ffi_clockTempo(ts::VM& vm, u16 dst, u16, u16 argBase) {
 // fn newNode(defName: String, nodeID: Int) -> Int
 // fn newNode(defName: String, nodeID: Int, args: [Int]) -> Int
 //   args: instantiation arguments (engine::newNode), by position.
-static void newNodeImpl(ts::VM& vm, u16 dst, u16 argBase, bool hasArgs) {
+// fn newNodeValues(defName, nodeID, args: [Int], names: [String],
+//                  counts: [Int], values: [Float]) -> Int
+//   with initial input values: input names[k] starts at the next counts[k]
+//   of `values` (audio_engine.x's newNode overloads take a map).
+static void newNodeImpl(ts::VM& vm, u16 dst, u16 argBase, bool hasArgs, bool hasValues = false) {
     const char* defName = regString(vm, argBase);
     auto nodeID = static_cast<engine::i64>(vm.reg(argBase + 1).i);
     // The bundle is validated at submit, where the failure surfaces as a bare
@@ -376,7 +381,23 @@ static void newNodeImpl(ts::VM& vm, u16 dst, u16 argBase, bool hasArgs) {
     }
     tzpl_SErr err;
     std::vector<engine::i64> args;
-    if (hasArgs) {
+    if (hasValues) {
+        auto* arr = vm.reg(argBase + 2).o;
+        for (usize i = 0, n = ts::arraySize(arr); i < n; ++i) args.push_back(ts::arrayGetInt(arr, i));
+        auto* names = vm.reg(argBase + 3).o;
+        auto* counts = vm.reg(argBase + 4).o;
+        auto* vals = vm.reg(argBase + 5).o;
+        std::vector<engine::InputValue> values;
+        usize at = 0, nv = ts::arraySize(vals);
+        for (usize k = 0, n = ts::arraySize(names); k < n && k < ts::arraySize(counts); ++k) {
+            engine::InputValue v;
+            ts::Obj* nm = ts::arrayGetObj(names, k);
+            v.port = nm ? ts::stringData(nm) : "";
+            for (i64 c = ts::arrayGetInt(counts, k); c > 0 && at < nv; --c) v.values.push_back(ts::arrayGetFloat(vals, at++));
+            values.push_back(std::move(v));
+        }
+        err = engine::newNode(defName, nodeID, args, values);
+    } else if (hasArgs) {
         auto* arr = vm.reg(argBase + 2).o;
         for (usize i = 0, n = ts::arraySize(arr); i < n; ++i) args.push_back(ts::arrayGetInt(arr, i));
         err = engine::newNode(defName, nodeID, args);
@@ -399,6 +420,7 @@ static void newNodeImpl(ts::VM& vm, u16 dst, u16 argBase, bool hasArgs) {
 
 static void ffi_newNode(ts::VM& vm, u16 dst, u16, u16 argBase) { newNodeImpl(vm, dst, argBase, false); }
 static void ffi_newNodeArgs(ts::VM& vm, u16 dst, u16, u16 argBase) { newNodeImpl(vm, dst, argBase, true); }
+static void ffi_newNodeValues(ts::VM& vm, u16 dst, u16, u16 argBase) { newNodeImpl(vm, dst, argBase, true, true); }
 
 // fn freeNode(nodeID: Int) -> Int
 static void ffi_freeNode(ts::VM& vm, u16 dst, u16, u16 argBase) {
@@ -893,9 +915,9 @@ static void ffi_defPortNames(ts::VM& vm, u16 dst, u16, u16 argBase) {
 
 // fn defPortData(name String, outs Bool) [Float]
 // kDefPortFields numbers per port: rank, 4 dims (those in use first, then
-// 1s), element type, hasSpec, spec lo / hi / init, warp, kind.
+// 1s), element type, hasSpec, spec lo / hi / init, warp, kind, rate.
 // audio_engine.x (defInputs / defOutputs) turns these into DefPort structs.
-static constexpr int kDefPortFields = 12;
+static constexpr int kDefPortFields = 13;
 static ts::Obj* defPortDataArray(ts::VM& vm, engine::DefDesc const* d, bool outs) {
     auto* arr = new ts::PodArray<f64>(vm.arrayType(vm.floatType()));
     if (d) {
@@ -913,6 +935,7 @@ static ts::Obj* defPortDataArray(ts::VM& vm, engine::DefDesc const* d, bool outs
             arr->v.push_back(p.spec.init);
             arr->v.push_back((int)p.spec.warp);
             arr->v.push_back((int)p.spec.kind);
+            arr->v.push_back((int)p.type.rate);
         }
     }
     return arr;
@@ -2246,6 +2269,10 @@ void registerAudioEngineFFI(ts::Compiler& compiler) {
     // Node operations (rtSafe — queued via command bundling)
     reg("newNode",          Int, {String, Int},    ffi_newNode,       true);
     reg("newNode",          Int, {String, Int, IntArray}, ffi_newNodeArgs, true);
+    {
+        ts::Type* NameArray = reinterpret_cast<ts::Type*>(compiler.arrayType(String));
+        reg("newNodeValues", Int, {String, Int, IntArray, NameArray, IntArray, FloatArray}, ffi_newNodeValues, true);
+    }
     reg("freeNode",         Int, {Int},            ffi_freeNode,      true);
     reg("freeAllNodes",     Int, {},               ffi_freeAllNodes,  true);
     reg("channelOffset",    Int, {Int},            ffi_channelOffset, true);

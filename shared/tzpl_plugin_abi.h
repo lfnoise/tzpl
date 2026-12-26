@@ -127,11 +127,18 @@ typedef enum tzpl_SErr {
 
     /* A region (offset/extent box) does not fit the port's shape. */
     tzpl_errRegionOutOfRange,
+
+    /* A bundle sets or connects an init-only input (one whose type.rate is
+       tzpl_initRate): it takes a value only when its node is made. */
+    tzpl_errInitOnlyInput,
 } tzpl_SErr;
 
-/* Signal rate. Informational on ports: every input is audio rate at the ABI
- * (any input can be patched). const/init/reset remain internal rates of the
- * synth compiler. */
+/* Signal rate. On an output, informational. On an input, tzpl_initRate means
+ * init-only: the plugin reads it once, in init, so its value is the one the
+ * node was made with (newNode's initial values, else spec.init), and the
+ * engine refuses to set or connect it afterwards. Any other rate on an input
+ * is informational: it can be set or patched. const/reset remain internal
+ * rates of the synth compiler. */
 typedef enum tzpl_Rate {
     tzpl_constRate = 0,  /* literal */
     tzpl_initRate,       /* computed once at init */
