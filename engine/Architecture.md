@@ -610,7 +610,9 @@ one does not change the graph def), type-checks every link (same element type; t
 shape must broadcast to the input's; one source per input), and sorts the inner nodes: the same
 depth-first walk and strongly connected components as `Silo::sortNodes`, starting from the
 outlets. Run order, cycle groups and the links that close a cycle are stored in the `GraphDef`.
-Inner nodes that reach no outlet are dropped. The result is registered as an ordinary `NodeDef`
+Inner nodes that reach no outlet are dropped. An inlet's type is that of the input it feeds
+that every other one broadcasts from (the narrowest), so one control can feed a mono input and
+a stereo one; inputs where no such one exists are refused. The result is registered as an ordinary `NodeDef`
 (`NodeDef::graph_`) whose ports are the inlets and outlets, so `getDefDesc`, the plugin browser
 and the topology shadow see one def and one node.
 

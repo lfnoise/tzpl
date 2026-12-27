@@ -53,6 +53,14 @@ documentation site as the Changelog page.
   default), so graph defs can use it with no compiler at run time. After
   changing a ugen, the library or synthc's code generation, run
   `tools/ugenlib/gen_cpp.sh`; `run_ugenlib_cpp_test.sh` fails until then.
+- Live proxies from graph defs: `p <- fn() G {...}` defines a proxy from a
+  graphugens graph, registered as a graph def with no compile, so the
+  crossfade starts at once; `p <- "name"` uses any def already registered
+  (a library def, a `defGraph`, a `defSynth`). In a `G` graph, `drone g`
+  reads another proxy. Controls come from the def's inputs, so `set` and
+  stored values work the same for every kind of source, and one proxy can
+  switch between kinds. Cookbook chapter 13, "Synths from precompiled
+  ugens", covers graph defs, widths, shared wavetables and these proxies.
 - `graphugens`: graph defs written with the usual ugen names. `import
   graphugens.*` gives `sinosc`, `rlpf`, `comb`, `tremolo`, ... and `+ - * /`
   on graph values (`G`), each adding a library node as wide as its
@@ -124,6 +132,10 @@ documentation site as the Changelog page.
 
 ### Fixed
 
+- A graph def inlet that fed inputs of different widths took its shape from
+  the first, so a 1-wide control feeding a stereo node and then a mono one
+  was refused ("shape 2 does not broadcast to 1"). The inlet now takes the
+  shape of the input every other one broadcasts from.
 - Fraction and Complex globals and dynamic variables were not garbage
   collection roots: they are stored boxed, but their slots were laid out as
   two-word inline values with no root flag, so a collection could free the

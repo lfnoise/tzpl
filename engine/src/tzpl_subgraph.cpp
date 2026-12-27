@@ -275,7 +275,7 @@ tzpl_SErr graphShapes(GraphDef const& g, std::span<i64 const> args,
                         tzpl::shapeString(src), tzpl::shapeString(dst)));
     }
     for (GraphDef::InletDst const& t : g.inletDsts)
-        if (t.first) ins[t.inlet] = inner[t.node].ins[t.port];
+        if (t.givesShape) ins[t.inlet] = inner[t.node].ins[t.port];
     for (GraphDef::InletDst const& t : g.inletDsts) {
         tzpl_Shape dst = inner[t.node].ins[t.port];
         if (!tzpl::broadcastsTo(ins[t.inlet], dst))
@@ -402,28 +402,43 @@ tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& d, std::string* errMsg) {
     g->desc = d;
     GraphDefDesc const& gd = g->desc;   // names below point into this copy
 
+    // An inlet's type is that of one of the inputs it feeds, the one every
+    // other broadcasts from (the narrowest), so one control can feed a mono
+    // input and a stereo one. inletShapeDst[k] is its index in dsts.
+    std::vector<int> inletShapeDst(gd.inlets.size(), 0);
     for (int k = 0; k < (int)gd.inlets.size(); ++k) {
         GraphDefDesc::Inlet const& in = gd.inlets[k];
         if (in.dsts.empty()) return bad(tzpl_errInputOutOfRange, std::format("inlet '{}' feeds nothing", in.name));
-        PortInfo const* first = nullptr;
+        std::vector<PortInfo const*> dsts;
         for (GraphDefDesc::Dst const& t : in.dsts) {
             PortInfo const* dst = inPort(t.node, t.port);
             if (!dst) return bad(tzpl_errInputOutOfRange, std::format("inlet '{}': no input {} on node {}", in.name, t.port, t.node));
-            if (!first) first = dst;
+            PortInfo const* first = dsts.empty() ? dst : dsts[0];
             if (first->type.elem != dst->type.elem)
                 return bad(tzpl_errTypeMismatch, std::format("inlet '{}': element types differ", in.name));
-            // The inlet is init-only when what it feeds is (its type is the
-            // first input's), so it cannot feed both kinds.
+            // The inlet is init-only when what it feeds is, so it cannot
+            // feed both kinds.
             if ((first->type.rate == tzpl_initRate) != (dst->type.rate == tzpl_initRate))
                 return bad(tzpl_errInitOnlyInput, std::format("inlet '{}' feeds both init-only and other inputs", in.name));
-            if (!tzpl::broadcastsTo(first->type.shape, dst->type.shape))
-                return bad(tzpl_errChanMismatch, std::format("inlet '{}': shape {} does not broadcast to {}", in.name,
-                           tzpl::shapeString(first->type.shape), tzpl::shapeString(dst->type.shape)));
             if (!claim(t.node, t.port))
                 return bad(tzpl_errAlreadyAdded, std::format("inlet '{}': input {} of node {} already has a source",
                            in.name, t.port, t.node));
+            dsts.push_back(dst);
         }
-        PortInfo pi{in.name.c_str(), first->type, first->hasSpec, first->spec};
+        int ref = -1;
+        for (int i = 0; i < (int)dsts.size() && ref < 0; ++i) {
+            bool all = true;
+            for (PortInfo const* d : dsts) all = all && tzpl::broadcastsTo(dsts[i]->type.shape, d->type.shape);
+            if (all) ref = i;
+        }
+        if (ref < 0) {
+            std::string shapes;
+            for (PortInfo const* d : dsts) shapes += (shapes.empty() ? "" : ", ") + tzpl::shapeString(d->type.shape);
+            return bad(tzpl_errChanMismatch, std::format("inlet '{}': the inputs it feeds have shapes {}, and none "
+                       "broadcasts to all the others", in.name, shapes));
+        }
+        inletShapeDst[k] = ref;
+        PortInfo pi{in.name.c_str(), dsts[ref]->type, dsts[ref]->hasSpec, dsts[ref]->spec};
         if (in.hasSpec) { pi.hasSpec = 1; pi.spec = in.spec; }
         g->ins.push_back(pi);
     }
@@ -501,11 +516,15 @@ tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& d, std::string* errMsg) {
     }
     for (GraphDefDesc::Value const& v : gd.values)
         if (pos[v.node] >= 0) g->values.push_back({pos[v.node], v.port, v.values});
+    // The input that gives each inlet its shape at a node's sizes: the one
+    // chosen above, or, if its node was dropped, the first that is left.
     for (int k = 0; k < (int)gd.inlets.size(); ++k) {
-        bool first = true;
-        for (GraphDefDesc::Dst const& t : gd.inlets[k].dsts) {
-            if (pos[t.node] >= 0) g->inletDsts.push_back({k, pos[t.node], t.port, first});
-            first = false;
+        auto const& dsts = gd.inlets[k].dsts;
+        int shapeDst = pos[dsts[(usize)inletShapeDst[k]].node] >= 0 ? inletShapeDst[k] : -1;
+        for (int i = 0; i < (int)dsts.size(); ++i) {
+            if (pos[dsts[(usize)i].node] < 0) continue;
+            if (shapeDst < 0) shapeDst = i;
+            g->inletDsts.push_back({k, pos[dsts[(usize)i].node], dsts[(usize)i].port, i == shapeDst});
         }
     }
     for (GraphDefDesc::Outlet const& o : gd.outlets) g->outlets.push_back({pos[o.node], o.port});

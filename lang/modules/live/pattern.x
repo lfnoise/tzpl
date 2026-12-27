@@ -110,7 +110,7 @@ fn _scorePending(pl PxPlayer) Bool {
         } else if ((*px.state).building) {
             return false;
         } else {
-            println("live: proxy has no noteParams -- define it with a voicer before playing events into it");
+            println("live: proxy has no noteParams -- define it with a voicer (a synthdef graph, fn() S) before playing events into it");
         }
     }
     var cur = s.cur;

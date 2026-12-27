@@ -26,7 +26,8 @@
 --   ugenOuts(def, args)    as ugen, returning every output.
 --   g(1.5), g([1.0, 2.0])  a constant to feed an input with.
 --   inlet(name)            an input of the graph def. Its shape and spec are
---                          those of the first inner input it feeds.
+--                          those of the inner input it feeds that the others
+--                          broadcast from (the narrowest).
 --   inlet(name, width)     the same, said to be `width` channels wide (for
 --                          graphugens, which makes nodes as wide as what
 --                          feeds them; see width below).
@@ -186,7 +187,8 @@ fn _addInlet(name String, hasSpec Bool, lo Float, hi Float, init Float, warp Int
 }
 
 -- The width only says how wide the nodes it feeds through graphugens are
--- made; the inlet itself takes the shape of the first inner input it feeds.
+-- made; the inlet itself takes the shape of the narrowest inner input it
+-- feeds (the one the others broadcast from).
 fn inlet(name String) G = _addInlet(name, false, 0.0, 0.0, 0.0, 0, 1 asDim);
 fn inlet(name String, width Dim) G = _addInlet(name, false, 0.0, 0.0, 0.0, 0, width);
 fn inlet(name String, width Int) G = _addInlet(name, false, 0.0, 0.0, 0.0, 0, width asDim);

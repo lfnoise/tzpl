@@ -20,6 +20,13 @@
 --     verb amp(0.5);                -- monitor volume (dependents unaffected)
 --     endAll(2.0);                  -- fade everything out and free it
 --
+-- A source can also be a graph def of precompiled ugens (import
+-- graphugens), ready at once with no compile, or any registered def:
+--
+--     drone <- fn() G { sinosc(g([220.0, 220.7])) * 0.2 };
+--     verb <- fn() G { drone g combn(0.25, 3.0) * 0.4 };
+--     drone <- "wobble";            -- a defGraph, library def or defSynth
+--
 -- Topology: each proxy owns a hidden passthrough "anchor" node. The anchor
 -- inlet is the summing point (engine fan-in mixers sum multiple sources for
 -- free) and the anchor outlet is the stable output dependents connect to,
@@ -42,9 +49,31 @@ import std.result.*;
 import bundles.*;
 import audio_engine.*;
 import clock.*;
+import graphdef.*;
 
 ---------------------------------------------------------------------------
 -- Types
+
+-- A graph function for a graph def (graphdef / graphugens): the proxy's
+-- source made from precompiled ugens, with no compile.
+type GGraphFn = fn() G;
+
+-- What a proxy is defined from.
+enum PxSource {
+    synth GraphFn,              -- fn() S: compiled by synthc (defSynth)
+    graph GGraphFn,             -- fn() G: registered as a graph def
+    named String,               -- a def already registered, by name
+}
+
+-- A source ready to swap in: its def and what the swap needs to know.
+struct PxBuilt {
+    defName String,
+    ctls [String],              -- inputs setInput may set by name
+    noteNames [Symbol],
+    noteDefaults [Float],
+    refs [Proxy],               -- referenced proxies, in reference order
+    refPorts [(Int, Int)],      -- (input port, index into refs)
+}
 
 struct ProxyState {
     shape Shape,                -- the proxy's signal shape (its anchor's)
@@ -53,7 +82,7 @@ struct ProxyState {
     src Int,                    -- current source node id, 0 = silent
     playing Bool,
     building Bool,              -- a compile is in flight (serializes redefines)
-    pending [GraphFn],          -- newest redefine queued during a build (0/1)
+    pending [PxSource],         -- newest redefine queued during a build (0/1)
     params [String: Float],     -- last-set values, re-applied on swap
     ctlNames [String],          -- control names of the current def
     noteNames [Symbol],         -- noteParam names (sans gate), declaration order
@@ -162,7 +191,7 @@ fn ndef(shape AsShape = 2, silo Int = 0) Proxy {
     var params [String: Float] = [:];
     let st = &ProxyState {
         shape: sh, anchor: 0, monitor: 0, src: 0,
-        playing: false, building: false, pending: [GraphFn](),
+        playing: false, building: false, pending: [PxSource](),
         params: params, ctlNames: [String](), noteNames: [Symbol](),
         noteDefaults: [Float](), fadeTime: -1.0,
         vol: 1.0, reads: [(Int, Int)](), tap: 0,
@@ -205,6 +234,19 @@ fn ndef(name Symbol, f GraphFn, shape AsShape = 2, silo Int = 0) Proxy {
     p
 }
 
+-- The same, from a G graph or a registered def's name.
+fn ndef(f GGraphFn, shape AsShape = 2, silo Int = 0) Proxy {
+    let p = ndef(shape, silo);
+    define(p, f);
+    p
+}
+
+fn ndef(name Symbol, f GGraphFn, shape AsShape = 2, silo Int = 0) Proxy {
+    let p = ndef(name, shape, silo);
+    define(p, f);
+    p
+}
+
 fn _forgetName(p Proxy) Void {
     var stale = [Symbol]();
     for (k : _named keys) {
@@ -235,10 +277,28 @@ fn call(p Proxy) S = p sig;
 
 ---------------------------------------------------------------------------
 -- Defining / redefining
+--
+-- A proxy's source is one of three things, and each `<-` crossfades to the
+-- new one the same way:
+--
+--   p <- fn() S {...}    a synthdef graph, compiled (needs the compiler)
+--   p <- fn() G {...}    a graph def of precompiled ugens (import
+--                        graphugens): registered at once, no compile
+--   p <- "name"          a def already registered: a library def
+--                        ("u_fxReverb"), a defGraph, a defSynth
+--
+-- Controls are the source's inputs that have a spec (and are not
+-- init-only), so set/`<-` with a map reach them the same way for all
+-- three. In a G graph, `drone g` refers to another proxy, as `drone()`
+-- does in an S graph. Patterns (live.pattern) need a voicer from an S
+-- graph: the engine does not report a def's note params.
 
 -- Redefine: crossfade the running source to a new one built from f.
 fn <-(p Proxy, f GraphFn) Void { define(p, f); }
 fn ->(f GraphFn, p Proxy) Void { define(p, f); }
+fn <-(p Proxy, f GGraphFn) Void { define(p, f); }
+fn ->(f GGraphFn, p Proxy) Void { define(p, f); }
+fn <-(p Proxy, def String) Void { define(p, def); }
 
 -- Bulk param set: p <- ['freq: 165.0, 'cutoff: 800.0]; (or string keys).
 -- Every value is stored; the ones the current source declares go out in
@@ -266,24 +326,26 @@ fn <-(p Proxy, ps [Symbol: Float]) Void {
 -- Awaitable form of `<-` for scripts and tests. While a build is in
 -- flight, newer redefines queue (only the newest survives) and resolve to
 -- ok("queued").
-fn define(p Proxy, f GraphFn) Future<Result<String, String>> = _defineAsync(p, f);
+fn define(p Proxy, f GraphFn) Future<Result<String, String>> = _defineAsync(p, PxSource.synth(f));
+fn define(p Proxy, f GGraphFn) Future<Result<String, String>> = _defineAsync(p, PxSource.graph(f));
+fn define(p Proxy, def String) Future<Result<String, String>> = _defineAsync(p, PxSource.named(def));
 
 fn _isRegistered(p Proxy) Bool {
     for (q : _registry) { if (q.serial == p.serial) { return true; } }
     false
 }
 
-async fn _defineAsync(p Proxy, f GraphFn) Result<String, String> {
+async fn _defineAsync(p Proxy, src PxSource) Result<String, String> {
     -- a freed handle being deliberately redefined re-enters the registry
     if (!(p _isRegistered)) { _registry push!(p); }
     if ((*p.state).building) {
         let s = *p.state;
         s.pending clear!;
-        s.pending push!(f);
+        s.pending push!(src);
         return Result<String, String>.ok("queued");
     }
     p.state <- ProxyState { ...(*p.state), building: true };
-    let result = _buildAndSwap(p, f) await;
+    let result = _buildAndSwap(p, src) await;
     p.state <- ProxyState { ...(*p.state), building: false };
     match (result) {
         ok(m): 0;
@@ -291,13 +353,28 @@ async fn _defineAsync(p Proxy, f GraphFn) Result<String, String> {
     }
     let s2 = *p.state;
     if (s2.pending length > 0) {
-        let nf = s2.pending pop!;
-        define(p, nf);
+        let next = s2.pending pop!;
+        _defineAsync(p, next);
     }
     result
 }
 
-async fn _buildAndSwap(p Proxy, f GraphFn) Result<String, String> {
+async fn _buildAndSwap(p Proxy, src PxSource) Result<String, String> {
+    let built = match (src) {
+        synth(f): _buildSynth(p, f) await;
+        graph(f): _buildGraph(p, f);
+        named(def): _namedSource(def);
+    };
+    match (built) {
+        err(msg): return Result<String, String>.err(msg);
+        ok(b): return _swapIn(p, b) await;
+    }
+}
+
+-- A synthdef graph: compile and hot-load. One def name per proxy: the
+-- engine refcounts superseded defs, so the running source keeps its old
+-- code and only the replacement node picks up the new build.
+async fn _buildSynth(p Proxy, f GraphFn) Result<PxBuilt, String> {
     -- Build the graph with a fresh proxy-reference collector in dynamic
     -- scope; sig() calls during f() append to it.
     var `pxRefs [Proxy] = [];
@@ -305,24 +382,89 @@ async fn _buildAndSwap(p Proxy, f GraphFn) Result<String, String> {
     let refs = `pxRefs;
 
     if (g countNestedRefs > 0) {
-        return Result<String, String>.err(
+        return Result<PxBuilt, String>.err(
             "proxy references (sig) inside voicer/if_/for_/switch bodies are not supported");
     }
-    let refPorts = g scanRefPorts;      -- [(port, ref sequence)]
-    let ctls = g scanControls;
     let (noteNames, noteDefaults) = g scanNoteParams;
-
-    -- Compile + hot-load. One def name per proxy: the engine refcounts
-    -- superseded defs, so the running source keeps its old code and only
-    -- the replacement node picks up the new build.
     let defName = pxDefName(p.silo, p.serial);
     match (defSynthGraphChecked(g, defName, ["proxy"]) await) {
-        err(msg): return Result<String, String>.err(msg);
+        err(msg): return Result<PxBuilt, String>.err(msg);
         ok(cpp): 0;
     }
+    Result<PxBuilt, String>.ok(PxBuilt {
+        defName: defName, ctls: g scanControls, noteNames: noteNames,
+        noteDefaults: noteDefaults, refs: refs, refPorts: g scanRefPorts })
+}
 
-    -- the proxy was freed while the compile ran: the def loaded harmlessly,
-    -- but no nodes should be built for it
+-- A graph def: registered at once under the proxy's own graph def name
+-- (redefining it leaves the playing node on the old one, as for a synth).
+fn _buildGraph(p Proxy, f GGraphFn) Result<PxBuilt, String> {
+    var `pxRefs [Proxy] = [];
+    let defName = pxGraphDefName(p.silo, p.serial);
+    let ok = defGraph(defName, ["proxy"], fn() Void { f() outlet; });
+    let refs = `pxRefs;
+    if (!ok) {
+        return Result<PxBuilt, String>.err("graph def not valid (the reason is printed above)");
+    }
+    -- the graph def's inputs are its inlets; find the references by name
+    let ins = defInputs(defName);
+    var refPorts = [(Int, Int)]();
+    var i = 0;
+    while (i < refs length) {
+        var k = 0;
+        while (k < ins length) {
+            if (ins[k].name == pxRefName(i)) { refPorts push!((k, i)); }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    Result<PxBuilt, String>.ok(PxBuilt {
+        defName: defName, ctls: _defControls(ins), noteNames: [Symbol](),
+        noteDefaults: [Float](), refs: refs, refPorts: refPorts })
+}
+
+-- A def already registered: nothing to build.
+fn _namedSource(def String) Result<PxBuilt, String> {
+    if (!(hasSynthDef(def))) {
+        return Result<PxBuilt, String>.err("no def named '" $ def $ "' is registered");
+    }
+    if (defOutputs(def) isEmpty) {
+        return Result<PxBuilt, String>.err("def '" $ def $ "' has no outputs");
+    }
+    Result<PxBuilt, String>.ok(PxBuilt {
+        defName: def, ctls: _defControls(defInputs(def)), noteNames: [Symbol](),
+        noteDefaults: [Float](), refs: [Proxy](), refPorts: [(Int, Int)]() })
+}
+
+-- The inputs setInput may set by name: those with a spec, not init-only,
+-- not a proxy reference.
+fn _defControls(ins [DefPort]) [String] {
+    var out = [String]();
+    for (d : ins) {
+        if (d.hasSpec && !d.initOnly && !(d.name isPxRefName)) { out push!(d.name); }
+    }
+    out
+}
+
+-- Referring to a proxy from a G graph: an inlet as wide as the proxy,
+-- wired to its anchor after the swap. Only while a graph function passed
+-- to `<-` is being built.
+fn g(p Proxy) G {
+    let idx = `pxRefs length;
+    `pxRefs = `pxRefs push(p);
+    inlet(pxRefName(idx), (*p.state).shape chans)
+}
+
+-- Bring up a built source: anchors, stored params, reference wires, then
+-- the crossfade.
+async fn _swapIn(p Proxy, b PxBuilt) Result<String, String> {
+    let defName = b.defName;
+    let ctls = b.ctls;
+    let refs = b.refs;
+    let refPorts = b.refPorts;
+
+    -- the proxy was freed while the source was built: the def loaded
+    -- harmlessly, but no nodes should be built for it
     if (!(p _isRegistered)) {
         return Result<String, String>.ok("abandoned (proxy was freed)");
     }
@@ -373,7 +515,7 @@ async fn _buildAndSwap(p Proxy, f GraphFn) Result<String, String> {
         return Result<String, String>.err("swap bundle rejected, engine error " $ e toString);
     }
     p.state <- ProxyState { ...(*p.state), src: newID, ctlNames: ctls,
-                            noteNames: noteNames, noteDefaults: noteDefaults,
+                            noteNames: b.noteNames, noteDefaults: b.noteDefaults,
                             reads: reads };
     if (old != 0) {
         _freeLater(p.silo, old, fade + 0.25 + _quantDelaySecs(d));

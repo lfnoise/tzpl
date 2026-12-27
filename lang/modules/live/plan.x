@@ -50,6 +50,11 @@ fn pxRefName(idx Int) String = "pxref" $ idx toString;
 
 fn isPxRefName(name String) Bool = name startsWith("pxref");
 
+-- A proxy's graph def source (live.proxy, `p <- fn() G`). Not the synth
+-- def's name, so a graph def never replaces a plugin def or the reverse.
+fn pxGraphDefName(silo Int, serial Int) String =
+    "_pxg" $ silo toString $ "_" $ serial toString;
+
 ---------------------------------------------------------------------------
 -- Graph wrapping
 

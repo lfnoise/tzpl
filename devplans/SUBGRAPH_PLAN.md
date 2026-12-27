@@ -246,7 +246,7 @@ Status:
     static build to be sample-identical to the dylib build.
   - Not done: compiling the `dlopen` calls out of the engine and bridge (needed for wasm, not
     for iOS), and a hash check that the script's graph matches the shipped def.
-- The rest is planned.
+- Milestone 4 and milestone 5 are implemented (see their entries below).
 
 0. `devplans/SUBGRAPH_PLAN.md`: this design, checked in.
 1. **Engine subgraph nodes.** `tzpl_subgraph.*`, `defineGraph`, `runList` refactor, `borrowed_`
@@ -284,7 +284,22 @@ Status:
    - **Constant outputs** (done 2026-12-21). Generated plugins set `isConst` / `version` on
      their outputs, so a ugen fed by another ugen that does not move skips its per-sample
      parameter work (`DYNAMIC_OPEN_ITEMS.md`, item 7).
-5. **Live module** `<-` for graph defs; cookbook chapter.
+5. **Live module** `<-` for graph defs; cookbook chapter. Built 2026-12-26:
+   `live/proxy.x` defines a proxy from a `PxSource`: `fn() S` (compiled, as
+   before), `fn() G` (registered with `defGraph` as `_pxg<silo>_<serial>`,
+   a different name from the synth source's `_px...`, so a graph def never
+   replaces a plugin def), or a registered def's name. Each gives a
+   `PxBuilt` (def, controls, note params, references) and one swap path
+   brings it up. Controls of a graph or named source are its inputs with a
+   spec that are not init-only (`defInputs`); a reference from a G graph is
+   `p g`, an inlet as wide as the proxy, its port found by name. Not done:
+   patterns into a graph or named source (the engine reports no note
+   params for a def). Found on the way: an inlet took its shape from the
+   first input it fed, so a control feeding a 2-wide and then a 1-wide node
+   was refused; it now takes the narrowest (the one the rest broadcast
+   from). Tests: `run_live_test.sh` stages live.graph (`live_graph_check.x`)
+   and an NRT null of one session with S sources against G sources
+   (`live_graph_nrt.x`, 2.9e-6). Cookbook chapter 13.
 
 Platform ports (iOS audio backend, AudioWorklet backend with one silo and no blocking, wasm
 SIMD / denormal branches, the VM's tail-call requirement) are separate work that milestone 3

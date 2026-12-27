@@ -906,6 +906,23 @@ void testNodeArgs() {
         n = r.e->silos_[0].nrt_getNode(14);
         check(n && n->outs[0].chans_ == 5 && subgraphInner(n, 0)->ins[0].chans_ == 5, "is 5 wide inside and out");
 
+        // one inlet into a 2-wide and a 1-wide input, the wide one first:
+        // the inlet is 1 wide (the input the other broadcasts from)
+        GraphDefDesc w;
+        w.name = "w21";
+        w.nodes = {"passN", "passN"};
+        w.inlets = {{"in", {{0, 0}, {1, 0}}}};
+        w.outlets = {{"a", 0, 0}, {"b", 1, 0}};
+        w.nodeArgs = {{0, {{false, 2}}}, {1, {{false, 1}}}};
+        check(defineGraph(r.e, w, &msg) == tzpl_errNone, "an inlet into inputs 2 and 1 wide: " + msg);
+        check(getDefDesc(r.e, "w21", dd) && tzpl::chans(dd.ins[0].type.shape) == 1, "the inlet is 1 wide");
+        check(r.now([&] { newNode("w21", 16); }) == tzpl_errNone, "a node of it");
+        n = r.e->silos_[0].nrt_getNode(16);
+        a = subgraphInner(n, 0);
+        check(n && a && n->ins[0].chans_ == 1 && a->ins[0].chans_ == 2, "outer 1 wide, the first inner input 2");
+        GraphDefDesc w23 = w; w23.name = "bad"; w23.nodeArgs = {{0, {{false, 2}, {false, 3}}}, {1, {{false, 3}, {false, 2}}}};
+        check(defineGraph(r.e, w23, &msg) == tzpl_errChanMismatch, "inputs 2x3 and 3x2: neither broadcasts to the other");
+
         // a voiced inner def sized by the graph def's argument
         GraphDefDesc v;
         v.name = "vg";

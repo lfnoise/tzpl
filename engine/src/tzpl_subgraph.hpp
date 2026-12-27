@@ -68,7 +68,7 @@ struct GraphDef {
     std::vector<Value> values;
 
     // `first`: the inlet takes its shape from this one.
-    struct InletDst { int inlet, node, port; bool first; };
+    struct InletDst { int inlet, node, port; bool givesShape; };   // givesShape: the inlet's shape is this input's
     std::vector<InletDst> inletDsts;
 
     struct Outlet { int node, port; };
