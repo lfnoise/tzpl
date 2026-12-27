@@ -175,7 +175,7 @@ enum NodeKind {
 
 	-- A note parameter: column `col` (and following, for multichannel) of the
 	-- voicer's `notes` input row of the current voice.
-	noteParamK(ControlSpec, String, Int),  -- spec, name, column
+	noteParamK(ControlSpec, String, Int, Bool),  -- spec, name, column, init-only (fixed for each note)
 	inletK(String, Int, Option<InletSpec>), -- name, serial, spec (controls)
 	outletK(String, Int),                -- name, serial
 
@@ -305,7 +305,7 @@ fn _vecGetsOwnLoop(vop VecOp) Bool = match (vop) { put(_): true; join(_, _): tru
 fn shouldHashCons(k NodeKind) Bool = match (k) {
 	inletK(_, _, _):        false;
 	outletK(_, _):          false;
-	noteParamK(_, _, _):    false;
+	noteParamK(_, _, _, _):    false;
 	debugK(_, _, _, _):     false;
 	voiceDoneK:             false;
 	phiK(_):                false;   -- PhiNodeExpr::should_hash_cons
@@ -819,7 +819,7 @@ fn nodeStr(ctx Ctx, n NIdx) String {
 		sampleRate:          "fs";
 		sampleDur:           "sd";
 		sharedInK(_, _):     "sharedin";
-		noteParamK(_, name, col): "noteParam(%^@%^)" fmt(name, col);
+		noteParamK(_, name, col, io): "%^(%^@%^)" fmt(io ? "initNoteParam" : "noteParam", name, col);
 		inletK(name, _, sp): match (sp) { some(_): "control(%^)" fmt(name); none: "inlet(%^)" fmt(name); };
 		outletK(_, _):       "outlet";
 		unopK(op):           op unopStr;

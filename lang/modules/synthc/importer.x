@@ -177,7 +177,7 @@ fn _kindKey(kind NodeKind) String = match (kind) {
 	sampleRate:           "SR";
 	sampleDur:            "SD";
 	sharedInK(slot, r):   "SI|" $ slot toString $ "|" $ r ordinal toString;
-	noteParamK(spec, _, col): "NP|" $ spec _specKey $ "|" $ col toString;
+	noteParamK(spec, _, col, io): "NP|" $ spec _specKey $ "|" $ col toString $ (io ? "|I" : "");
 	inletK(_, sn, _):     "IN|" $ sn toString;
 	outletK(_, sn):       "OUT|" $ sn toString;
 	unopK(op):            "U|" $ op ordinal toString;
@@ -254,7 +254,7 @@ fn _appendNode(kind NodeKind, ins [Int], serial Int, r Rate, t NumType, sh Shape
 	match (kind) {
 		inletK(_, _, _):     ctx.inlets push!(idx);
 		outletK(_, _):       ctx.outlets push!(idx);
-		noteParamK(_, _, _): ctx.noteParams push!(idx);
+		noteParamK(_, _, _, _): ctx.noteParams push!(idx);
 		delayInitK(d, _):    ctx.delays[d].initters push!(idx);
 		delayFixReadK(d, _): ctx.delays[d].fixReaders push!(idx);
 		delayVarReadK(d, _): ctx.delays[d].varReaders push!(idx);
@@ -484,7 +484,7 @@ fn _bankLookupInputOK(n NIdx) Bool {
 		constant(_, _):      true;
 		sampleRate:          true;
 		sampleDur:           true;
-		noteParamK(_, _, _): true;
+		noteParamK(_, _, _, _): true;
 		inletK(_, _, sp):    match (sp) { some(_): true; none: false; };
 		_: {
 			if (ctx.nrate[n] <= Rate.init) { return true; }
@@ -726,18 +726,20 @@ fn _importExpr(e SignalExpr) Void {
 			_mapId(e.id, _addExprNode(NodeKind.sharedInK(slot, srate), [Int](),
 				srate, ANY_FLOAT, scalarShape()));
 		}
-		noteParam(spec, chans, name): {
+		noteParam(spec, chans, name, initOnly): {
 			-- A column (or `chans` columns) of the voicer's `notes` input, read
 			-- for the current voice. Gate is column 0; the others are assigned
 			-- in declaration order. Placed at block: constant while a note
-			-- holds still, recomputed when its row changes.
+			-- holds still, recomputed when its row changes. An init-only one
+			-- (initNoteParam) is read at note-on, reset rate: it and what is
+			-- computed from it alone are latched for the note.
 			var col = 0;
 			if (name != "gate") {
 				col = `scNoteCol;
 				`scNoteCol = col + chans;
 			}
-			_mapId(e.id, _addExprNode(NodeKind.noteParamK(spec, name, col), [Int](),
-				Rate.block, FLOAT32, chansShape(chans)));
+			_mapId(e.id, _addExprNode(NodeKind.noteParamK(spec, name, col, initOnly), [Int](),
+				initOnly ? Rate.reset : Rate.block, FLOAT32, chansShape(chans)));
 		}
 		inlet(typ, sh, name, spec): {
 			-- An input port. One with a spec (a control) is nominally block

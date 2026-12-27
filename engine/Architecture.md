@@ -661,13 +661,25 @@ as input-stage steps at the command's sample:
   parameters to the note's values. Parameters the note does not give take the def's
   `noteDefaults`.
 - **`noteOff`**: Step the voice's gate to 0.
-- **`noteSetParams`**: Step or ramp parameter columns of the note's row.
+- **`noteSetParams`**: Step or ramp parameter columns of the note's row. A bundle that
+  changes an init-only note parameter (below) is refused with `tzpl_errInitOnlyInput`;
+  `rtNoteSetParams` returns it and changes nothing.
 - **Voice stealing**: Take the voice released longest ago, else steal the one started
   longest ago, scanning from a rotating start so voices freed at the same time are handed
   out in turn (policy shared with `shared/tzpl_voicer.hpp`).
 
 Silo tasks reach the same operations without a bundle (`rtNoteOn`, `rtNoteOff`,
 `rtNoteSetParams`), at the task's wake time.
+
+**Note parameter descriptions.** A voiced plugin may export the optional symbol
+`loadNoteParamDefs` (a `tzpl_NoteParamDefList`; a static plugin's entry of the same name):
+one `tzpl_NoteParamDef` per parameter, the gate first, each with its columns, its spec, and
+whether it is init-only (synthdef's `initNoteParam`: read at `resetVoice` and fixed for the
+note). `addSynthDef` keeps the list only for a voiced def whose entries fit its `notes`
+columns; a voiced graph def takes its voiced inner def's. `DefDesc::noteParams` reports it
+(the bridge's `defNoteParams`), and `NodeDefInfo::noteColumnInitOnly` is what the
+`noteSetParams` check asks. A def without the symbol plays notes by column as before, with
+nothing init-only.
 
 **Per-node voice limit.** `newNode(def, id, args)` with `args[0] = voices` gives a node that
 uses only that many of the def's voices (1 .. its maximum). The allocator is built with the

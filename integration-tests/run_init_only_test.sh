@@ -3,7 +3,9 @@
 # the plugin's init, size a delay ring there, pass through a graph def's
 # inlets to its inner nodes, set where an ordinary control's value is read
 # at init, and bundles that set or connect an init-only
-# input are refused (scripts/init_only_check.x).
+# input are refused (scripts/init_only_check.x). Init-only note parameters
+# (initNoteParam): noteOn gives the value, it holds for the note, and a
+# noteSetParams that changes it is refused (scripts/init_note_param_check.x).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${TZPL_BUILD_DIR:-$ROOT/build}/app/tzpl_app"
@@ -67,5 +69,39 @@ for c, base in ((0, 0.71875), (1, -0.03125)):
 sys.exit(1 if failures else 0)
 PY
 then FAILED=1; fi
+# Init-only note parameters: 14 script checks, and the summed voices are
+# 1.0, then 0.625 (lvl set; the refused ph change leaves it), then 0.75
+# (a second note with its own ph).
+NWAV="$WORK/init_note_param.wav"
+NLOG="$WORK/init_note_param.log"
+"$APP" --nogui --nrt "$NWAV" --duration 0.05 "${MODS[@]}" "$SCRIPTS/init_note_param_check.x" >"$NLOG" 2>&1 || true
+grep -E '^(PASS|FAIL) ' "$NLOG" || true
+if grep -q '^FAIL ' "$NLOG"; then FAILED=1; fi
+if [ "$(grep -c '^PASS ' "$NLOG")" -ne 14 ]; then
+    echo "FAIL expected 14 note param checks, got $(grep -c '^PASS ' "$NLOG") (see $NLOG)"
+    FAILED=1
+fi
+if ! python3 - "$NWAV" <<'PY'
+import struct, sys
+d = open(sys.argv[1], 'rb').read()
+i, ch, sr, a = 12, 1, 48000, ()
+while i < len(d):
+    cid, sz = d[i:i+4], struct.unpack('<I', d[i+4:i+8])[0]
+    if cid == b'fmt ':
+        ch, sr = struct.unpack('<HI', d[i+10:i+16])
+    if cid == b'data':
+        a = struct.unpack('<%df' % (sz // 4), d[i+8:i+8+sz//4*4])
+    i += 8 + sz + (sz & 1)
+sig = a[0::ch]
+failures = 0
+for t0, t1, want in ((0.001, 0.0095, 1.0), (0.0105, 0.0295, 0.625), (0.0305, 0.049, 0.75)):
+    seg = sig[int(t0 * sr):int(t1 * sr)]
+    ok = len(seg) > 0 and all(abs(x - want) < 1e-6 for x in seg)
+    print(('PASS ' if ok else 'FAIL ') + 'note params [%.4f, %.4f) s: %.3f' % (t0, t1, want))
+    failures += 0 if ok else 1
+sys.exit(1 if failures else 0)
+PY
+then FAILED=1; fi
+
 if [ "$FAILED" -ne 0 ]; then echo "init only test: FAIL"; exit 1; fi
 echo "init only test: PASS"

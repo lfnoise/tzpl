@@ -1829,7 +1829,8 @@ drone &lt;- [<span class="str">'freq</span>: <span class="num">220.0</span>];   
 
 <h3 id="live-notes">12.4 Notes into proxies</h3>
 <p>A proxy whose definition uses <code>voicer</code> and <code>noteParam</code> is
-a note target. <code>play(proxy, events)</code> derives the parameter list from
+a note target, and so is one given a voiced def by name (&sect;13.4).
+<code>play(proxy, events)</code> derives the parameter list from
 the definition itself (each <code>noteParam</code>'s name and default, in
 declaration order &mdash; waiting for the definition if it is still compiling,
 so the whole cell below can be run as one) and schedules the events
@@ -2096,10 +2097,13 @@ controls are the inputs of the new source that have a range (and are not
 init-only), so <code>set</code> and the map form of <code>&lt;-</code> work the
 same for all three kinds of source, and stored values carry across. One proxy
 can switch between kinds freely, and a <code>G</code> proxy can read an
-<code>S</code> proxy or the reverse. One thing needs an <code>S</code> source
-for now: playing events into a proxy (&sect;12.4) needs a voicer whose note
-parameters the module can read from the definition. A graph-def proxy is not
-a note target yet: playing events into one prints a message.</p>
+<code>S</code> proxy or the reverse. An init-only input (a library delay's
+<code>maxDelayTime</code>, an <code>initControl</code>) takes its stored value
+when the source node is made; <code>set</code> on one while the source plays
+crossfades to a new node made with the new value. Events play (&sect;12.4) into
+any voiced source: an <code>S</code> voicer, or a voiced def given by name
+(the library's instruments, <code>"u_wtLead"</code> and the others), whose note
+parameters the module reads from the def.</p>
 
 <h3 id="graphdefs-limits">13.5 What to keep in mind</h3>
 <ul>

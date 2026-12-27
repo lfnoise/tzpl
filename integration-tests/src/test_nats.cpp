@@ -37,6 +37,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <atomic>
+#include <cstring>
+#include <map>
 #include <unistd.h>
 
 // ---------------------------------------------------------------------------
@@ -289,6 +291,47 @@ struct NatsVMTestEnv {
 // ---------------------------------------------------------------------------
 // VM NATS handler tests
 // ---------------------------------------------------------------------------
+
+
+// The nodes silo 0 holds, by id, with the arguments each was made with.
+static std::map<engine::i64, std::vector<engine::i64>> liveNodes(engine::Engine* eng) {
+    engine::GraphDesc g;
+    engine::getGraphDesc(eng, 0, g);
+    std::map<engine::i64, std::vector<engine::i64>> out;
+    for (auto const& n : g.nodes) out[n.nodeID] = n.args;
+    return out;
+}
+
+// Dispatched locally: no server needed.
+static void test_newnode_args_and_values() {
+    std::print("Test: engine.newNode takes instantiation arguments and initial values\n");
+
+    engine::Engine* eng = makeTestEngine();
+    engine::createPassArgsNode(eng);
+
+    nats::NatsDispatcher dispatcher;
+    dispatcher.setEngine(eng);
+    nats::registerEngineHandlers(dispatcher);
+    auto send = [&](char const* payload) {
+        dispatcher.dispatch("engine.newNode", payload, static_cast<int>(std::strlen(payload)), "");
+    };
+    send("sinosc 700");
+    send("passN 701 3 2");
+    send("passN 702 3 in 0.5 0.25 1");
+    send("sinosc 703 freq 330 amp 0.1");
+    send("sinosc 704 nosuch 1");    // no input of that name: refused
+
+    auto nodes = liveNodes(eng);
+    check(nodes.count(700) && nodes[700].empty(), "newNode def id: a node with no arguments");
+    check(nodes.count(701) && nodes[701] == std::vector<engine::i64>{3, 2},
+          "newNode def id 3 2: arguments by position");
+    check(nodes.count(702) && nodes[702] == std::vector<engine::i64>{3, 1},
+          "newNode def id 3 in 0.5 0.25 1: arguments (rows defaults to 1), then values");
+    check(nodes.count(703), "newNode def id freq 330 amp 0.1: values only");
+    check(!nodes.count(704), "newNode with an unknown input name is refused");
+
+    engine::freeEngine(eng);
+}
 
 static void test_tzpl_eval() {
     std::print("Test: tzpl.eval compiles and executes source via NATS\n");
@@ -611,6 +654,8 @@ static void test_namespaced_tzpl_eval() {
 
 int main() {
     std::print("=== NATS Integration Tests ===\n\n");
+
+    test_newnode_args_and_values();     // local dispatch, no server
 
     if (!natsServerAvailable()) {
         std::print("NATS server not available on 127.0.0.1:4222.\n");

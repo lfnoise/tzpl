@@ -129,7 +129,9 @@ typedef enum tzpl_SErr {
     tzpl_errRegionOutOfRange,
 
     /* A bundle sets or connects an init-only input (one whose type.rate is
-       tzpl_initRate): it takes a value only when its node is made. */
+       tzpl_initRate): it takes a value only when its node is made. Also a
+       noteSetParams that changes an init-only note parameter (see
+       tzpl_NoteParamDef): it takes a value only at note-on. */
     tzpl_errInitOnlyInput,
 } tzpl_SErr;
 
@@ -542,6 +544,35 @@ typedef struct tzpl_ArgDefList {
 typedef tzpl_ArgDefList (*tzpl_LoadArgDefsFun)(void);
 
 /* ---------------------------------------------------------------------------
+ * Note parameters (optional): what each column of a voiced def's "notes"
+ * input is. Delivered via the OPTIONAL plugin symbol "loadNoteParamDefs"
+ * (the additive pattern of "loadBufferDefs"); a voiced def without it still
+ * plays notes by column, but hosts cannot name its parameters, and nothing
+ * is init-only.
+ *
+ * One entry per parameter, the gate first (column 0), then the others in
+ * column order. A parameter of several channels covers numColumns adjacent
+ * columns. An init-only parameter (synthdef's initNoteParam) is read once,
+ * when a voice starts a note (resetVoice), and holds for the note: the
+ * engine refuses a bundle that changes it on a sounding note
+ * (noteSetParams, tzpl_errInitOnlyInput). noteOn gives it its value. */
+typedef struct tzpl_NoteParamDef {
+    const char* name;
+    int32_t firstColumn;   /* in the "notes" input; the gate is column 0 */
+    int32_t numColumns;
+    tzpl_ControlSpec spec;
+    int32_t initOnly;      /* 1: fixed for each note */
+} tzpl_NoteParamDef;
+
+typedef struct tzpl_NoteParamDefList {
+    int num_params;
+    const tzpl_NoteParamDef* params;
+} tzpl_NoteParamDefList;
+
+/* Optional plugin symbol "loadNoteParamDefs" */
+typedef tzpl_NoteParamDefList (*tzpl_LoadNoteParamDefsFun)(void);
+
+/* ---------------------------------------------------------------------------
  * Static plugins: a def linked into the host instead of loaded from a dylib,
  * for platforms with no C++ compiler or no dlopen. A dylib exports its entry
  * points under fixed symbol names; a static plugin exports ONE symbol, a
@@ -559,6 +590,7 @@ typedef struct tzpl_StaticPlugin {
     const tzpl_SharedInput** sharedInput;          /* optional: the plugin's pointer, for
                                                      the host to aim at its table */
     tzpl_LoadArgDefsFun loadArgDefs;               /* optional */
+    tzpl_LoadNoteParamDefsFun loadNoteParamDefs;   /* optional */
 } tzpl_StaticPlugin;
 
 #ifdef __cplusplus

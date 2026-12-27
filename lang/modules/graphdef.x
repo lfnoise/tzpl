@@ -266,8 +266,9 @@ fn _outCounts(def String, args [Int]) [Int] {
 }
 
 -- The width of each output of a node of `def` made with `sizes`. With a
--- size that is an argument of the graph def, the def is asked at 1, 2 and
--- 3 and the width must be linear in it (as a library def's is: chans, or
+-- size that is an argument of the graph def, the def is asked at the
+-- first sizes it was built for (two or three of them) and the width must
+-- be linear in it (as a library def's is: chans, or
 -- 2 x chans for a stereo effect).
 fn _sizedOutWidths(def String, sizes [GSize]) [Dim] {
     var out [Dim] = [];
@@ -284,16 +285,33 @@ fn _sizedOutWidths(def String, sizes [GSize]) [Dim] {
         for (c : _outCounts(def, [Int]())) { out push!(c asDim); }
         return out;
     }
-    let c1 = _outCounts(def, [1]);
-    let c2 = _outCounts(def, [2]);
-    let c3 = _outCounts(def, [3]);
+    -- Probe the sizes the def was built for (a def need not have 1, 2, 3).
+    var at [Int] = [];
+    var counts [[Int]] = [];
+    var s = 1;
+    while (s <= 64 && at length < 3) {
+        let c = _outCounts(def, [s]);
+        if (!(c isEmpty)) { at push!(s); counts push!(c); }
+        s = s + 1;
+    }
+    if (at length < 2) {
+        _err("'" $ def $ "' is built for fewer than two sizes up to 64: the width of its outputs in a size that is an argument is not known");
+        for (c : _outCounts(def, [Int]())) { out push!(c asDim); }
+        return out;
+    }
+    let c1 = counts[0];
     var k = 0;
     while (k < c1 length) {
-        let a = c2[k] - c1[k];
-        if (c3[k] != c1[k] + 2 * a) {
-            _err("the width of output " $ (k toString) $ " of '" $ def $ "' is not linear in its size");
+        let a = (counts[1][k] - c1[k]) // (at[1] - at[0]);
+        let b = c1[k] - a * at[0];
+        var j = 0;
+        while (j < at length) {
+            if (counts[j][k] != a * at[j] + b) {
+                _err("the width of output " $ (k toString) $ " of '" $ def $ "' is not linear in its size");
+            }
+            j = j + 1;
         }
-        out push!(sizes[0] * a + (c1[k] - a));
+        out push!(sizes[0] * a + b);
         k = k + 1;
     }
     out

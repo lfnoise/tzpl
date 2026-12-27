@@ -303,6 +303,37 @@ fn _defPortsFrom(names [String], data [Float]) [DefPort] {
     ports
 }
 
+-- A voiced def's note parameters, the gate first, as its plugin describes
+-- them (empty when it does not). A parameter covers `columns` columns of
+-- the def's `notes` input from `column`; a noteOn's params start at column
+-- 1. initOnly marks an init-only note parameter (initNoteParam): fixed for
+-- each note, its value given by noteOn; noteSetParams on it is refused.
+struct NoteParamPort {
+    name String,
+    column Int,
+    columns Int,
+    lo Float,
+    hi Float,
+    init Float,
+    initOnly Bool,
+}
+
+fn defNoteParams(def String) [NoteParamPort] {
+    let names = defNoteParamNames(def);
+    let data = defNoteParamData(def);
+    var out = [NoteParamPort]();
+    var i = 0;
+    while (i < names length && (i + 1) * 7 <= data length) {
+        let at = i * 7;
+        out push!(NoteParamPort {
+            name: names[i], column: data[at] toInt, columns: data[at + 1] toInt,
+            lo: data[at + 2], hi: data[at + 3], init: data[at + 4],
+            initOnly: data[at + 6] == 1.0 });
+        i = i + 1;
+    }
+    out
+}
+
 fn defInputs(def String) [DefPort] = _defPorts(def, false);
 fn defOutputs(def String) [DefPort] = _defPorts(def, true);
 

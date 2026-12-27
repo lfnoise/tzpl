@@ -640,7 +640,8 @@ void addSynthDef(Engine* e, tzpl_SynthDef const& def, void* dlHandle,
                  tzpl_BufferDefList const* bufs, tzpl_TagList const* tags,
                  tzpl_SampleBankDefList const* banks,
                  tzpl_SwapSampleBankFun swapSampleBank,
-                 tzpl_ArgDefList const* argDefs) {
+                 tzpl_ArgDefList const* argDefs,
+                 tzpl_NoteParamDefList const* noteParams) {
     // Optional shared-input symbol: repoint the plugin's all-zero fallback at
     // the process-global table so its graph reads live values. This is the
     // one choke point every plugin handle passes through (loadOneDef and the
@@ -708,6 +709,35 @@ void addSynthDef(Engine* e, tzpl_SynthDef const& def, void* dlHandle,
             argDefs = &fromDylib;
         }
     }
+    // Optional note parameter descriptions, the same way. Kept only for a
+    // voiced def, and only if every entry lies within its `notes` columns.
+    tzpl_NoteParamDefList npFromDylib{0, nullptr};
+    if (!noteParams && dlHandle) {
+        if (void* npPtr = dlsym(dlHandle, "loadNoteParamDefs")) {
+            npFromDylib = (*(tzpl_LoadNoteParamDefsFun)npPtr)();
+            noteParams = &npFromDylib;
+        }
+    }
+    if (info.voiced && noteParams && noteParams->num_params > 0) {
+        int cols = 0;
+        for (int i = 0; i < def.num_ins; ++i)
+            if (def.ins[i].name && strcmp(def.ins[i].name, "notes") == 0)
+                cols = (int)def.ins[i].type.shape.dims[3];
+        bool ok = noteParams->params != nullptr;
+        for (int i = 0; ok && i < noteParams->num_params; ++i) {
+            tzpl_NoteParamDef const& np = noteParams->params[i];
+            ok = np.name && np.firstColumn >= 0 && np.numColumns >= 1
+                 && np.firstColumn + np.numColumns <= cols;
+        }
+        if (ok) {
+            info.num_noteParams = noteParams->num_params;
+            info.noteParams = noteParams->params;
+        } else {
+            fprintf(stderr, "*** WARNING: def '%s' has malformed note parameter defs; "
+                    "they are ignored\n", def.name ? def.name : "?");
+        }
+    }
+
     if (argDefs && argDefs->num_args > 0) {
         bool ok = argDefs->args && argDefs->shapes && argDefs->alloc;
         for (int i = 0; ok && i < argDefs->num_args; ++i)
@@ -737,6 +767,7 @@ struct StaticPluginEntry {
     tzpl_TagList tags{0, nullptr};
     tzpl_SampleBankDefList banks{0, nullptr};
     tzpl_ArgDefList argDefs{0, nullptr, nullptr, nullptr};
+    tzpl_NoteParamDefList noteParams{0, nullptr};
 };
 std::mutex gStaticPluginMutex;
 std::vector<StaticPluginEntry> gStaticPlugins;
@@ -759,6 +790,7 @@ void setStaticPlugins(tzpl_StaticPlugin const* const* table, int count) {
         if (p->loadTags) entry.tags = p->loadTags();
         if (p->loadSampleBankDefs) entry.banks = p->loadSampleBankDefs();
         if (p->loadArgDefs) entry.argDefs = p->loadArgDefs();
+        if (p->loadNoteParamDefs) entry.noteParams = p->loadNoteParamDefs();
         if (!validSynthDefArrays(entry.def, &entry.bufs, &entry.tags, &entry.banks)) {
             fprintf(stderr, "*** ERROR: refusing malformed static plugin '%s'\n",
                     entry.def.name ? entry.def.name : "?");
@@ -775,7 +807,7 @@ int registerStaticPlugins(Engine* e) {
     std::lock_guard<std::mutex> lck(gStaticPluginMutex);
     for (StaticPluginEntry const& s : gStaticPlugins)
         addSynthDef(e, s.def, nullptr, &s.bufs, &s.tags, &s.banks, s.plugin->swapSampleBank,
-                    &s.argDefs);
+                    &s.argDefs, &s.noteParams);
     return (int)gStaticPlugins.size();
 }
 
@@ -808,6 +840,11 @@ static void copyDefDesc(NodeDef const* def, DefDesc& out) {
     }
     out.voiced = info.voiced != 0;
     out.maxVoices = info.maxVoices;
+    out.noteParams.clear();
+    for (int i = 0; i < info.num_noteParams; ++i) {
+        tzpl_NoteParamDef const& np = info.noteParams[i];
+        out.noteParams.push_back({np.name, np.firstColumn, np.numColumns, np.spec, np.initOnly != 0});
+    }
     out.args.clear();
     for (int i = 0; i < info.argDefs.num_args; ++i)
         out.args.push_back({info.argDefs.args[i].name, info.argDefs.args[i].init});
@@ -1752,6 +1789,30 @@ struct NodeCheckedCmdOp : BundleOp
     }
 };
 
+// noteSetParams: node-existence check, and no parameter index (column
+// index + 1) may be an init-only note parameter of the node's def: it takes
+// its value at note-on only.
+struct NoteParamsCheckedCmdOp : BundleOp
+{
+    i64 nodeID_;
+    std::vector<int> indices_;
+    Command* cmd_;
+
+    NoteParamsCheckedCmdOp(i64 nodeID, std::vector<int> indices, Command* cmd)
+        : nodeID_(nodeID), indices_(std::move(indices)), cmd_(cmd) {}
+    ~NoteParamsCheckedCmdOp() override { delete cmd_; } // owned until applied
+
+    tzpl_SErr apply(Engine*, Silo* s, CommandList& out, ShadowEdits&) override {
+        Node* node = s->nrt_getNode(nodeID_);
+        if (!node) return tzpl_errNodeNotFound;
+        for (int i : indices_)
+            if (node->def->info_.noteColumnInitOnly(i + 1)) return tzpl_errInitOnlyInput;
+        out.add(cmd_);
+        cmd_ = nullptr;
+        return tzpl_errNone;
+    }
+};
+
 // freeNode: node-existence check + shadow edits (purge the node and every
 // wire touching it, mirroring Silo::removeNode -> disconnectNode).
 struct FreeNodeOp : BundleOp
@@ -2584,7 +2645,9 @@ tzpl_SErr noteSetParams(i64 nodeID, int noteID, int n, tzpl_ParamPair const* par
                         f64 rampTime) {
     if (!tBundle.engine) return tzpl_errNoActiveBundle;
     std::vector<tzpl_ParamPair> v(params, params + std::max(0, n));
-    tBundle.add(new NodeCheckedCmdOp(nodeID,
+    std::vector<int> indices;
+    for (tzpl_ParamPair const& p : v) indices.push_back(p.index);
+    tBundle.add(new NoteParamsCheckedCmdOp(nodeID, std::move(indices),
         new NoteSetParamsCmd(nodeID, noteID, std::move(v), rampSamples(rampTime))));
     return tzpl_errNone;
 }
@@ -2593,8 +2656,12 @@ tzpl_SErr noteSetParamRange(i64 nodeID, int noteID, int first, int length,
                             f32 const* values, f64 rampTime) {
     if (!tBundle.engine) return tzpl_errNoActiveBundle;
     std::vector<tzpl_ParamPair> v;
-    for (int i = 0; i < length; ++i) v.push_back({first + i, values[i]});
-    tBundle.add(new NodeCheckedCmdOp(nodeID,
+    std::vector<int> indices;
+    for (int i = 0; i < length; ++i) {
+        v.push_back({first + i, values[i]});
+        indices.push_back(first + i);
+    }
+    tBundle.add(new NoteParamsCheckedCmdOp(nodeID, std::move(indices),
         new NoteSetParamsCmd(nodeID, noteID, std::move(v), rampSamples(rampTime))));
     return tzpl_errNone;
 }
@@ -2617,6 +2684,9 @@ tzpl_SErr rtNoteSetParams(Silo* s, i64 nodeID, int noteID, int first, int length
     if (!node) return tzpl_errNodeNotFound;
     i64 ramp = rampTime > 0.
         ? std::max((i64)1, (i64)(rampTime * s->engine_->streamParams_.sampleRate)) : 0;
+    // an init-only note parameter is fixed for the note: change nothing
+    for (int i = 0; i < length; ++i)
+        if (node->def->info_.noteColumnInitOnly(first + i + 1)) return tzpl_errInitOnlyInput;
     for (int i = 0; i < length; ++i) {
         tzpl_SErr err = s->rt_noteSetParam(node, noteID, first + i, values[i], ramp);
         if (err != tzpl_errNone) return err;

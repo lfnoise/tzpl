@@ -635,7 +635,7 @@ fn genExpr(ctx Ctx, n NIdx, cel String) String {
 	-- A bank lookup's pitch and velocity at note-on: what is computed after
 	-- init (from note parameters and controls) has no value yet there.
 	if (`cgNoteOnValue && Rate.init < ctx.nrate[n] && ctx _isRootNode(n) && n != `cgRoot) {
-		let leaf = match (ctx.kind[n]) { noteParamK(_, _, _): true; inletK(_, _, _): true; _: false; };
+		let leaf = match (ctx.kind[n]) { noteParamK(_, _, _, _): true; inletK(_, _, _): true; _: false; };
 		if (!leaf) {
 			var `cgDstShape Shape = ctx _shV(n);
 			return _inlineExpr(ctx, n, cel);
@@ -647,7 +647,7 @@ fn genExpr(ctx Ctx, n NIdx, cel String) String {
 	-- live sources directly (mirrors inResetMode in the C++ genExpr).
 	let inReset Bool = `cgInResetMode;
 	let resetLeaf = inReset && (match (ctx.kind[n]) {
-		noteParamK(_, _, _): true;
+		noteParamK(_, _, _, _): true;
 		inletK(_, _, _): true;
 		_: false;
 	});
@@ -733,7 +733,7 @@ fn _inlineExpr(ctx Ctx, n NIdx, cel String) String {
 		-- mode the voice index is extracted from cel via the channel shift;
 		-- SIMD gathers per lane. In an AoS per-voice block the row pointer
 		-- `vparams` is in scope.
-		noteParamK(_, _, psn): `cgInVoiceLoop
+		noteParamK(_, _, psn, _): `cgInVoiceLoop
 			? ((ctx.chans[n] == 1) ? "vparams[%^]" fmt(psn) : "vparams[%^ + (%^)]" fmt(psn, cel))
 			: ((`cgSimdW > 0)
 				? _noteParamSimd(ctx.typ[n], ctx _nchV(n), psn, cel)
@@ -3000,7 +3000,7 @@ fn _voicerNoteParams(ctx Ctx, bg Int) [Int] {
 	out
 }
 
-fn _noteParamSerial(ctx Ctx, n NIdx) Int = match (ctx.kind[n]) { noteParamK(_, _, sn): sn; _: 0; };
+fn _noteParamSerial(ctx Ctx, n NIdx) Int = match (ctx.kind[n]) { noteParamK(_, _, sn, _): sn; _: 0; };
 
 -- Number of user params (non-gate note params) of a voicer body.
 fn _numUserParams(ctx Ctx, bg Int) Int {
@@ -8037,7 +8037,7 @@ fn _noteDefaults(ctx Ctx) [Float] {
 	var out [Float] = 0.0 repeat(`cgNotesCols);
 	for (np : ctx.noteParams) {
 		match (ctx.kind[np]) {
-			noteParamK(spec, name, col): {
+			noteParamK(spec, name, col, _): {
 				if (name != "gate") {
 					var c = 0;
 					while (c < ctx _nchV(np) && col + c < out length) { out[col + c] = spec.init; c = c + 1; }
@@ -8137,6 +8137,40 @@ fn genLoadSampleBankDefs(ctx Ctx) String {
 	s
 }
 
+-- Companion symbol to load(): what each column of a voiced def's `notes`
+-- input is (optional in the ABI: "loadNoteParamDefs"). The gate first, then
+-- the note parameters in column order, each with its spec and whether it is
+-- init-only (initNoteParam: fixed for each note, so the engine refuses a
+-- noteSetParams that changes it). Emitted only for a voiced def.
+fn genLoadNoteParamDefs(ctx Ctx) String {
+	if (ctx _voicerNodes length == 0) { return ""; }
+	var cols [Int] = [];
+	var rows [String] = [];
+	for (np : ctx.noteParams) {
+		match (ctx.kind[np]) {
+			noteParamK(spec, name, col, io): {
+				if (name != "gate" && !(cols contains(col))) {
+					let row = "\t\t{\"%^\", %^, %^, {%^, %^, %^, %^, (tzpl_ControlWarp)%^, tzpl_ckContinuous}, %^},\n"
+						fmt(name, col, ctx _nchV(np), ftosF64(spec.lo), ftosF64(spec.hi), ftosF64(spec.init),
+						    ftosF64(spec.warp _warpStepSize), spec.warp ordinal + 1, io ? 1 : 0);
+					-- keep column order
+					var at = 0;
+					while (at < cols length && cols[at] < col) { at = at + 1; }
+					cols = cols take(at) $ [col] $ cols drop(at);
+					rows = rows take(at) $ [row] $ rows drop(at);
+				}
+			}
+			_: {}
+		}
+	}
+	var s = _entryLinkage() $ "tzpl_NoteParamDefList loadNoteParamDefs() {\n";
+	s = s $ "\tstatic const tzpl_NoteParamDef params[] = {\n";
+	s = s $ "\t\t{\"gate\", 0, 1, {0.0, 1.0, 0.0, 0.0, tzpl_cwLinear, tzpl_ckContinuous}, 0},\n";
+	for (r : rows) { s = s $ r; }
+	s = s $ "\t};\n\ttzpl_NoteParamDefList list = {%^, params};\n\treturn list;\n}\n\n\n" fmt(rows length + 1);
+	s
+}
+
 -- Companion symbol to load(): the synth's category tags. Optional in the ABI;
 -- emitted only when tags are present. Matches the C++ compiler's emission
 -- byte-for-byte.
@@ -8182,7 +8216,9 @@ fn genStaticPlugin(ctx Ctx, name String) String {
 	s = s $ "\t%^,\n" fmt(ctx.tags length > 0 ? "loadTags" : "nullptr");
 	s = s $ "\t%^,\n" fmt(ctx.bankSerials length > 0 ? "swapSampleBank" : "nullptr");
 	s = s $ "\t%^,\n" fmt(ctx _usesSharedInput ? "&tzpl_sharedInput" : "nullptr");
-	if (`cgDynVoices || `cgSym) { s = s $ "\tloadArgDefs,\n"; }
+	let voiced = ctx _voicerNodes length > 0;
+	if (`cgDynVoices || `cgSym) { s = s $ "\tloadArgDefs,\n"; } else if (voiced) { s = s $ "\tnullptr,\n"; }
+	if (voiced) { s = s $ "\tloadNoteParamDefs,\n"; }
 	s = s $ "};\n";
 	s
 }
@@ -8400,6 +8436,7 @@ fn genCpp(ctx Ctx, name String, simdWidth Int = 0, staticPlugin Bool = false,
 	fns = fns $ genLoadBufferDefs(ctx);
 	fns = fns $ genLoadSampleBankDefs(ctx);
 	fns = fns $ genLoadTags(ctx);
+	fns = fns $ genLoadNoteParamDefs(ctx);
 	if (staticPlugin && !variant) { fns = fns $ genStaticPlugin(ctx, name); }
 	if (`cgDynVoices) {
 		var scratch = "";
@@ -8603,6 +8640,7 @@ fn genVariantPlugin(name String, staticPlugin Bool, argNames [String], tuples [[
 	if (dv.hasBufs) { s = s $ link $ "tzpl_BufferDefList loadBufferDefs() { return %^::loadBufferDefs(); }\n\n" fmt(dns); }
 	if (dv.hasBanks) { s = s $ link $ "tzpl_SampleBankDefList loadSampleBankDefs() { return %^::loadSampleBankDefs(); }\n\n" fmt(dns); }
 	if (dv.hasTags) { s = s $ link $ "tzpl_TagList loadTags() { return %^::loadTags(); }\n\n" fmt(dns); }
+	if (dv.voiced) { s = s $ link $ "tzpl_NoteParamDefList loadNoteParamDefs() { return %^::loadNoteParamDefs(); }\n\n" fmt(dns); }
 	if (anyBanks) {
 		-- The instance says which variant it is by its process function.
 		s = s $ link $ "tzpl_SampleBank* swapSampleBank(tzpl_SynthData* p, int64_t bankID, tzpl_SampleBank* newBank) {\n";
@@ -8630,7 +8668,9 @@ fn genVariantPlugin(name String, staticPlugin Bool, argNames [String], tuples [[
 		s = s $ "\t%^,\n" fmt(dv.hasTags ? "loadTags" : "nullptr");
 		s = s $ "\t%^,\n" fmt(anyBanks ? "swapSampleBank" : "nullptr");
 		s = s $ "\t%^,\n" fmt(anyShared ? "&tzpl_sharedInput" : "nullptr");
-		s = s $ "\tloadArgDefs,\n};\n";
+		s = s $ "\tloadArgDefs,\n";
+		if (dv.voiced) { s = s $ "\tloadNoteParamDefs,\n"; }
+		s = s $ "};\n";
 	}
 	s
 }

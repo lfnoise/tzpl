@@ -783,7 +783,7 @@ enum SignalExprKind {
 	outlet(String),
 
 	-- A column (or `chans` columns) of the enclosing voicer's `notes` input.
-	noteParam(ControlSpec, Int, String),
+	noteParam(ControlSpec, Int, String, Bool),   -- spec, channels, name, init-only
 
 	delay(DelayVar, DelayOp),
 	buffer(BufferVar, BufferOp),
@@ -887,9 +887,20 @@ fn choice(name String, numChoices Int, init Int = 0, shape AsShape = 1) S =
 -- synth's `notes` input as the shape has channels (gate is column 0; the
 -- others follow in the order they are declared), read as that shape. Set
 -- per note by noteOn / noteSetParams.
-fn noteParam(name String, spec ControlSpec, shape AsShape = 1) S {
-    let s = shape asShape;
-    let p = SignalExprKind.noteParam(spec, s chans, name) _newSignalExpr;
+fn noteParam(name String, spec ControlSpec, shape AsShape = 1) S =
+    _noteParam(name, spec, shape asShape, false);
+
+-- An init-only note parameter: read once, when a voice starts a note, and
+-- fixed for that note, as initControl is for a node. Its value comes with
+-- noteOn (else its spec's init); the engine refuses a noteSetParams that
+-- changes it on a sounding note. What is computed from it alone is computed
+-- once per note: an initial phase, a sample start, a per-note choice.
+-- (It cannot size anything: a voice's memory is allocated with the node.)
+fn initNoteParam(name String, spec ControlSpec, shape AsShape = 1) S =
+    _noteParam(name, spec, shape asShape, true);
+
+fn _noteParam(name String, spec ControlSpec, s Shape, initOnly Bool) S {
+    let p = SignalExprKind.noteParam(spec, s chans, name, initOnly) _newSignalExpr;
     s.rank <= 1 ? p : p reshape(s)
 }
 

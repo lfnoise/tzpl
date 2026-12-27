@@ -63,12 +63,15 @@ enum PxSource {
     synth GraphFn,              -- fn() S: compiled by synthc (defSynth)
     graph GGraphFn,             -- fn() G: registered as a graph def
     named String,               -- a def already registered, by name
+    again,                      -- the current source, made anew (a changed
+                                -- init-only value)
 }
 
 -- A source ready to swap in: its def and what the swap needs to know.
 struct PxBuilt {
     defName String,
     ctls [String],              -- inputs setInput may set by name
+    inits [String],             -- init-only inputs: values go to newNode
     noteNames [Symbol],
     noteDefaults [Float],
     refs [Proxy],               -- referenced proxies, in reference order
@@ -85,6 +88,7 @@ struct ProxyState {
     pending [PxSource],         -- newest redefine queued during a build (0/1)
     params [String: Float],     -- last-set values, re-applied on swap
     ctlNames [String],          -- control names of the current def
+    initNames [String],         -- its init-only inputs (initControl)
     noteNames [Symbol],         -- noteParam names (sans gate), declaration order
     noteDefaults [Float],       -- noteParam spec.init values
     fadeTime Float,             -- per-proxy override; < 0 = use silo default
@@ -130,6 +134,9 @@ fn _takeSerial() Int {
 
 var _defaults [Int: Ref<SiloDefaults>] = [:];  -- silo -> defaults, put! in place
 var _registry = [Proxy]();                     -- every live proxy, in place
+-- What each proxy's current source was built as (by serial), so a changed
+-- init-only value can make the source anew without building it again.
+var _built [Int: PxBuilt] = [:];
 
 fn _siloDefaults(silo Int) Ref<SiloDefaults> {
     match (_defaults[silo]) {
@@ -192,7 +199,8 @@ fn ndef(shape AsShape = 2, silo Int = 0) Proxy {
     let st = &ProxyState {
         shape: sh, anchor: 0, monitor: 0, src: 0,
         playing: false, building: false, pending: [PxSource](),
-        params: params, ctlNames: [String](), noteNames: [Symbol](),
+        params: params, ctlNames: [String](), initNames: [String](),
+        noteNames: [Symbol](),
         noteDefaults: [Float](), fadeTime: -1.0,
         vol: 1.0, reads: [(Int, Int)](), tap: 0,
     };
@@ -289,9 +297,13 @@ fn call(p Proxy) S = p sig;
 --
 -- Controls are the source's inputs that have a spec (and are not
 -- init-only), so set/`<-` with a map reach them the same way for all
--- three. In a G graph, `drone g` refers to another proxy, as `drone()`
--- does in an S graph. Patterns (live.pattern) need a voicer from an S
--- graph: the engine does not report a def's note params.
+-- three. An init-only input (initControl, a library def's maxDelayTime)
+-- takes its stored value when the source node is made; setting it while
+-- the source runs crossfades to a new node of the same def made with the
+-- new value. In a G graph, `drone g` refers to another proxy, as `drone()`
+-- does in an S graph. Patterns (live.pattern) play into any voiced source:
+-- an S graph's voicer, or a voiced def (or a graph def around one) whose
+-- plugin describes its note parameters.
 
 -- Redefine: crossfade the running source to a new one built from f.
 fn <-(p Proxy, f GraphFn) Void { define(p, f); }
@@ -307,14 +319,17 @@ fn <-(p Proxy, ps [String: Float]) Void {
     let s = *p.state;
     let stored = s.params;
     var live [String: Float] = [:];
+    var remake = false;
     for (k : ps keys) {
         let v = get(ps, k, 0.0);
+        if (s.initNames contains(k) && _differs(stored, k, v)) { remake = true; }
         stored[k] = v;
         if (s.ctlNames contains(k)) { live[k] = v; }
     }
     if (s.src != 0 && !(live isEmpty)) {
         bundle() setInput(s.src, live) go(p.silo);
     }
+    if (remake) { p _remake; }
 }
 
 fn <-(p Proxy, ps [Symbol: Float]) Void {
@@ -364,6 +379,10 @@ async fn _buildAndSwap(p Proxy, src PxSource) Result<String, String> {
         synth(f): _buildSynth(p, f) await;
         graph(f): _buildGraph(p, f);
         named(def): _namedSource(def);
+        again: match (_built[p.serial]) {
+            some(b): Result<PxBuilt, String>.ok(b);
+            none: Result<PxBuilt, String>.err("the proxy has no source to make anew");
+        };
     };
     match (built) {
         err(msg): return Result<String, String>.err(msg);
@@ -392,7 +411,7 @@ async fn _buildSynth(p Proxy, f GraphFn) Result<PxBuilt, String> {
         ok(cpp): 0;
     }
     Result<PxBuilt, String>.ok(PxBuilt {
-        defName: defName, ctls: g scanControls, noteNames: noteNames,
+        defName: defName, ctls: g scanControls, inits: g scanInitControls, noteNames: noteNames,
         noteDefaults: noteDefaults, refs: refs, refPorts: g scanRefPorts })
 }
 
@@ -418,9 +437,10 @@ fn _buildGraph(p Proxy, f GGraphFn) Result<PxBuilt, String> {
         }
         i = i + 1;
     }
+    let (noteNames, noteDefaults) = _defNoteParams(defName);
     Result<PxBuilt, String>.ok(PxBuilt {
-        defName: defName, ctls: _defControls(ins), noteNames: [Symbol](),
-        noteDefaults: [Float](), refs: refs, refPorts: refPorts })
+        defName: defName, ctls: _defControls(ins), inits: _defInitInputs(ins), noteNames: noteNames,
+        noteDefaults: noteDefaults, refs: refs, refPorts: refPorts })
 }
 
 -- A def already registered: nothing to build.
@@ -431,9 +451,11 @@ fn _namedSource(def String) Result<PxBuilt, String> {
     if (defOutputs(def) isEmpty) {
         return Result<PxBuilt, String>.err("def '" $ def $ "' has no outputs");
     }
+    let ins = defInputs(def);
+    let (noteNames, noteDefaults) = _defNoteParams(def);
     Result<PxBuilt, String>.ok(PxBuilt {
-        defName: def, ctls: _defControls(defInputs(def)), noteNames: [Symbol](),
-        noteDefaults: [Float](), refs: [Proxy](), refPorts: [(Int, Int)]() })
+        defName: def, ctls: _defControls(ins), inits: _defInitInputs(ins), noteNames: noteNames,
+        noteDefaults: noteDefaults, refs: [Proxy](), refPorts: [(Int, Int)]() })
 }
 
 -- The inputs setInput may set by name: those with a spec, not init-only,
@@ -442,6 +464,30 @@ fn _defControls(ins [DefPort]) [String] {
     var out = [String]();
     for (d : ins) {
         if (d.hasSpec && !d.initOnly && !(d.name isPxRefName)) { out push!(d.name); }
+    }
+    out
+}
+
+-- A registered voiced def's note parameters but the gate, in column order,
+-- with their spec defaults: what scanNoteParams finds in an S graph (none
+-- when the def does not describe them).
+fn _defNoteParams(def String) ([Symbol], [Float]) {
+    var names = [Symbol]();
+    var defaults = [Float]();
+    for (np : defNoteParams(def)) {
+        if (np.name != "gate") {
+            names push!(np.name toSymbol);
+            defaults push!(np.init);
+        }
+    }
+    (names, defaults)
+}
+
+-- The init-only inputs: given a value only when the node is made.
+fn _defInitInputs(ins [DefPort]) [String] {
+    var out = [String]();
+    for (d : ins) {
+        if (d.initOnly) { out push!(d.name); }
     }
     out
 }
@@ -483,13 +529,17 @@ async fn _swapIn(p Proxy, b PxBuilt) Result<String, String> {
         }
     }
 
-    -- Stored params filtered against the new def's controls; values whose
-    -- control vanished are kept for later definitions but not applied.
+    -- Stored params filtered against the new def's controls and init-only
+    -- inputs; values whose input vanished are kept for later definitions
+    -- but not applied.
     var params = [(String, Float)]();
+    var inits = [(String, Float)]();
     let stored = (*p.state).params;
     for (k : stored keys) {
         if (ctls contains(k)) {
             params push!((k, get(stored, k, 0.0)));
+        } else if (b.inits contains(k)) {
+            inits push!((k, get(stored, k, 0.0)));
         } else {
             println("live: stored param \"" $ k $ "\" has no control in the new definition (kept, not applied)");
         }
@@ -510,11 +560,12 @@ async fn _swapIn(p Proxy, b PxBuilt) Result<String, String> {
     let fade = _fade(p);
     let d = *_siloDefaults(p.silo);
     let e = _runOps(swapOps(defName, newID, old, (*p.state).anchor,
-                            wires, params, fade), p.silo, d);
+                            wires, params, inits, fade), p.silo, d);
     if (e != 0) {
         return Result<String, String>.err("swap bundle rejected, engine error " $ e toString);
     }
-    p.state <- ProxyState { ...(*p.state), src: newID, ctlNames: ctls,
+    _built[p.serial] = b;
+    p.state <- ProxyState { ...(*p.state), src: newID, ctlNames: ctls, initNames: b.inits,
                             noteNames: b.noteNames, noteDefaults: b.noteDefaults,
                             reads: reads };
     if (old != 0) {
@@ -584,13 +635,34 @@ fn amp(p Proxy, v Float, fade Float = 0.05) Void {
 -- Set a control (a specced input) by name on the current source. The value is stored on the
 -- proxy and re-applied after every redefine (as long as the new definition
 -- declares a control of that name).
+--
+-- An init-only input cannot change on a running node: setting one to a new
+-- value crossfades to a new node of the same def made with it (no build).
 fn set(p Proxy, name String, value Float) Void {
     let s = *p.state;
     let stored = s.params;
+    let changed = _differs(stored, name, value);
     stored[name] = value;
     if (s.src != 0 && s.ctlNames contains(name)) {
         bundle() setInput(s.src, name, value) go(p.silo);
     }
+    if (changed && s.initNames contains(name)) { p _remake; }
+}
+
+-- True unless m holds exactly v at k.
+fn _differs(m [String: Float], k String, v Float) Bool {
+    match (m[k]) {
+        some(x): x != v;
+        none: true;
+    }
+}
+
+-- Make the running source anew with the stored values. While a build is
+-- in flight there is nothing to do: its swap reads the stored values.
+fn _remake(p Proxy) Void {
+    let s = *p.state;
+    if (s.src == 0 || s.building) { return; }
+    _defineAsync(p, PxSource.again);
 }
 
 ---------------------------------------------------------------------------
@@ -773,6 +845,7 @@ async fn _endAllAsync(fade Float, silo Int) Void {
 }
 
 fn _unregister(p Proxy) Void {
+    _built remove!(p.serial);
     let keep = _registry filter(fn(q Proxy) Bool = q.serial != p.serial);
     _registry clear! append!(keep);
 }
@@ -844,6 +917,11 @@ fn _runOps(ops [PxOp], silo Int, d SiloDefaults) Int {
     for (op : ops) {
         match (op) {
             opNewNode(def, id): b = b newNode(def, id);
+            opNewNodeValues(def, id, vs): {
+                var m [String: Float] = [:];
+                for (v : vs) { m[v.0] = v.1; }
+                b = b newNode(def, id, [Int](), m);
+            }
             opFreeNode(id): b = b freeNode(id);
             opSetInputNamed(n, nm, v): b = b setInput(n, nm, v);
             opSetInput(n, prt, v): b = b setInput(n, prt, v);

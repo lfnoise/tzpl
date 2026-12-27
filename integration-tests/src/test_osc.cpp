@@ -38,6 +38,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <atomic>
+#include <map>
 #include <unistd.h>
 
 // ---------------------------------------------------------------------------
@@ -243,6 +244,60 @@ static void test_setinput_by_name_dispatch() {
                          << (::osc::int32)700 << (::osc::int32)1 << (::osc::int32)0 << 0.2f
                          << 0.5f << ::osc::EndMessage; });
     check(true, "input forms dispatched without crash");
+
+    engine::freeEngine(eng);
+}
+
+
+// The nodes silo 0 holds, by id, with the arguments each was made with.
+static std::map<engine::i64, std::vector<engine::i64>> liveNodes(engine::Engine* eng) {
+    engine::GraphDesc g;
+    engine::getGraphDesc(eng, 0, g);
+    std::map<engine::i64, std::vector<engine::i64>> out;
+    for (auto const& n : g.nodes) out[n.nodeID] = n.args;
+    return out;
+}
+
+static void test_newnode_args_and_values() {
+    std::print("Test: /engine/newNode takes instantiation arguments and initial values\n");
+
+    engine::Engine* eng = makeTestEngine();
+    engine::createPassArgsNode(eng);
+
+    osc::OscDispatcher dispatcher;
+    dispatcher.setEngine(eng);
+    osc::registerEngineHandlers(dispatcher);
+
+    osc::SenderInfo local{"127.0.0.1", 0};
+    char buffer[256];
+    auto send = [&](auto build) {
+        ::osc::OutboundPacketStream p(buffer, sizeof(buffer));
+        build(p);
+        dispatcher.dispatch(p.Data(), static_cast<int>(p.Size()), local);
+    };
+    send([](auto& p) { p << ::osc::BeginMessage("/engine/newNode") << "sinosc"
+                         << (::osc::int32)700 << ::osc::EndMessage; });
+    send([](auto& p) { p << ::osc::BeginMessage("/engine/newNode") << "passN"
+                         << (::osc::int32)701 << (::osc::int32)3 << (::osc::int32)2
+                         << ::osc::EndMessage; });
+    send([](auto& p) { p << ::osc::BeginMessage("/engine/newNode") << "passN"
+                         << (::osc::int32)702 << (::osc::int32)3 << "in" << 0.5f << 0.25f
+                         << (::osc::int32)1 << ::osc::EndMessage; });
+    send([](auto& p) { p << ::osc::BeginMessage("/engine/newNode") << "sinosc"
+                         << (::osc::int32)703 << "freq" << 330.f << "amp" << 0.1f
+                         << ::osc::EndMessage; });
+    // no input of that name: the bundle is refused and no node is made
+    send([](auto& p) { p << ::osc::BeginMessage("/engine/newNode") << "sinosc"
+                         << (::osc::int32)704 << "nosuch" << 1.f << ::osc::EndMessage; });
+
+    auto nodes = liveNodes(eng);
+    check(nodes.count(700) && nodes[700].empty(), "newNode def id: a node with no arguments");
+    check(nodes.count(701) && nodes[701] == std::vector<engine::i64>{3, 2},
+          "newNode def id 3 2: arguments by position");
+    check(nodes.count(702) && nodes[702] == std::vector<engine::i64>{3, 1},
+          "newNode def id 3 \"in\" 0.5 0.25 1: arguments (rows defaults to 1), then values");
+    check(nodes.count(703), "newNode def id \"freq\" 330 \"amp\" 0.1: values only");
+    check(!nodes.count(704), "newNode with an unknown input name is refused");
 
     engine::freeEngine(eng);
 }
@@ -654,6 +709,7 @@ int main() {
     test_local_dispatch();
     test_timetag_to_beat();
     test_setinput_by_name_dispatch();
+    test_newnode_args_and_values();
     test_ffi_registration();
 
     std::print("\n--- VM OSC Handler Tests ---\n\n");

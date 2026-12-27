@@ -754,6 +754,70 @@ void testVoiceLimit() {
     }
 }
 
+// Init-only note parameters: a voiced def that describes its note
+// parameters ("loadNoteParamDefs") marks some fixed for each note. noteOn
+// gives them their value; a bundle whose noteSetParams changes one is
+// refused whole, directly or through a voiced graph def.
+void testInitNoteParams() {
+    for (bool viaGraph : {false, true}) {
+        gCase = viaGraph ? "init-only note params, graph def" : "init-only note params";
+        Rig r(64, 100);
+        createVoicedInitTestNode(r.e);
+        addRec(r, "rec", tzpl::shapeRow(4), 10);
+        char const* def = "vtestInit";
+        if (viaGraph) {
+            GraphDefDesc d;
+            d.name = "vinit";
+            d.nodes = {"vtestInit"};
+            d.inlets = {{"notes", {{0, 0}}}};
+            d.outlets = {{"out", 0, 0}};
+            std::string msg;
+            check(defineGraph(r.e, d, &msg) == tzpl_errNone, "defineGraph vinit: " + msg);
+            def = "vinit";
+        }
+        DefDesc dd;
+        check(getDefDesc(r.e, def, dd), "getDefDesc");
+        bool described = dd.noteParams.size() == 3 && dd.noteParams[0].name == "gate"
+            && dd.noteParams[1].name == "value" && dd.noteParams[1].initOnly
+            && dd.noteParams[1].firstColumn == 1 && dd.noteParams[1].numColumns == 1
+            && dd.noteParams[2].name == "level" && !dd.noteParams[2].initOnly
+            && dd.noteParams[2].spec.init == 0.5;
+        check(described, "the note parameters are described, value init-only");
+
+        r.now([&] { newNode(def, 11); connect({11, 0}, {10, 0}); });
+        f32 p[2] = {10.f, 0.25f};
+        check(r.at(20., [&] { noteOn(11, 1, 2, p); }) == tzpl_errNone, "noteOn gives the init-only value");
+        check(r.at(40., [&] { tzpl_ParamPair pp{1, 0.75f}; noteSetParams(11, 1, 1, &pp); }) == tzpl_errNone,
+              "noteSetParams on a parameter that is not init-only");
+        check(r.at(60., [&] { tzpl_ParamPair pp{0, 50.f}; noteSetParams(11, 1, 1, &pp); })
+              == tzpl_errInitOnlyInput, "noteSetParams on the init-only parameter is refused");
+        check(r.at(70., [&] {
+                  tzpl_ParamPair lv{1, 0.f};
+                  noteSetParams(11, 1, 1, &lv);
+                  f32 both[2] = {50.f, 0.f};
+                  noteSetParamRange(11, 1, 0, 2, both);
+              }) == tzpl_errInitOnlyInput, "a range over it is refused, and the whole bundle with it");
+        r.renderTo(200);
+        checkSeries(rec("rec", 0), 0, 200, [](int k) {
+            return k < 20 ? 0. : k < 40 ? 10.25 : 10.75;
+        }, 1e-6, "the value holds for the note; the level changes");
+        if (!viaGraph) {
+            f32 one = 0.f;
+            check(rtNoteSetParams(&r.e->silos_[0], 11, 1, 0, 1, &one) == tzpl_errInitOnlyInput,
+                  "rtNoteSetParams refuses it too");
+            check(rtNoteSetParams(&r.e->silos_[0], 11, 1, 1, 1, &one) == tzpl_errNone,
+                  "rtNoteSetParams sets the other");
+        }
+    }
+    {
+        gCase = "undescribed note params";
+        Rig r(64, 100);
+        DefDesc dd;
+        check(getDefDesc(r.e, "vtest", dd) && dd.voiced && dd.noteParams.empty(),
+              "a voiced def without the description has none, and nothing is init-only");
+    }
+}
+
 // Instantiation arguments: a def whose port shapes and state are sized by
 // the integers given to newNode (devplans/DYNAMIC_SHAPE_ABI.md).
 void testNodeArgs() {
@@ -1495,6 +1559,7 @@ int main(int argc, char** argv) {
     testEditOrders();
     testVoices();
     testVoiceLimit();
+    testInitNoteParams();
     testNodeArgs();
     testTasks();
     testSilosTapsLimiter();

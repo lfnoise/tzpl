@@ -510,6 +510,17 @@ tzpl_TagList loadTags() {
 }
 
 
+tzpl_NoteParamDefList loadNoteParamDefs() {
+	static const tzpl_NoteParamDef params[] = {
+		{"gate", 0, 1, {0.0, 1.0, 0.0, 0.0, tzpl_cwLinear, tzpl_ckContinuous}, 0},
+		{"pitch", 1, 1, {0.0, 127.0, 60.0, 0.0, (tzpl_ControlWarp)1, tzpl_ckContinuous}, 0},
+		{"vel", 2, 1, {0.0, 127.0, 100.0, 0.0, (tzpl_ControlWarp)1, tzpl_ckContinuous}, 0},
+	};
+	tzpl_NoteParamDefList list = {3, params};
+	return list;
+}
+
+
 
 
 } // namespace tzplv_u_smpLoopTail_0
@@ -1184,6 +1195,17 @@ tzpl_TagList loadTags() {
 }
 
 
+tzpl_NoteParamDefList loadNoteParamDefs() {
+	static const tzpl_NoteParamDef params[] = {
+		{"gate", 0, 1, {0.0, 1.0, 0.0, 0.0, tzpl_cwLinear, tzpl_ckContinuous}, 0},
+		{"pitch", 1, 1, {0.0, 127.0, 60.0, 0.0, (tzpl_ControlWarp)1, tzpl_ckContinuous}, 0},
+		{"vel", 2, 1, {0.0, 127.0, 100.0, 0.0, (tzpl_ControlWarp)1, tzpl_ckContinuous}, 0},
+	};
+	tzpl_NoteParamDefList list = {3, params};
+	return list;
+}
+
+
 
 
 } // namespace tzplv_u_smpLoopTail_g
@@ -1245,6 +1267,8 @@ static tzpl_SampleBankDefList loadSampleBankDefs() { return tzplv_u_smpLoopTail_
 
 static tzpl_TagList loadTags() { return tzplv_u_smpLoopTail_0::loadTags(); }
 
+static tzpl_NoteParamDefList loadNoteParamDefs() { return tzplv_u_smpLoopTail_0::loadNoteParamDefs(); }
+
 static tzpl_SampleBank* swapSampleBank(tzpl_SynthData* p, int64_t bankID, tzpl_SampleBank* newBank) {
 	if (p->funs.process == u_smpLoopTail_variants().defs[0].funs.process) return tzplv_u_smpLoopTail_0::swapSampleBank(p, bankID, newBank);
 	if (p->funs.process == tzplv_u_smpLoopTail_g::load().funs.process) return tzplv_u_smpLoopTail_g::swapSampleBank(p, bankID, newBank);
@@ -1260,4 +1284,5 @@ extern "C" const tzpl_StaticPlugin tzplp_u_smpLoopTail = {
 	swapSampleBank,
 	nullptr,
 	loadArgDefs,
+	loadNoteParamDefs,
 };

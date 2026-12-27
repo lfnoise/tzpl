@@ -292,14 +292,35 @@ Status:
    `PxBuilt` (def, controls, note params, references) and one swap path
    brings it up. Controls of a graph or named source are its inputs with a
    spec that are not init-only (`defInputs`); a reference from a G graph is
-   `p g`, an inlet as wide as the proxy, its port found by name. Not done:
-   patterns into a graph or named source (the engine reports no note
-   params for a def). Found on the way: an inlet took its shape from the
+   `p g`, an inlet as wide as the proxy, its port found by name. Patterns
+   into a graph or named source came with the init-only follow-ups below
+   (a voiced def describes its note parameters). Found on the way: an inlet took its shape from the
    first input it fed, so a control feeding a 2-wide and then a 1-wide node
    was refused; it now takes the narrowest (the one the rest broadcast
    from). Tests: `run_live_test.sh` stages live.graph (`live_graph_check.x`)
    and an NRT null of one session with S sources against G sources
    (`live_graph_nrt.x`, 2.9e-6). Cookbook chapter 13.
+
+Init-only follow-ups (built 2026-12-27), the three left open when
+`initControl` went in:
+
+- OSC `/engine/newNode` and NATS `engine.newNode` take instantiation arguments (integers
+  after the node ID) and initial values (a name, then its numbers), as `newNode(def, id,
+  args, values)` does. Tests: local-dispatch cases in `test_osc` / `test_nats`.
+- The live module gives a proxy's stored values for init-only inputs to `newNode` at every
+  swap; a `set` or map `<-` that changes one while the source plays makes the source anew
+  (`PxSource.again`: the last `PxBuilt`, no rebuild) with a crossfade. Tests:
+  `live_init_check.x`, and `live_init_nrt.x` (the level heard before and after).
+- Per voice: synthdef's `initNoteParam` is a note parameter at reset rate, read in
+  `resetVoice` and latched for the note with what is computed from it. A voiced plugin
+  describes its note parameters through the optional symbol `loadNoteParamDefs` (and the
+  static plugin entry of that name): name, columns, spec, init-only. The engine keeps them
+  (`NodeDefInfo::noteParams`, passed on by a voiced graph def), reports them
+  (`DefDesc::noteParams`, the bridge's `defNoteParams`), and refuses a `noteSetParams` that
+  changes an init-only one (`tzpl_errInitOnlyInput`; `rtNoteSetParams` too). The live module
+  reads them for graph and named sources, so patterns play into those. Tests:
+  `testInitNoteParams` in `test_block_engine`, `init_note_param_check.x` in
+  `run_init_only_test.sh`, and the named-def cases in `live_pattern_check.x`.
 
 Platform ports (iOS audio backend, AudioWorklet backend with one silo and no blocking, wasm
 SIMD / denormal branches, the VM's tail-call requirement) are separate work that milestone 3

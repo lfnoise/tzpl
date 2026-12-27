@@ -734,7 +734,7 @@ fn _setCut(ctx Ctx, n NIdx, c GraphCut) Void {
 
 fn _isInputKind(k NodeKind) Bool = match (k) {
 	inletK(_, _, _):     true;
-	noteParamK(_, _, _): true;
+	noteParamK(_, _, _, _): true;
 	_:                   false;
 };
 

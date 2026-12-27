@@ -173,7 +173,9 @@ void addSynthDef(Engine* e, tzpl_SynthDef const& def, void* dlHandle = nullptr,
                  tzpl_SwapSampleBankFun swapSampleBank = nullptr,
                  // Instantiation arguments ("loadArgDefs"). nullptr: read the
                  // symbol from dlHandle, if there is one.
-                 tzpl_ArgDefList const* argDefs = nullptr);
+                 tzpl_ArgDefList const* argDefs = nullptr,
+                 // Note parameters ("loadNoteParamDefs"), the same way.
+                 tzpl_NoteParamDefList const* noteParams = nullptr);
 
 // Static plugins (tzpl_StaticPlugin in the plugin ABI): defs linked into the
 // host, for platforms with no compiler or no dlopen. setStaticPlugins names
@@ -291,6 +293,18 @@ struct SampleBankDesc {
     i64 bankID = 0;
 };
 
+// One note parameter of a voiced def: columns [firstColumn, firstColumn +
+// numColumns) of its `notes` input (the gate is column 0). An init-only one
+// is fixed for each note: noteOn gives it its value, and a noteSetParams
+// that changes it is refused (tzpl_errInitOnlyInput).
+struct NoteParamDesc {
+    std::string name;
+    int firstColumn = 0;
+    int numColumns = 1;
+    tzpl_ControlSpec spec{};
+    bool initOnly = false;
+};
+
 // One instantiation argument of a def: a dimension, and its default.
 struct ArgDesc {
     std::string name;
@@ -306,6 +320,9 @@ struct DefDesc {
     std::vector<std::string> tags;  // embedded category tags (may be empty)
     bool voiced = false;            // has a "notes" input driven by the voicer
     int maxVoices = 0;
+    // Voiced: its note parameters, gate first (empty when the plugin does
+    // not describe them: "loadNoteParamDefs").
+    std::vector<NoteParamDesc> noteParams;
     // The arguments newNode takes for this def (see newNode). The ports
     // above are those of a node made with every argument at its default.
     std::vector<ArgDesc> args;
@@ -677,7 +694,10 @@ tzpl_SErr clearSched();
 // splits the node at the onset (resetVoice) and writes the voice's row of
 // `notes`: gate (column 0) and parameters (columns 1..), as steps at the
 // bundle's sample. noteSetParams/Range change a sounding note's parameters,
-// optionally ramping over rampTime seconds.
+// optionally ramping over rampTime seconds; parameter index i is column
+// i + 1. A bundle whose noteSetParams changes an init-only note parameter
+// (NoteParamDesc::initOnly) is refused with tzpl_errInitOnlyInput, and
+// rtNoteSetParams returns it without changing anything.
 tzpl_SErr noteOn(i64 nodeID, int noteID, int length, f32 const* paramValues);
 tzpl_SErr noteOff(i64 nodeID, int noteID);
 tzpl_SErr noteSetParams(i64 nodeID, int noteID, int n, tzpl_ParamPair const* params,

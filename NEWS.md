@@ -9,6 +9,23 @@ documentation site as the Changelog page.
 
 ### Added
 
+- Init-only note parameters: `initNoteParam(name, spec, shape)` in a voice
+  body is read once, when the voice starts a note, and is fixed for that
+  note; what the voice computes from it alone runs once per note. noteOn
+  gives its value, and a bundle whose `noteSetParams` changes it on a
+  sounding note is refused (`errInitOnlyInput`). Voiced plugins now
+  describe their note parameters (the optional plugin symbol
+  `loadNoteParamDefs`: names, columns, specs, which are init-only), and
+  `defNoteParams(def)` reports them, for graph defs around a voiced def
+  too.
+- Live proxies: patterns play into a proxy given a voiced def by name (the
+  library's instruments, `u_wtLead` and the others), its note parameters
+  read from the def. An init-only input takes the proxy's stored value when
+  the source node is made, and `set` (or `<-` with a map) that changes one
+  while the source plays crossfades to a new node made with the new value.
+- OSC `/engine/newNode` and NATS `engine.newNode` take instantiation
+  arguments and initial input values after the node ID:
+  `/engine/newNode "echo" 100 "maxDelayTime" 4.0`, `'passN 101 3 2'`.
 - Signal operators that were declared but did not compile now do: `sign`,
   `//`, `clo`, `cto`, `bitCeil`, `bitFloor`, `hasSingleBit`, `lgamma` and
   `tgamma`, and `erf` and `erfc` in vector loops. New for signals: `gcd`,
@@ -132,6 +149,10 @@ documentation site as the Changelog page.
 
 ### Fixed
 
+- A graph def node sized by the graph def's own argument crashed when the
+  inner def was not built for sizes 1, 2 and 3 (the widths of its outputs
+  were found by asking for those sizes); they are now found from the
+  first sizes the def was built for.
 - A graph def inlet that fed inputs of different widths took its shape from
   the first, so a 1-wide control feeding a stereo node and then a mono one
   was refused ("shape 2 does not broadcast to 1"). The inlet now takes the

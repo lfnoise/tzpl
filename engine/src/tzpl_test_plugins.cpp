@@ -350,6 +350,44 @@ void engine::createVoicedTestNode(Engine* e) {
 }
 
 // ===========================================================================
+// vtestInit -- a voiced probe that describes its note parameters
+// ===========================================================================
+
+static void VTestInit_process(tzpl_SynthData* synth, int32_t off, int32_t n) {
+    for (int v = 0; v < 4; ++v) {
+        f32 const* gate = inChan<f32>(synth, 0, v * 3) + off;
+        f32 const* val = inChan<f32>(synth, 0, v * 3 + 1) + off;
+        f32 const* lvl = inChan<f32>(synth, 0, v * 3 + 2) + off;
+        f32* out = outChan<f32>(synth, 0, v) + off;
+        for (int i = 0; i < n; ++i) out[i] = gate[i] * (val[i] + lvl[i]);
+    }
+}
+
+void engine::createVoicedInitTestNode(Engine* e) {
+    NodeDefInfo info{};
+    info.name = "vtestInit";
+    info.num_ins = 1;
+    info.num_outs = 1;
+    info.ins = portArray({PortInfo{"notes", {tzpl::shapeMatrix(4, 3), tzpl_kF32, tzpl_audioRate}}});
+    info.outs = portArray({PortInfo{"out", f32Type(4)}});
+    info.voiced = 1;
+    info.maxVoices = 4;
+    info.funs.alloc = allocT<VTest>;
+    info.funs.free = freeT<VTest>;
+    info.funs.init = initNone;
+    info.funs.process = VTestInit_process;
+    info.funs.resetVoice = VTest_resetVoice;
+    static tzpl_NoteParamDef params[3] = {
+        {"gate", 0, 1, {0., 1., 0., 0., tzpl_cwLinear, tzpl_ckContinuous}, 0},
+        {"value", 1, 1, {0., 100., 0., 0., tzpl_cwLinear, tzpl_ckContinuous}, 1},
+        {"level", 2, 1, {0., 1., 0.5, 0., tzpl_cwLinear, tzpl_ckContinuous}, 0},
+    };
+    info.num_noteParams = 3;
+    info.noteParams = params;
+    addNodeDef(e, info);
+}
+
+// ===========================================================================
 // vtestN -- vtest with its voice count as an instantiation argument
 // ===========================================================================
 

@@ -522,6 +522,17 @@ tzpl_TagList loadTags() {
 }
 
 
+tzpl_NoteParamDefList loadNoteParamDefs() {
+	static const tzpl_NoteParamDef params[] = {
+		{"gate", 0, 1, {0.0, 1.0, 0.0, 0.0, tzpl_cwLinear, tzpl_ckContinuous}, 0},
+		{"freq", 1, 1, {20.0, 12000.0, 440.0, 0.0, (tzpl_ControlWarp)2, tzpl_ckContinuous}, 0},
+		{"amp", 2, 1, {0.0, 1.0, 0.5, 0.0, (tzpl_ControlWarp)1, tzpl_ckContinuous}, 0},
+	};
+	tzpl_NoteParamDefList list = {3, params};
+	return list;
+}
+
+
 
 
 } // namespace tzplv_u_resonBank_0
@@ -1251,6 +1262,17 @@ tzpl_TagList loadTags() {
 }
 
 
+tzpl_NoteParamDefList loadNoteParamDefs() {
+	static const tzpl_NoteParamDef params[] = {
+		{"gate", 0, 1, {0.0, 1.0, 0.0, 0.0, tzpl_cwLinear, tzpl_ckContinuous}, 0},
+		{"freq", 1, 1, {20.0, 12000.0, 440.0, 0.0, (tzpl_ControlWarp)2, tzpl_ckContinuous}, 0},
+		{"amp", 2, 1, {0.0, 1.0, 0.5, 0.0, (tzpl_ControlWarp)1, tzpl_ckContinuous}, 0},
+	};
+	tzpl_NoteParamDefList list = {3, params};
+	return list;
+}
+
+
 
 
 } // namespace tzplv_u_resonBank_g
@@ -1310,6 +1332,8 @@ static tzpl_ArgDefList loadArgDefs() {
 
 static tzpl_TagList loadTags() { return tzplv_u_resonBank_0::loadTags(); }
 
+static tzpl_NoteParamDefList loadNoteParamDefs() { return tzplv_u_resonBank_0::loadNoteParamDefs(); }
+
 extern "C" const tzpl_StaticPlugin tzplp_u_resonBank = {
 	TZPL_PLUGIN_ABI_VERSION,
 	load,
@@ -1319,4 +1343,5 @@ extern "C" const tzpl_StaticPlugin tzplp_u_resonBank = {
 	nullptr,
 	nullptr,
 	loadArgDefs,
+	loadNoteParamDefs,
 };

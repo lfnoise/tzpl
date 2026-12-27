@@ -92,6 +92,21 @@ struct NodeDefInfo
     // (num_args == 0: the def takes none). The ports above are then the
     // def's ports at its default arguments.
     tzpl_ArgDefList argDefs = {0, nullptr, nullptr, nullptr};
+    // From the optional plugin symbol "loadNoteParamDefs" (voiced defs):
+    // what each column of `notes` is, gate first. 0: not described.
+    int num_noteParams = 0;
+    tzpl_NoteParamDef const* noteParams = nullptr;
+
+    // Is column `col` of `notes` (the gate is 0) init-only, fixed for
+    // each note?
+    bool noteColumnInitOnly(int col) const {
+        for (int i = 0; i < num_noteParams; ++i) {
+            tzpl_NoteParamDef const& p = noteParams[i];
+            if (p.initOnly && col >= p.firstColumn && col < p.firstColumn + p.numColumns)
+                return true;
+        }
+        return false;
+    }
 };
 
 #if DEBUG_NODES

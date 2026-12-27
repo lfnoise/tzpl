@@ -963,6 +963,42 @@ static void ffi_defPortDataArgs(ts::VM& vm, u16 dst, u16, u16 argBase) {
     vm.reg(dst).o = defPortDataArray(vm, ok ? &d : nullptr, outs);
 }
 
+// fn defNoteParamNames(name String) [String]
+// fn defNoteParamData(name String) [Float]
+// A voiced def's note parameters (gate first; none when its plugin does not
+// describe them): kNoteParamFields numbers each -- first column, columns,
+// spec lo / hi / init, warp, initOnly. audio_engine.x (defNoteParams) turns
+// these into NoteParamPort structs.
+static constexpr int kNoteParamFields = 7;
+static void ffi_defNoteParamNames(ts::VM& vm, u16 dst, u16, u16 argBase) {
+    engine::Engine* eng = getEngine(vm);
+    engine::DefDesc d;
+    auto* arr = new ts::ObjArray(vm.arrayType(vm.stringType()));
+    if (eng && engine::getDefDesc(eng, regString(vm, argBase), d)) {
+        for (auto const& np : d.noteParams) arr->push(new ts::StringObj(np.name));
+    }
+    vm.reg(dst).o = arr;
+}
+
+static void ffi_defNoteParamData(ts::VM& vm, u16 dst, u16, u16 argBase) {
+    engine::Engine* eng = getEngine(vm);
+    engine::DefDesc d;
+    auto* arr = new ts::PodArray<f64>(vm.arrayType(vm.floatType()));
+    if (eng && engine::getDefDesc(eng, regString(vm, argBase), d)) {
+        arr->v.reserve(d.noteParams.size() * kNoteParamFields);
+        for (auto const& np : d.noteParams) {
+            arr->v.push_back(np.firstColumn);
+            arr->v.push_back(np.numColumns);
+            arr->v.push_back(np.spec.lo);
+            arr->v.push_back(np.spec.hi);
+            arr->v.push_back(np.spec.init);
+            arr->v.push_back((int)np.spec.warp);
+            arr->v.push_back(np.initOnly ? 1. : 0.);
+        }
+    }
+    vm.reg(dst).o = arr;
+}
+
 // fn defArgNames(name String) [String]
 // fn defArgDefaults(name String) [Int]
 // The instantiation arguments newNode takes for the def, and their defaults.
@@ -2372,6 +2408,8 @@ void registerAudioEngineFFI(ts::Compiler& compiler) {
     reg("defPortData",      FloatArray, {String, Bool},     ffi_defPortData);
     reg("defPortData",      FloatArray, {String, Bool, IntArray}, ffi_defPortDataArgs);
     reg("defArgNames",      StringArray, {String},          ffi_defArgNames);
+    reg("defNoteParamNames", StringArray, {String},         ffi_defNoteParamNames);
+    reg("defNoteParamData", FloatArray, {String},           ffi_defNoteParamData);
     reg("defArgDefaults",   IntArray, {String},             ffi_defArgDefaults);
 
     // Graph defs (subgraph nodes); graphdef.x is the front end.

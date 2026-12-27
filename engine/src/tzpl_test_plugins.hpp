@@ -67,6 +67,12 @@ void createVoicedTestNode(Engine* e);
 struct VTestReset { i64 sample; int voice; };
 extern std::vector<VTestReset> vtestResets;
 
+// vtestInit: a voiced probe that describes its note parameters (as
+// "loadNoteParamDefs" does). notes {4, 3}: gate, value (init-only: fixed
+// for each note), level (spec init 0.5); out {4} f32 = gate * (value +
+// level).
+void createVoicedInitTestNode(Engine* e);
+
 // vtestN: vtest whose voice count is an instantiation argument, `voices`
 // (default 4, at most 1000): notes {voices, 2}, out {voices}.
 void createVoicedArgsTestNode(Engine* e);

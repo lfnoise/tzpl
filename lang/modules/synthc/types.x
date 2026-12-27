@@ -300,7 +300,7 @@ fn calcShapeOf(ctx Ctx, n NIdx) Shape {
 		sampleRate:          scalarShape();
 		sampleDur:           scalarShape();
 		sharedInK(_, _):     scalarShape();
-		noteParamK(_, _, _): ctx.shape[n];      -- fixed at import
+		noteParamK(_, _, _, _): ctx.shape[n];      -- fixed at import
 		inletK(_, _, _):     ctx.shape[n];
 		outletK(_, _):       ctx.shape[ins[0]];
 		unopK(_):            ctx.shape[ins[0]];

@@ -565,6 +565,8 @@ tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& d, std::string* errMsg) {
         info.voiced = 1;
         info.maxVoices = vd->info_.maxVoices;
         info.noteDefaults = vd->info_.noteDefaults;
+        info.num_noteParams = vd->info_.num_noteParams;
+        info.noteParams = vd->info_.noteParams;
         info.funs.resetVoice = Subgraph_resetVoice;
     }
 

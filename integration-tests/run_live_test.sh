@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# The live proxy system (lang/modules/live*): six stages.
+# The live proxy system (lang/modules/live*): eight stages.
 #   1. live.plan  -- pure planning layer (scans, op ordering, quant math)
 #   2. live.proxy -- functional choreography, engine stopped (bundles inline)
 #   3. live.graph -- graph def sources (`p <- fn() G`, `p <- "name"`), the same way
-#   4. live.pattern -- pattern proxies (auto-derived Voice, player lifecycle)
-#   5. NRT render -- a full session rendered offline; output must be audible
-#   6. NRT null -- one session with synthdef sources and with graph def
+#   4. live.init  -- init-only inputs: values given at newNode, a changed
+#      value makes the source anew
+#   5. live.pattern -- pattern proxies (auto-derived Voice, player lifecycle)
+#   6. NRT render -- a full session rendered offline; output must be audible
+#   7. NRT null -- one session with synthdef sources and with graph def
 #      sources; the two renders must agree
+#   8. NRT init level -- an init-only value is heard, before and after a set
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${TZPL_BUILD_DIR:-$ROOT/build}/app/tzpl_app"
@@ -29,6 +32,7 @@ run_stage() {  # <label> <script> <pass-marker>
 run_stage "live.plan"    live_plan_check.x    "LIVE PLAN ALL PASS"
 run_stage "live.proxy"   live_proxy_check.x   "LIVE PROXY ALL PASS"
 run_stage "live.graph"   live_graph_check.x   "LIVE GRAPH ALL PASS"
+run_stage "live.init"    live_init_check.x    "LIVE INIT ALL PASS"
 run_stage "live.pattern" live_pattern_check.x "LIVE PATTERN ALL PASS"
 
 "$APP" --nogui --nrt /tmp/live_nrt.wav --duration 10 "${MODS[@]}" \
@@ -64,6 +68,33 @@ sys.exit(0 if ok else 1)
 PY
 else
     echo "SKIP: live graph NRT null (no python3)"
+fi
+
+# An init-only value is heard (scripts/live_init_nrt.x): the source outputs
+# its init-only level, 0.25 when defined and 0.5 after a set while it runs.
+"$APP" --nogui --nrt /tmp/live_init.wav --duration 2 "${MODS[@]}" \
+    "$SCRIPTS/live_init_nrt.x" >/dev/null 2>&1
+if command -v python3 >/dev/null; then
+    python3 - /tmp/live_init.wav <<'PY' || { echo "FAIL: live init NRT level"; exit 1; }
+import struct, sys
+d = open(sys.argv[1], 'rb').read()
+i, ch, sr, a = 12, 1, 48000, ()
+while i < len(d):
+    cid, sz = d[i:i+4], struct.unpack('<I', d[i+4:i+8])[0]
+    if cid == b'fmt ':
+        ch, sr = struct.unpack('<HI', d[i+10:i+16])
+    if cid == b'data':
+        a = struct.unpack('<%df' % (sz // 4), d[i+8:i+8+sz//4*4])
+    i += 8 + sz + (sz & 1)
+def at(t): return a[int(t * sr) * ch] if int(t * sr) * ch < len(a) else -1.0
+before, after = at(0.6), at(1.6)
+print("live init NRT: level %.4f before the set, %.4f after" % (before, after))
+ok = abs(before - 0.25) < 1e-4 and abs(after - 0.5) < 1e-4
+print("PASS live init NRT level" if ok else "FAIL live init NRT level")
+sys.exit(0 if ok else 1)
+PY
+else
+    echo "SKIP: live init NRT level (no python3)"
 fi
 
 # Click regression: render a minimal redefine + stop and assert the

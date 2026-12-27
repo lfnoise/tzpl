@@ -992,6 +992,8 @@ n stop;</code></pre>
                     <td>Integer choice 0 .. numChoices-1 in unit steps. UIs render a number box. Pairs naturally with <code>switch</code> (<a href="#controlflow">&sect;11</a>).</td></tr>
                 <tr><td><code>noteParam(name, spec, shape = 1)</code></td><td>&mdash;</td>
                     <td>Per-note parameter inside a voicer body: as many columns of the synth's <code>notes</code> input as <code>shape</code> has channels, read as that shape, not an input of its own (<a href="#voicer">&sect;12</a>).</td></tr>
+                <tr><td><code>initNoteParam(name, spec, shape = 1)</code></td><td>&mdash;</td>
+                    <td>Init-only note parameter: read once, when a voice starts a note, and fixed for that note (<a href="#voicer">&sect;12</a>).</td></tr>
                 <tr><td><code>gate()</code></td><td>&mdash;</td>
                     <td>The per-note gate: column 0 of <code>notes</code>, set by the engine &mdash; 1 while the note is held, 0 after note-off.</td></tr>
             </table>
@@ -1486,6 +1488,16 @@ loadSampleBank(<span class="hl-num">100</span>, <span class="hl-num">0</span>, [
                 declared with a shape of more than one channel takes a column per channel). When a note starts,
                 the engine writes the note's parameter values into its voice's row; parameters the note
                 does not give take their spec's <code>init</code>.</li>
+                <li><strong><code>initNoteParam(name, spec)</code></strong> declares a note parameter
+                that is fixed for each note, as <code>initControl</code> is fixed for each node. The
+                voice reads it once, when it starts a note, and what the voice computes from it alone
+                (with constants and controls) is computed then, once per note, not again while the
+                note sounds: an initial phase, a sample start, a per-note choice of waveform. Its value
+                comes with the note-on; a bundle whose <code>noteSetParams</code> changes it on a
+                sounding note is refused with <code>errInitOnlyInput</code>. Unlike
+                <code>initControl</code> it cannot size anything, since a voice's memory is allocated
+                when the node is made, before any note. <code>defNoteParams(def)</code> lists a voiced
+                def's note parameters and marks these <code>initOnly</code>.</li>
                 <li><strong><code>gate()</code></strong> reads the per-note gate (column 0 of
                 <code>notes</code>, written by the engine): 1 while the
                 note is held, 0 after note-off. Drive an <code>asr</code>/<code>adsr</code> release from
