@@ -401,6 +401,22 @@ fn _buildRules() [Rule] {
 		rule(round(trunc(x)), trunc(x)),
 		rule(trunc(trunc(x)), trunc(x)),
 
+		-- an integer-valued shift inside a remainder cancels:
+		-- (x - n) - g(x - n) == x - g(x) for an integer n and g one of
+		-- floor, ceil, round (exact for floor and ceil; with round, which
+		-- rounds halves away from zero, not at exact halves)
+		rule((x - floor(x)) - floor(x - floor(x)), x - floor(x)),
+		rule((x - ceil(x)) - floor(x - ceil(x)), x - floor(x)),
+		rule((x - round(x)) - floor(x - round(x)), x - floor(x)),
+
+		rule((x - floor(x)) - ceil(x - floor(x)), x - ceil(x)),
+		rule((x - ceil(x)) - ceil(x - ceil(x)), x - ceil(x)),
+		rule((x - round(x)) - ceil(x - round(x)), x - ceil(x)),
+
+		rule((x - floor(x)) - round(x - floor(x)), x - round(x)),
+		rule((x - ceil(x)) - round(x - ceil(x)), x - round(x)),
+		rule((x - round(x)) - round(x - round(x)), x - round(x)),
+
 		rule(max(max(x, y), y), max(x, y)),
 		rule(max(max(x, y), x), max(x, y)),
 		rule(min(min(x, y), y), min(x, y)),

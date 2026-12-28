@@ -199,10 +199,9 @@ void u_fsinxosc_v0_process(u_fsinxosc_v0* p, i32 off, i32 n) {
 
 		// LOOP  4 [0 3] Audio 1
 		f32 v13 = (f32(v2) + in1[0]); // 8 FanOut
-		f32 v15 = (v13 - std::floor(v13)); // 9 FanOut
-		f32 v17 = (v15 - std::round(v15)); // 10 FanOut
-		f32 v25 = (v17 * (8.0f - std::abs((16.0f * v17)))); // 11 FanOut
-		out0[0] = (v25 + ((0.224f * v25) * (-1.0f + std::abs(v25)))); // 12 Sink outlet
+		f32 v19 = (v13 - std::round(v13)); // 9 FanOut
+		f32 v27 = (v19 * (8.0f - std::abs((16.0f * v19)))); // 10 FanOut
+		out0[0] = (v27 + ((0.224f * v27) * (-1.0f + std::abs(v27)))); // 11 Sink outlet
 
 	}
 	}
@@ -401,10 +400,9 @@ void u_fsinxosc_v1_process(u_fsinxosc_v1* p, i32 off, i32 n) {
 			f64 v7 = (v2 + bv6[i]); // 5 FanOut
 			l_d0[i] = (v7 - std::floor(v7)); // 6
 			f32 v13 = (f32(v2) + r_in1[i][bi]); // 8 FanOut
-			f32 v15 = (v13 - std::floor(v13)); // 9 FanOut
-			f32 v17 = (v15 - std::round(v15)); // 10 FanOut
-			f32 v25 = (v17 * (8.0f - std::abs((16.0f * v17)))); // 11 FanOut
-			r_out0[i][bi] = (v25 + ((0.224f * v25) * (-1.0f + std::abs(v25)))); // 12 Sink outlet
+			f32 v19 = (v13 - std::round(v13)); // 9 FanOut
+			f32 v27 = (v19 * (8.0f - std::abs((16.0f * v19)))); // 10 FanOut
+			r_out0[i][bi] = (v27 + ((0.224f * v27) * (-1.0f + std::abs(v27)))); // 11 Sink outlet
 		}
 
 	}
@@ -635,10 +633,9 @@ void u_fsinxosc_g_process(u_fsinxosc_g* p, i32 off, i32 n) {
 			f64x4 v7 = (v2 + *(f64x4*)(&bv6[i])); // 5 FanOut
 			*(f64x4*)(&p->d0[i]) = (v7 - floor(v7)); // 6 DelayWrite
 			f32x4 v13 = (convert<f32>(v2) + *(f32x4*)(&in1[i])); // 8 FanOut
-			f32x4 v15 = (v13 - floor(v13)); // 9 FanOut
-			f32x4 v17 = (v15 - round(v15)); // 10 FanOut
-			f32x4 v25 = (v17 * ((f32x4)(8.0f) - abs(((f32x4)(16.0f) * v17)))); // 11 FanOut
-			*(f32x4*)&out0[i] = (v25 + (((f32x4)(0.224f) * v25) * ((f32x4)(-1.0f) + abs(v25)))); // 12 Sink outlet
+			f32x4 v19 = (v13 - round(v13)); // 9 FanOut
+			f32x4 v27 = (v19 * ((f32x4)(8.0f) - abs(((f32x4)(16.0f) * v19)))); // 10 FanOut
+			*(f32x4*)&out0[i] = (v27 + (((f32x4)(0.224f) * v27) * ((f32x4)(-1.0f) + abs(v27)))); // 11 Sink outlet
 		}
 
 	}
