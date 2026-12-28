@@ -530,7 +530,10 @@ extern \"C\" const int tzpl_numStaticPlugins = ${_count};
     endif()
     message(STATUS "Static plugins: ${_count} def(s) (ugen library: ${TZPL_BUILD_UGENLIB}; dir: '${TZPL_STATIC_PLUGINS_DIR}')")
 
-    target_link_libraries(tzpl_app PRIVATE tzpl_static_plugins)
+    # Either app may be left out (a JUCE-only build has no tzpl_app).
+    if(TARGET tzpl_app)
+        target_link_libraries(tzpl_app PRIVATE tzpl_static_plugins)
+    endif()
     if(TARGET tzpl_app_juce)
         target_link_libraries(tzpl_app_juce PRIVATE tzpl_static_plugins)
     endif()
