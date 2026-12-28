@@ -102,10 +102,11 @@ fi
 # Pattern players start and switch on the quant grid
 # (scripts/live_pattern_quant_nrt.x): each sequence is a level, A 0.1 from
 # beat 3, B 0.3 from beat 5 (A released there), C 0.2 from beat 8 (the
-# silo's quant). 120 bpm at 48 kHz is 24000 samples a beat; 64-sample
-# buffers, so an onset on a beat is exact.
+# silo's quant). 120 bpm at 48 kHz is 24000 samples a beat; clock handlers
+# fire before the block that holds their beat, so an onset on a beat is
+# exact at the default buffer size.
 "$APP" --nogui --nrt /tmp/live_pattern_quant.wav --duration 5.5 --sample-rate 48000 \
-    --buffer-frames 64 "${MODS[@]}" "$SCRIPTS/live_pattern_quant_nrt.x" >/dev/null 2>&1
+    "${MODS[@]}" "$SCRIPTS/live_pattern_quant_nrt.x" >/dev/null 2>&1
 if command -v python3 >/dev/null; then
     python3 - /tmp/live_pattern_quant.wav <<'PY' || { echo "FAIL: live pattern quant NRT"; exit 1; }
 import struct, sys
