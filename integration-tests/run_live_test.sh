@@ -10,6 +10,8 @@
 #   7. NRT null -- one session with synthdef sources and with graph def
 #      sources; the two renders must agree
 #   8. NRT init level -- an init-only value is heard, before and after a set
+#   9. NRT pattern quant -- a pattern player starts and switches on the
+#      quant grid, and releases the old sequence there
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${TZPL_BUILD_DIR:-$ROOT/build}/app/tzpl_app"
@@ -95,6 +97,48 @@ sys.exit(0 if ok else 1)
 PY
 else
     echo "SKIP: live init NRT level (no python3)"
+fi
+
+# Pattern players start and switch on the quant grid
+# (scripts/live_pattern_quant_nrt.x): each sequence is a level, A 0.1 from
+# beat 3, B 0.3 from beat 5 (A released there), C 0.2 from beat 8 (the
+# silo's quant). 120 bpm at 48 kHz is 24000 samples a beat; 64-sample
+# buffers, so an onset on a beat is exact.
+"$APP" --nogui --nrt /tmp/live_pattern_quant.wav --duration 5.5 --sample-rate 48000 \
+    --buffer-frames 64 "${MODS[@]}" "$SCRIPTS/live_pattern_quant_nrt.x" >/dev/null 2>&1
+if command -v python3 >/dev/null; then
+    python3 - /tmp/live_pattern_quant.wav <<'PY' || { echo "FAIL: live pattern quant NRT"; exit 1; }
+import struct, sys
+d = open(sys.argv[1], 'rb').read()
+i, ch, sr, a = 12, 1, 48000, ()
+while i < len(d):
+    cid, sz = d[i:i+4], struct.unpack('<I', d[i+4:i+8])[0]
+    if cid == b'fmt ':
+        ch, sr = struct.unpack('<HI', d[i+10:i+16])
+    if cid == b'data':
+        a = struct.unpack('<%df' % (sz // 4), d[i+8:i+8+sz//4*4])
+    i += 8 + sz + (sz & 1)
+x = [round(v, 4) for v in a[::ch]]
+beat = sr // 2
+def first(level, frm=0):
+    return next((j for j in range(frm, len(x)) if x[j] == level), -1)
+fails = []
+def check(ok, what):
+    print(("PASS " if ok else "FAIL ") + what)
+    if not ok: fails.append(what)
+check(len(x) >= 10 * beat, "render is 10 beats long (%d samples)" % len(x))
+check(set(x) <= {0.0, 0.1, 0.2, 0.3}, "only the three levels and silence: %s" % sorted(set(x)))
+check(next((j for j, v in enumerate(x) if v != 0.0), -1) == 3 * beat,
+      "play with quant 1 at beat 2.3 starts on beat 3")
+check(all(v == 0.1 for v in x[3 * beat:5 * beat]), "A sounds from beat 3 up to the switch")
+check(first(0.3) == 5 * beat, "replace with quant 1 at beat 4.3 switches on beat 5")
+check(first(0.1, 5 * beat) == -1, "A is released on beat 5")
+check(first(0.2) == 8 * beat, "replace with no quant takes the silo's quant(2): beat 8")
+check(first(0.3, 8 * beat) == -1, "B stops at beat 8")
+sys.exit(1 if fails else 0)
+PY
+else
+    echo "SKIP: live pattern quant NRT (no python3)"
 fi
 
 # Click regression: render a minimal redefine + stop and assert the

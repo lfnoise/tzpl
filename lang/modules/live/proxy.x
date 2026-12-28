@@ -176,11 +176,16 @@ fn fadeCurve(c FadeCurve, silo Int = 0) Void {
 }
 
 -- Land redefines (and play/stop) on a beat boundary of the silo's clock;
--- 0 turns quantization off.
+-- 0 turns quantization off. Pattern players start and switch on this grid
+-- too, unless given their own quant.
 fn quant(beats Float, silo Int = 0) Void {
     let r = _siloDefaults(silo);
     r <- SiloDefaults { ...(*r), quant: beats max(0.0) };
 }
+
+-- The silo's quant() setting, in beats (0: off). Pattern players
+-- (live.pattern) take it when play or replace is given no quant.
+fn getQuant(silo Int = 0) Float = (*_siloDefaults(silo)).quant;
 
 fn quantClock(clock Int, silo Int = 0) Void {
     let r = _siloDefaults(silo);

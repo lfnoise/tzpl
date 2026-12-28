@@ -9,6 +9,13 @@ documentation site as the Changelog page.
 
 ### Added
 
+- live pattern players are quantized: `play(proxy, events, ..., quant)`
+  starts, and `pl replace(events, quant)` switches, on the next beat of a
+  `quant`-beat grid, where the old sequence's notes are released. Left
+  out, `quant` is the silo's `quant()` setting. Before, `replace` took
+  effect when the old sequence's next note was due and started its first
+  note late, off the grid (#22).
+
 - Init-only note parameters: `initNoteParam(name, spec, shape)` in a voice
   body is read once, when the voice starts a note, and is fixed for that
   note; what the voice computes from it alone runs once per note. noteOn

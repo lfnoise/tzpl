@@ -1852,7 +1852,16 @@ keys play;
     wpicks([<span class="num">0</span>, <span class="num">2</span>, <span class="num">4</span>, <span class="num">7</span>], [<span class="num">3.0</span>, <span class="num">2.0</span>, <span class="num">2.0</span>, <span class="num">1.0</span>]) degree,
     List(<span class="num">0.25</span>) cyc) takeDur(<span class="num">16.0</span>));</code></pre>
 <p><code>pl replace(events)</code> swaps the sequence, <code>pl enqueue(events)</code>
-appends one, <code>pl stop</code> releases everything it holds.</p>
+appends one, <code>pl stop</code> releases everything it holds. To change what
+is playing, call <code>replace</code> on the handle: running the
+<code>let pl = play(...)</code> cell again starts a second player beside the first.</p>
+<p>Both <code>play</code> and <code>replace</code> take a <code>quant</code> in beats:
+the sequence starts, or the switch happens, on the next beat of that grid, and
+the old sequence plays up to it and is released there. <code>pl replace(events,
+4.0)</code> swaps on the next 4-beat bar. Left out, <code>quant</code> is the
+silo's <code>quant()</code> setting (12.5); <code>0.0</code> is now. The grid is
+the one <code>music.play</code> uses, so live patterns and <code>music.play</code>
+patterns line up.</p>
 <pre><code><span class="cmt">-- stop cell:</span>
 pl stop;
 keys stop;</code></pre>
@@ -1861,7 +1870,8 @@ keys stop;</code></pre>
 <p><code>silence(p)</code> fades a proxy's sound out but keeps the proxy (and its
 stored parameters) ready for the next definition. <code>free(p)</code> fades out
 and releases everything the proxy owns. <code>quant(4.0)</code> makes every
-redefinition land on the next 4-beat boundary of the silo's clock;
+redefinition land on the next 4-beat boundary of the silo's clock, and pattern
+players start and switch on that grid unless given their own <code>quant</code>;
 <code>quant(0.0)</code> turns that off. <code>dump() println</code> lists the
 live proxies. If handles were lost to a re-run creation cell, the escape hatches
 are <code>clearAll()</code> &mdash; free every proxy now &mdash; and
