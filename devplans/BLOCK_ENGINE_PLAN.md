@@ -1202,8 +1202,13 @@ What landed (2026-10-25):
 - **Non-power-of-two channel counts:**
   - `_indexWrapShape` wraps with a mask (power of two), `%`, or a static `bmap` table
     for shaped broadcasts.
-  - SIMD and flat voice mode need power-of-two channel counts; other loops run scalar,
-    or AoS for voices.
+  - A plain loop over 3 or more channels runs as vectors of 4 at any count: a multiple
+    of 4 directly, any other with its last vector padded (`_padChans`: per-channel
+    arrays, port rows and port pointer tables hold whole vectors; padding lanes read
+    zeros and write a scratch block, and draw no random numbers). Added with the
+    dynamic-dimensions work (`DYNAMIC_DIMS_DESIGN.md`, step 0).
+  - Flat voice mode still needs power-of-two counts (its index is split by a shift and
+    a mask); other voice loops run AoS.
 - **Voicers:**
   - `noteParam` reads its column of the `notes` input.
   - `resetVoice(p, vi, off)` gathers the inputs at `off`, zeroes the voice state,

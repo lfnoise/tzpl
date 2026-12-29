@@ -170,8 +170,8 @@ void Silo::processTaps(int lo, int hi) {
     }
 }
 
-void Silo::runNodes(int lo, int hi) {
-    for (Node* node = rt_sortedNodeList_; node; ) {
+void Silo::runList(Node* head, int lo, int hi) {
+    for (Node* node = head; node; ) {
         if (node->sccLen_ > 0) {
             int len = node->sccLen_;
             runCycle(node, len, lo, hi);

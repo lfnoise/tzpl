@@ -228,6 +228,11 @@ inline f32x4 log10(f32x4 x)      { return Sleef_log10f4_u10(x); }
 inline f32x4 log1p(f32x4 x)      { return Sleef_log1pf4_u10(x); }
 inline f32x4 expm1(f32x4 x)      { return Sleef_expm1f4_u10(x); }
 inline f32x4 fmod(f32x4 x, f32x4 y) { return Sleef_fmodf4(x, y); }
+inline f32x4 erf(f32x4 x)        { return Sleef_erff4_u10(x); }
+inline f32x4 erfc(f32x4 x)       { return Sleef_erfcf4_u15(x); }
+inline f32x4 tgamma(f32x4 x)     { return Sleef_tgammaf4_u10(x); }
+inline f32x4 lgamma(f32x4 x)     { return Sleef_lgammaf4_u10(x); }
+inline f32x4 sign(f32x4 x) { return __builtin_convertvector((x < 0) - (x > 0), f32x4); }
 // Apple's simd namespace provides vector sinpi/cospi/tanpi natively; Sleef
 // has u05 sinpi/cospi kernels but no tanpi, so tanpi is their quotient.
 inline f32x4 sinpi(f32x4 x)      { return Sleef_sinpif4_u05(x); }
@@ -287,11 +292,16 @@ TZPL_D4_VIA_D2_1(log10,  Sleef_log10d2_u10)
 TZPL_D4_VIA_D2_1(log1p,  Sleef_log1pd2_u10)
 TZPL_D4_VIA_D2_1(expm1,  Sleef_expm1d2_u10)
 TZPL_D4_VIA_D2_2(fmod,   Sleef_fmodd2)
+TZPL_D4_VIA_D2_1(erf,    Sleef_erfd2_u10)
+TZPL_D4_VIA_D2_1(erfc,   Sleef_erfcd2_u15)
+TZPL_D4_VIA_D2_1(tgamma, Sleef_tgammad2_u10)
+TZPL_D4_VIA_D2_1(lgamma, Sleef_lgammad2_u10)
 TZPL_D4_VIA_D2_1(sinpi,  Sleef_sinpid2_u05)
 TZPL_D4_VIA_D2_1(cospi,  Sleef_cospid2_u05)
 #undef TZPL_D4_VIA_D2_1
 #undef TZPL_D4_VIA_D2_2
 inline f64x4 tanpi(f64x4 x)      { return sinpi(x) / cospi(x); }
+inline f64x4 sign(f64x4 x) { return __builtin_convertvector((x < 0) - (x > 0), f64x4); }
 inline f64x4 ceil(f64x4 x)       { return f64x4{std::ceil(x.s0), std::ceil(x.s1), std::ceil(x.s2), std::ceil(x.s3)}; }
 inline f64x4 round(f64x4 x)      { return f64x4{std::round(x.s0), std::round(x.s1), std::round(x.s2), std::round(x.s3)}; }
 inline f64x4 trunc(f64x4 x)      { return f64x4{std::trunc(x.s0), std::trunc(x.s1), std::trunc(x.s2), std::trunc(x.s3)}; }
@@ -329,6 +339,11 @@ inline f32x2 log1p(f32x2 x)      { return f32x2{std::log1p(x.s0), std::log1p(x.s
 inline f32x2 exp10(f32x2 x)      { return f32x2{std::pow(10.f, x.s0), std::pow(10.f, x.s1)}; }
 inline f32x2 expm1(f32x2 x)      { return f32x2{std::expm1(x.s0), std::expm1(x.s1)}; }
 inline f32x2 fmod(f32x2 x, f32x2 y) { return f32x2{std::fmod(x.s0, y.s0), std::fmod(x.s1, y.s1)}; }
+inline f32x2 erf(f32x2 x) { return f32x2{std::erf(x.s0), std::erf(x.s1)}; }
+inline f32x2 erfc(f32x2 x) { return f32x2{std::erfc(x.s0), std::erfc(x.s1)}; }
+inline f32x2 tgamma(f32x2 x) { return f32x2{std::tgamma(x.s0), std::tgamma(x.s1)}; }
+inline f32x2 lgamma(f32x2 x) { return f32x2{std::lgamma(x.s0), std::lgamma(x.s1)}; }
+inline f32x2 sign(f32x2 x) { return __builtin_convertvector((x < 0) - (x > 0), f32x2); }
 inline f32x2 sinpi(f32x2 x)      { return f32x2{std::sin(x.s0 * (float)M_PI), std::sin(x.s1 * (float)M_PI)}; }
 inline f32x2 cospi(f32x2 x)      { return f32x2{std::cos(x.s0 * (float)M_PI), std::cos(x.s1 * (float)M_PI)}; }
 inline f32x2 tanpi(f32x2 x)      { return f32x2{std::tan(x.s0 * (float)M_PI), std::tan(x.s1 * (float)M_PI)}; }
@@ -368,6 +383,11 @@ inline f64x2 log1p(f64x2 x)      { return f64x2{std::log1p(x.s0), std::log1p(x.s
 inline f64x2 exp10(f64x2 x)      { return f64x2{std::pow(10., x.s0), std::pow(10., x.s1)}; }
 inline f64x2 expm1(f64x2 x)      { return f64x2{std::expm1(x.s0), std::expm1(x.s1)}; }
 inline f64x2 fmod(f64x2 x, f64x2 y) { return f64x2{std::fmod(x.s0, y.s0), std::fmod(x.s1, y.s1)}; }
+inline f64x2 erf(f64x2 x) { return f64x2{std::erf(x.s0), std::erf(x.s1)}; }
+inline f64x2 erfc(f64x2 x) { return f64x2{std::erfc(x.s0), std::erfc(x.s1)}; }
+inline f64x2 tgamma(f64x2 x) { return f64x2{std::tgamma(x.s0), std::tgamma(x.s1)}; }
+inline f64x2 lgamma(f64x2 x) { return f64x2{std::lgamma(x.s0), std::lgamma(x.s1)}; }
+inline f64x2 sign(f64x2 x) { return __builtin_convertvector((x < 0) - (x > 0), f64x2); }
 inline f64x2 sinpi(f64x2 x)      { return f64x2{std::sin(x.s0 * M_PI), std::sin(x.s1 * M_PI)}; }
 inline f64x2 cospi(f64x2 x)      { return f64x2{std::cos(x.s0 * M_PI), std::cos(x.s1 * M_PI)}; }
 inline f64x2 tanpi(f64x2 x)      { return f64x2{std::tan(x.s0 * M_PI), std::tan(x.s1 * M_PI)}; }

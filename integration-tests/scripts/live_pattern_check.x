@@ -7,6 +7,7 @@ import std.result.*;
 import synthdef.*;
 import common_ugens.*;
 import live.*;
+import audio_engine.*;
 
 fn okOr(r Result<String, String>, label String) Bool {
     match (r) {
@@ -48,7 +49,17 @@ assertFalse((*pl.state).stopped, "replace keeps playing");
 pl stop;
 assertTrue((*pl.state).stopped, "player stopped");
 
+-- a voiced library def by name: its plugin describes its note parameters
+let lead = ndef(1);
+okOr(define(lead, "u_wtLead") await, "a voiced library def by name");
+assertEq((*lead.state).noteNames, ['freq, 'amp], "its note parameters, from the def");
+assertNear((*lead.state).noteDefaults[0], 440.0, 0.0001, "freq default from its spec");
+let pl2 = play(lead, es);
+assertEq((*pl2.voice).names length, 2, "a pattern plays into the named source");
+pl2 stop;
+
 keys free;
+lead free;
 clearAll();
 
 if (testSummary() == 0) { "LIVE PATTERN ALL PASS" println; }

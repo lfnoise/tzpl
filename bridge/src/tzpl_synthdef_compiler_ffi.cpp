@@ -126,12 +126,38 @@ static std::string loadAndRegister(ts::VM& vm, std::string const& path) {
 // Low-level FFI for the Tzopilotl-hosted synthdef compiler (synthc modules)
 // ---------------------------------------------------------------------------
 
+// False where plugins cannot be compiled at run time: a build configured
+// with TZPL_NO_COMPILER (iOS, the web), or TZPL_NO_COMPILER=1 in the
+// environment (to exercise that path on a desktop build). defSynth then only
+// resolves defs that are already registered -- static plugins.
+static bool compilerAvailable() {
+#ifdef TZPL_NO_COMPILER
+    return false;
+#else
+    char const* v = std::getenv("TZPL_NO_COMPILER");
+    return !(v && *v && std::strcmp(v, "0") != 0);
+#endif
+}
+
+static constexpr char const* kNoCompilerMsg =
+    "no C++ compiler on this platform (only precompiled defs can be used)";
+
+// fn compilerAvailable() Bool
+static void ffi_compilerAvailable(ts::VM& vm, u16 dst, u16, u16) {
+    vm.reg(dst).i = compilerAvailable() ? 1 : 0;
+}
+
 // fn writeAndCompileCpp(name String, cppSource String) String
 // Writes generated C++ to the build dir, compiles and links it.
 // Returns the dylib path on success, "error: ..." on failure.
 static void ffi_writeAndCompileCpp(ts::VM& vm, u16 dst, u16, u16 argBase) {
     std::string name = regString(vm, argBase);
     std::string cppCode = regString(vm, argBase + 1);
+
+    if (!compilerAvailable()) {
+        returnErrString(vm, dst, std::string("error: ") + kNoCompilerMsg, __func__);
+        return;
+    }
 
     std::lock_guard<std::mutex> lock(compileMtx());
 
@@ -265,6 +291,10 @@ static void ffi_writeCompileAndLoadAsync(ts::VM& vm, u16 dst, u16, u16 argBase) 
 
     ts::AsyncIOJob job;
     job.work = [st] {
+        if (!compilerAvailable()) {
+            st->error = kNoCompilerMsg;
+            return;
+        }
         std::lock_guard<std::mutex> lock(compileMtx());
         std::string dir = synthbuild::getBuildDir();
         // One try around the whole step: an exception escaping `work`
@@ -410,6 +440,7 @@ void registerSynthdefCompilerFFI(ts::Compiler& compiler) {
         ffi_writeCompileAndLoadAsync);
     // The in-flight compile of a def by name (or a ready future); play awaits it.
     reg("synthDefReady",               FutureString, {String}, ffi_synthDefReady);
+    reg("compilerAvailable",           compiler.boolType(), {}, ffi_compilerAvailable);
 
     // Low-level functions for the Tzopilotl-hosted compiler (synthc modules)
     // and render tests.

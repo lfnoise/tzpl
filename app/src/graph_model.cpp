@@ -31,7 +31,7 @@ static PortVM portVM(engine::PortDesc const& p) {
 }
 
 void buildViewModel(engine::GraphDesc const& g, int silo,
-                    std::function<bool(std::string const&, engine::DefDesc&)> lookupDef,
+                    std::function<bool(engine::LiveNodeDesc const&, engine::DefDesc&)> lookupDef,
                     GraphViewModel& vm) {
     GraphViewModel out;
     out.generation = g.generation;
@@ -42,8 +42,9 @@ void buildViewModel(engine::GraphDesc const& g, int silo,
         NodeVM node;
         node.nodeID = n.nodeID;
         node.defName = n.defName;
+        node.args.assign(n.args.begin(), n.args.end());
         engine::DefDesc def;
-        if (lookupDef(n.defName, def)) {
+        if (lookupDef(n, def)) {
             node.ins.reserve(def.ins.size());
             for (auto const& p : def.ins) node.ins.push_back(portVM(p));
             node.outs.reserve(def.outs.size());
@@ -110,16 +111,19 @@ bool GraphPoller::poll(int silo, GraphViewModel& vm) {
     }
 
     buildViewModel(g, silo,
-        [this](std::string const& name, engine::DefDesc& def) {
-            auto known = defKnown_.find(name);
+        [this](engine::LiveNodeDesc const& n, engine::DefDesc& def) {
+            // A node made with arguments has its own port shapes.
+            std::string key = n.defName;
+            for (engine::i64 a : n.args) key += "\x1f" + std::to_string(a);
+            auto known = defKnown_.find(key);
             if (known != defKnown_.end()) {
                 if (!known->second) return false;
-                def = defCache_[name];
+                def = defCache_[key];
                 return true;
             }
-            bool ok = engine::getDefDesc(engine_, name.c_str(), def);
-            defKnown_[name] = ok;
-            if (ok) defCache_[name] = def;
+            bool ok = engine::getDefDesc(engine_, n.defName.c_str(), n.args, def) == tzpl_errNone;
+            defKnown_[key] = ok;
+            if (ok) defCache_[key] = def;
             return ok;
         },
         vm);

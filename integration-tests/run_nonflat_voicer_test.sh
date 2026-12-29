@@ -25,16 +25,19 @@ render /tmp/sb_fix_lo.wav "$SCRIPTS/samplebank_fixture_lo.x"
 render /tmp/sb_fix_hi.wav "$SCRIPTS/samplebank_fixture_hi.x"
 SB_PITCH=60 render /tmp/sb_aos_lo.wav "$SCRIPTS/samplebank_sampler_aos.x"
 SB_PITCH=72 render /tmp/sb_aos_hi.wav "$SCRIPTS/samplebank_sampler_aos.x"
+SB_EXPR=shift SB_PITCH=48 render /tmp/sb_aos_shift.wav "$SCRIPTS/samplebank_sampler_aos.x"
+SB_EXPR=layer SB_PITCH=60 render /tmp/sb_aos_layer.wav "$SCRIPTS/samplebank_sampler_aos.x"
 
 if ! python3 - <<'EOF'
 import struct, sys
 
-def read_ch0(path):
+def read_ch(path, c):
     b = open(path, 'rb').read()
     i = b.find(b'data')
     n = struct.unpack('<I', b[i+4:i+8])[0]
     vals = struct.unpack('<%df' % (n // 4), b[i+8:i+8+n])
-    return [vals[k*2] for k in range(len(vals)//2)]   # ch0 of stereo f32
+    return [vals[k*2+c] for k in range(len(vals)//2)]   # channel c of stereo f32
+def read_ch0(path): return read_ch(path, 0)
 
 def onset(x, eps=1e-6):
     for i, v in enumerate(x):
@@ -48,9 +51,12 @@ def aligned_maxdiff(a, b):
     return max(abs(a[oa+i] - b[ob+i]) for i in range(n))
 
 fail = 0
-for fix, out, label in [("/tmp/sb_fix_lo.wav", "/tmp/sb_aos_lo.wav", "low zone"),
-                        ("/tmp/sb_fix_hi.wav", "/tmp/sb_aos_hi.wav", "high zone")]:
-    d = aligned_maxdiff(read_ch0(fix), read_ch0(out))
+for fix, out, c, label in [("/tmp/sb_fix_lo.wav", "/tmp/sb_aos_lo.wav", 0, "low zone"),
+                           ("/tmp/sb_fix_hi.wav", "/tmp/sb_aos_hi.wav", 0, "high zone"),
+                           ("/tmp/sb_fix_lo.wav", "/tmp/sb_aos_shift.wav", 0, "pitch 48 + 12"),
+                           ("/tmp/sb_fix_lo.wav", "/tmp/sb_aos_layer.wav", 0, "layer channel 0"),
+                           ("/tmp/sb_fix_hi.wav", "/tmp/sb_aos_layer.wav", 1, "layer channel 1")]:
+    d = aligned_maxdiff(read_ch0(fix), read_ch(out, c))
     if d is None or d > 2e-3:
         print("FAIL AoS bank %s (maxdiff %s)" % (label, d)); fail = 1
     else:

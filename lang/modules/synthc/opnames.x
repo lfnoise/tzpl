@@ -10,8 +10,10 @@ import synthdef.*;
 -- Scalar C++ spellings
 
 fn cppUnop(op UnaryOp, isF32 Bool) String = match (op) {
-	neg: "-";  not: "!";  bitNot: "~";  abs: "std::abs";
-	clz: "clz";  ctz: "ctz";  popCount: "popcount";  bitWidth: "numbits";
+	neg: "-";  not: "!";  bitNot: "~";  abs: "std::abs";  sign: "sgn";
+	clz: "clz";  ctz: "ctz";  clo: "clo";  cto: "cto";
+	popCount: "popcount";  bitWidth: "numbits";
+	bitCeil: "bitceil";  bitFloor: "bitfloor";  hasSingleBit: "onebit";
 	floor: "std::floor";  ceil: "std::ceil";  round: "std::round";  trunc: "std::trunc";
 	sqrt: "std::sqrt";  cbrt: "std::cbrt";
 	log: "std::log";  log2: "std::log2";  log10: "std::log10";  log1p: "std::log1p";
@@ -27,17 +29,17 @@ fn cppUnop(op UnaryOp, isF32 Bool) String = match (op) {
 	sinh: "std::sinh";  cosh: "std::cosh";  tanh: "std::tanh";
 	asinh: "std::asinh";  acosh: "std::acosh";  atanh: "std::atanh";
 	erf: "std::erf";  erfc: "std::erfc";
-	_: "unknown";
+	lgamma: "std::lgamma";  tgamma: "std::tgamma";
 };
 
 fn cppBinop(op BinaryOp, isF32 Bool) String = match (op) {
 	add: "+";  sub: "-";  mul: "*";  div: "/";
-	mod: "mod";
+	mod: "mod";  idiv: "idiv";  bend: "bend";  cmp: "cmp3";  gcd: "gcd";  lcm: "lcm";
 	bitAnd: "&";  bitOr: "|";  bitXor: "^";
 	shiftLeft: "<<";  shiftRight: ">>";  unsignedShiftRight: "ushr";
+	rotl: "rol";  rotr: "ror";
 	min: "std::min";  max: "std::max";
 	pow: "std::pow";  hypot: "std::hypot";  atan2: "std::atan2";  copysign: "std::copysign";
-	_: "unknown";
 };
 
 fn cppCompare(op CompareOp) String = match (op) {
@@ -50,8 +52,10 @@ fn cppCompare(op CompareOp) String = match (op) {
 -- no f32 variant suffix).
 
 fn cppSimdUnop(op UnaryOp, isF32 Bool) String = match (op) {
-	neg: "-";  not: "!";  bitNot: "~";  abs: "abs";
-	clz: "clz";  ctz: "ctz";  popCount: "popcount";  bitWidth: "numbits";
+	neg: "-";  not: "!";  bitNot: "~";  abs: "abs";  sign: "sgn";
+	clz: "clz";  ctz: "ctz";  clo: "clo";  cto: "cto";
+	popCount: "popcount";  bitWidth: "numbits";
+	bitCeil: "bitceil";  bitFloor: "bitfloor";  hasSingleBit: "onebit";
 	floor: "floor";  ceil: "ceil";  round: "round";  trunc: "trunc";
 	sqrt: "sqrt";  cbrt: "cbrt";
 	log: "log";  log2: "log2";  log10: "log10";  log1p: "log1p";
@@ -61,17 +65,17 @@ fn cppSimdUnop(op UnaryOp, isF32 Bool) String = match (op) {
 	asin: "asin";  acos: "acos";  atan: "atan";
 	sinh: "sinh";  cosh: "cosh";  tanh: "tanh";
 	asinh: "asinh";  acosh: "acosh";  atanh: "atanh";
-	_: "unknown";
+	erf: "erf";  erfc: "erfc";  lgamma: "lgamma";  tgamma: "tgamma";
 };
 
 fn cppSimdBinop(op BinaryOp, isF32 Bool) String = match (op) {
 	add: "+";  sub: "-";  mul: "*";  div: "/";
-	mod: "mod";
+	mod: "mod";  idiv: "idiv";  bend: "bend";  cmp: "cmp3";  gcd: "gcd";  lcm: "lcm";
 	bitAnd: "&";  bitOr: "|";  bitXor: "^";
 	shiftLeft: "<<";  shiftRight: ">>";  unsignedShiftRight: "ushr";
+	rotl: "rol";  rotr: "ror";
 	min: "min";  max: "max";
 	pow: "pow";  hypot: "hypot";  atan2: "atan2";  copysign: "copysign";
-	_: "unknown";
 };
 
 ---------------------------------------------------------------------------
@@ -88,7 +92,7 @@ fn binopSyntax(op BinaryOp) OpSyntax = match (op) {
 	add: OpSyntax.infix;  sub: OpSyntax.infix;  mul: OpSyntax.infix;  div: OpSyntax.infix;
 	bitAnd: OpSyntax.infix;  bitOr: OpSyntax.infix;  bitXor: OpSyntax.infix;
 	shiftLeft: OpSyntax.infix;  shiftRight: OpSyntax.infix;
-	_: OpSyntax.function;   -- mod, min, max, pow, hypot, atan2, copysign, ushr
+	_: OpSyntax.function;   -- mod, min, max, pow, ushr, ...
 };
 
 ---------------------------------------------------------------------------

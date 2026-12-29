@@ -28,3 +28,6 @@ for forms in auto serial; do
 done
 # Seeded random streams (tzpl_random.hpp), so both builds draw the same numbers.
 TZPL_RNG_SEED=0x5eed "$DRV" "$WORK/auto" "$WORK/serial" ${1:-}
+# An output reported constant for a block holds one value over it, and its
+# version moves with that value (ABI tzpl_OutPort; forms_equiv --constout).
+TZPL_RNG_SEED=0x5eed "$DRV" --constout "$WORK/auto" ${1:-} | grep -v '^PASS '

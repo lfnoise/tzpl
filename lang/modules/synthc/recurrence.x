@@ -248,7 +248,7 @@ fn _firstOrderOK(ctx Ctx, cy CycleInfo) Bool {
 	if (d == NONE) { return false; }
 	let di = ctx.delays[d];
 	if (di.allocSize != 1 || di.fixReaders length != 1 || di.varReaders length != 0) { return false; }
-	if (di.writer == NONE || ctx.chans[di.writer] > 1) { return false; }
+	if (di.writer == NONE || ctx.chans[di.writer] != 1) { return false; }
 	-- float state only (the scans and affine maps are float)
 	let t = ctx.typ[ctx.dsrc[r]];
 	if (!(t.0 == 4 || t.0 == 8)) { return false; }
@@ -352,7 +352,8 @@ fn annotateRecurrences(ctx Ctx) Void {
 		-- not in block form: 4 or more channels run the recurrence 4 channels to
 		-- a vector, fewer one sample of one channel at a time
 		let cc = ctx.chans[ctx.cycles[i].nodes[0]];
-		var cv = cc >= 4 && cc % 4 == 0;
+		-- (a symbolic count runs as vectors at every size)
+		var cv = cc isSymbolic || (cc value >= 4 && cc value % 4 == 0);
 		for (x : ctx.cycles[i].nodes) { match (ctx.kind[x]) { vecK(_): { cv = false; } _: {} } }
 		let strategy = match (c) {
 			notRecurrence: "";
@@ -400,7 +401,7 @@ fn readDelayOf(ctx Ctx, n NIdx) Int = match (ctx.kind[n]) { delayFixReadK(di, _)
 
 -- A delay usable as state: C channels, root graph, fixed reads only, of
 -- weight 1..allocSize (1 for a single value); returns its depth or 0.
-fn _delayDepth(ctx Ctx, d Int, t NumType, C Int) Int {
+fn _delayDepth(ctx Ctx, d Int, t NumType, C Dim) Int {
 	let di = ctx.delays[d];
 	if (di.varReaders length != 0 || di.writer == NONE || di.allocSize < 1) { return 0; }
 	if (di.chans != C || ctx.chans[di.writer] != C || ctx.graphOf[di.writer] != 0) { return 0; }
@@ -454,8 +455,22 @@ fn _ssExplore(ctx Ctx, cy CycleInfo, n NIdx, m SSModel, inDelays [Int]) Bool {
 		binopK(op): { match (op) { mul: { if (audioIns > 1) { return false; } } div: { if (ctx.nrate[ctx.ins[n][1]] == Rate.audio) { return false; } } _: {} } }
 		_: {}
 	}
-	true
+	-- a sum with a lower-rate term is affine, not linear (_ssAffineTerm)
+	!(ctx _ssAffineTerm(n))
 }
+
+-- n adds or subtracts a term that is not an audio value: an offset, which
+-- makes the step affine. The block state space is linear (its matrices are
+-- found by stepping unit states and unit inputs), so a cycle with an offset
+-- in it or in its inlined inputs runs as the plain recurrence.
+fn _ssAffineTerm(ctx Ctx, n NIdx) Bool = match (ctx.kind[n]) {
+	binopK(op): (match (op) {
+		add: ctx.nrate[ctx.ins[n][0]] != Rate.audio || ctx.nrate[ctx.ins[n][1]] != Rate.audio;
+		sub: ctx.nrate[ctx.ins[n][0]] != Rate.audio || ctx.nrate[ctx.ins[n][1]] != Rate.audio;
+		_: false;
+	});
+	_: false;
+};
 
 -- The block state-space model of a cycle; ok is false when it doesn't fit.
 fn stateSpaceModel(ctx Ctx, cy CycleInfo) SSModel {
@@ -466,9 +481,10 @@ fn stateSpaceModel(ctx Ctx, cy CycleInfo) SSModel {
 	-- more channels the plain recurrence runs 4 channels to a vector, and
 	-- independent vector chains hide its latency; measured faster than a state
 	-- space per channel (block engine plan M8).
-	if (C >= 4) { return m; }
+	-- A symbolic count takes that form at every size.
+	if (C isSymbolic || C value >= 4) { return m; }
 	for (x : cy.nodes) { if (ctx.graphOf[x] != 0 || ctx.chans[x] != C) { return m; } }
-	m = SSModel { ...m, chans: C };
+	m = SSModel { ...m, chans: C value };
 	let t = ctx.typ[ctx.dsrc[cy.readers[0]]];
 	if (!(t.0 == 4 || t.0 == 8)) { return m; }
 	-- the cycle's own delays
@@ -481,6 +497,8 @@ fn stateSpaceModel(ctx Ctx, cy CycleInfo) SSModel {
 	for (d : own) {
 		for (r : ctx.delays[d].fixReaders) { if (!(cy.readers contains(r))) { return m; } }
 	}
+	-- no offsets: the step must be linear
+	for (x : cy.nodes) { if (ctx _ssAffineTerm(x)) { return _noModel(); } }
 	-- the inputs
 	var inDelays [Int] = [];
 	for (x : cy.nodes) {

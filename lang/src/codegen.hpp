@@ -67,6 +67,10 @@ private:
     std::vector<CompileError> errors_;
     std::string sourceFilePath_;
     std::string sourceText_;
+    // The module that defines the template instance being generated, or null:
+    // its globals, private ones included, are in scope in the body.
+    ModuleInfo const* monoSourceModule_ = nullptr;
+    VarInfo const* findGlobalVar(std::string const& name) const;
 
     // Current code block being emitted to
     CodeBlock* currentBlock_;

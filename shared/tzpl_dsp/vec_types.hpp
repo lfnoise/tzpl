@@ -179,6 +179,44 @@ template <class V> inline void transpose4(V (&r)[4]) { transpose4(r[0], r[1], r[
 // portToRows4 copies samples [bi, bi + 4) of channels [0, chans) into 4 rows
 // of `chans` elements (rows[k * chans + c] = ch[c][bi + k]), transposing 4
 // channels at a time in registers; rowsToPort4 is the reverse.
+// portToBlock / blockToPort are the same for a whole stretch of samples and
+// rows of `stride` elements (stride >= chans, the padded width): samples
+// [from, from + count) of the port against rows[i * stride + c]. The general
+// body of a def with instantiation arguments keeps its ports this way.
+template <class T> inline void portToBlock(T* const* ch, int chans, int stride, int from, int count, T* rows) {
+    using V = vec_t<T>;
+    int i = from;
+    for (; i + 4 <= from + count; i += 4) {
+        int c = 0;
+        for (; c + kVecLen <= chans; c += kVecLen) {
+            V r[4] = {load<V>(ch[c] + i), load<V>(ch[c + 1] + i), load<V>(ch[c + 2] + i), load<V>(ch[c + 3] + i)};
+            transpose4(r);
+            for (int k = 0; k < 4; ++k) store(rows + (size_t)(i + k) * stride + c, r[k]);
+        }
+        for (; c < chans; ++c)
+            for (int k = 0; k < 4; ++k) rows[(size_t)(i + k) * stride + c] = ch[c][i + k];
+    }
+    for (; i < from + count; ++i)
+        for (int c = 0; c < chans; ++c) rows[(size_t)i * stride + c] = ch[c][i];
+}
+template <class T> inline void blockToPort(T const* rows, int chans, int stride, T* const* ch, int from, int count) {
+    using V = vec_t<T>;
+    int i = from;
+    for (; i + 4 <= from + count; i += 4) {
+        int c = 0;
+        for (; c + kVecLen <= chans; c += kVecLen) {
+            V r[4];
+            for (int k = 0; k < 4; ++k) r[k] = load<V>(rows + (size_t)(i + k) * stride + c);
+            transpose4(r);
+            for (int j = 0; j < 4; ++j) store(ch[c + j] + i, r[j]);
+        }
+        for (; c < chans; ++c)
+            for (int k = 0; k < 4; ++k) ch[c][i + k] = rows[(size_t)(i + k) * stride + c];
+    }
+    for (; i < from + count; ++i)
+        for (int c = 0; c < chans; ++c) ch[c][i] = rows[(size_t)i * stride + c];
+}
+
 template <class T> inline void portToRows4(T* const* ch, int chans, int bi, T* rows) {
     using V = vec_t<T>;
     int c = 0;

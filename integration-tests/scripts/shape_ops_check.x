@@ -420,13 +420,33 @@ for (vc : [("v24", x24, d24), ("v34", x34, d34)]) {
 		(refPut(xs, dims, 0, [1], iota(4, 101.0)), dims));
 }
 
+-- stack broadcasts its inputs against each other first, as an elementwise
+-- operation does: a row of 4 against a 3 x 4 matrix is that row three times,
+-- and a row of 2 against a row of 3 is each cycled to 6.
+fn tile(xs [Float], n Int) [Float] {
+	var out [Float] = [];
+	var w = 0;
+	while (w < n) { out push!(xs[w % xs length]); w = w + 1; }
+	out
+}
+let row4 = iota(4, 100.0);
+add("stack_bcast_row", fn() S { [live(x34, d34), live(row4, [4])] stack }, refStack(x34, tile(row4, 12), d34, 0));
+add("stack_bcast_row1", fn() S { [live(x34, d34), live(row4, [4])] stack(1) }, refStack(x34, tile(row4, 12), d34, 1));
+add("stack_bcast_last", fn() S { [live(row4, [4]), live(x34, d34)] stack(2) }, refStack(tile(row4, 12), x34, d34, 2));
+-- a one-channel signal first, then a row: the row starts after the whole slab
+add("stack_scalar_first", fn() S { [live([5.0], [Int]()), live(x6, d6)] stack }, refStack(tile([5.0], 6), x6, d6, 0));
+add("stack_scalar_mid", fn() S { [live(x6, d6), live([5.0], [Int]()), live(iota(6, 50.0), d6)] stack },
+	(x6 $ tile([5.0], 6) $ iota(6, 50.0), [3, 6]));
+add("stack_bcast_lcm", fn() S { [live([1.0, 2.0], [2]), live([10.0, 20.0, 30.0], [3])] stack },
+	refStack(tile([1.0, 2.0], 6), tile([10.0, 20.0, 30.0], 6), [6], 0));
+
 -- Cases the compiler must refuse.
 var bad [(String, GraphFn)] = [];
 bad push!(("bad_axis", fn() S { live(x34, d34) take(1, 2) |> outlet }));
 bad push!(("bad_neg_axis", fn() S { live(x34, d34) sum(-3) |> outlet }));
 bad push!(("bad_drop", fn() S { live(x6, d6) drop(6) |> outlet }));
 bad push!(("bad_join", fn() S { [live(x34, d34), live(x6, [2, 3])] join(0) |> outlet }));
-bad push!(("bad_stack", fn() S { [live(x34, d34), live(x6, d6)] stack |> outlet }));
+bad push!(("bad_stack", fn() S { [live(iota(16, 1.0), [2, 2, 2, 2]), live(x6, d6)] stack |> outlet }));
 bad push!(("bad_reshape", fn() S { live(x34, d34) reshape([5, -1]) |> outlet }));
 bad push!(("bad_at", fn() S { live(x34, d34) at(live([0.0, 1.0, 2.0, 0.0], [2, 2]) i32, 0) |> outlet }));
 bad push!(("bad_perm", fn() S { live(x234, d234) transpose([0, 0, 1]) |> outlet }));

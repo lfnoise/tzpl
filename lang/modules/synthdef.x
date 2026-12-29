@@ -4,6 +4,8 @@
 -- brings both. Synths are compiled by synthc: `defSynth` in synthc/compile.x.
 
 export synthdef_ffi.*;
+-- Symbolic dimensions (Dim, arg, the arithmetic on sizes): see dims.x.
+export dims.*;
 
 
 ---------------------------------------------------------------------------
@@ -110,48 +112,81 @@ fn numType(o Float) NumType = o isIntegerValued ? ANY_NUM : ANY_FLOAT;
 -- row-major flattening. `rank` counts the dimensions in use from the last:
 -- a scalar is rank 0, row(n) rank 1, and matrix(1, n) rank 2 although its
 -- dims equal row(n)'s. Mirrors tzpl_Shape in the plugin ABI.
+--
+-- A dimension is a Dim (dims.x): a number, or a size that depends on the
+-- def's instantiation arguments (`arg`). A shape of numbers only is what it
+-- always was. `dimAt`, `chans`, `strides` and the other functions that
+-- return an Int ask for the number, and fail for a symbolic size.
 
 struct Shape {
-	dims [Int],    -- always 4 entries
+	dims [Dim],    -- always 4 entries
 	rank Int,      -- 0 .. MAX_RANK
 }
 
 const MAX_RANK = 4;
 
-fn shape(dims [Int]) Shape {
-	var d [Int] = [];
+-- A size given as a number or as a Dim.
+constraint AsDim = Int | Dim;
+
+fn shape(dims [Dim]) Shape {
+	var d [Dim] = [];
 	var k = dims length;
-	while (k < MAX_RANK) { d push!(1); k = k + 1; }
+	while (k < MAX_RANK) { d push!(1 asDim); k = k + 1; }
 	for (x : dims) { d push!(x); }
 	Shape { dims: d, rank: dims length }
 }
-fn scalarShape() Shape = Shape { dims: [1, 1, 1, 1], rank: 0 };
+fn shape(dims [Int]) Shape {
+	var d [Dim] = [];
+	for (x : dims) { d push!(x asDim); }
+	shape(d)
+}
+-- A shape from its 4 dims as numbers and its rank.
+fn shape4(a Int, b Int, c Int, d Int, rank Int) Shape =
+	Shape { dims: [a asDim, b asDim, c asDim, d asDim], rank: rank };
+fn scalarShape() Shape = shape4(1, 1, 1, 1, 0);
 fn row(n Int) Shape = shape([n pow2Compat]);
+fn row(n Dim) Shape = n isNumber ? row(n value) : shape([n]);
 -- A signal of n channels given by count: a scalar for one, else a row.
 fn chansShape(n Int) Shape = n == 1 ? scalarShape() : row(n);
+fn chansShape(n Dim) Shape = n isNumber ? chansShape(n value) : row(n);
 
 -- Verification only: with TZPL_POW2_CHANS=1 channel counts round up to
 -- powers of two as they did before the block engine, so renders can be
 -- compared with references made then. Not a supported mode.
 fn pow2CompatOn() Bool = match (getEnv("TZPL_POW2_CHANS")) { some(v): v == "1"; none: false; };
 fn pow2Compat(n Int) Int = (pow2CompatOn() && n > 0) ? n bitCeil : n;
-fn matrix(rows Int, cols Int) Shape = shape([rows, cols]);
-fn cuboid(planes Int, rows Int, cols Int) Shape = shape([planes, rows, cols]);
+fn matrix(rows AsDim, cols AsDim) Shape = shape([rows asDim, cols asDim]);
+fn cuboid(planes AsDim, rows AsDim, cols AsDim) Shape = shape([planes asDim, rows asDim, cols asDim]);
 
 -- Anything that names a shape: a Shape, or its dimensions outermost first
--- ([2, 3] is 2 rows of 3; [] is a scalar). Every function taking a shape
--- takes an AsShape: tensor([2, 3], values), control("gains", spec, [4, 2]).
-constraint AsShape = Shape | [Int];
+-- ([2, 3] is 2 rows of 3; [] is a scalar), or one Dim (a row of that many
+-- channels), or a number of channels (one is a scalar, more a row). Every
+-- function taking a shape takes an AsShape: tensor([2, 3], values),
+-- control("gains", spec, [4, 2]), white(n).
+-- A list holding a Dim is a [Dim]: a number in it is written `2 asDim`.
+constraint AsShape = Shape | [Int] | [Dim] | Dim | Int;
 fn asShape(s Shape) Shape = s;
 fn asShape(dims [Int]) Shape = shape(dims);
+fn asShape(dims [Dim]) Shape = shape(dims);
+fn asShape(n Dim) Shape = chansShape(n);
+fn asShape(n Int) Shape = chansShape(n max(1));
 
-fn chans(s Shape) Int = s.dims[0] * s.dims[1] * s.dims[2] * s.dims[3];
+-- Dimension d (0 .. MAX_RANK - 1) as a number.
+fn dimAt(s Shape, d Int) Int = s.dims[d] value;
+
+-- Whether any dimension depends on an instantiation argument.
+fn isSymbolic(s Shape) Bool =
+	s.dims[0] isSymbolic || s.dims[1] isSymbolic || s.dims[2] isSymbolic || s.dims[3] isSymbolic;
+
+-- The number of channels: as a number, and as a Dim.
+fn chans(s Shape) Int = s dimAt(0) * s dimAt(1) * s dimAt(2) * s dimAt(3);
+fn chansDim(s Shape) Dim = s.dims[0] * s.dims[1] * s.dims[2] * s.dims[3];
 
 -- The dimensions in use, outermost first ([] for a scalar).
 fn dimsInUse(s Shape) [Int] {
 	var out [Int] = [];
 	var d = MAX_RANK - s.rank;
-	while (d < MAX_RANK) { out push!(s.dims[d]); d = d + 1; }
+	while (d < MAX_RANK) { out push!(s dimAt(d)); d = d + 1; }
 	out
 }
 
@@ -160,23 +195,35 @@ fn ==(a Shape, b Shape) Bool =
 	&& a.dims[2] == b.dims[2] && a.dims[3] == b.dims[3];
 fn !=(a Shape, b Shape) Bool = !(a == b);
 
-fn _gcd(a Int, b Int) Int = b == 0 ? a : _gcd(b, a % b);
-fn _lcm(a Int, b Int) Int = (a == 0 || b == 0) ? max(a, b) : a // _gcd(a, b) * b;
+-- A shape with a dimension of 0 has no channels: it is not yet known.
+fn noChans(s Shape) Bool = s.dims[0] == 0 || s.dims[1] == 0 || s.dims[2] == 0 || s.dims[3] == 0;
+-- Exactly one channel at every instantiation.
+fn oneChan(s Shape) Bool = s chansDim == 1;
+-- The same shape, for a rule that needs two to be: the ranks are equal and
+-- each dimension is (requireEqual in dims.x records what cannot be shown).
+fn requireSameShape(a Shape, b Shape) Bool {
+	if (a.rank != b.rank) { return false; }
+	var k = 0;
+	while (k < MAX_RANK) { if (!requireEqual(a.dims[k], b.dims[k])) { return false; } k = k + 1; }
+	true
+}
 
 -- Each dimension is the least common multiple of a's and b's, so a 2-channel
 -- signal times a 3-channel one is 6 channels, cycling each. The rank is the
 -- larger. A shape with 0 channels (not yet known) is the identity.
+-- A symbolic dimension broadcasts the same way: `chans` against 2 is
+-- lcm(chans, 2), which is `chans` once the def says it is even (lcm in dims.x).
 fn broadcast(a Shape, b Shape) Shape {
-	if (a chans == 0) { return b; }
-	if (b chans == 0) { return a; }
-	Shape { dims: [_lcm(a.dims[0], b.dims[0]), _lcm(a.dims[1], b.dims[1]),
-	               _lcm(a.dims[2], b.dims[2]), _lcm(a.dims[3], b.dims[3])],
+	if (a noChans) { return b; }
+	if (b noChans) { return a; }
+	Shape { dims: [broadcastDim(a.dims[0], b.dims[0]), broadcastDim(a.dims[1], b.dims[1]),
+	               broadcastDim(a.dims[2], b.dims[2]), broadcastDim(a.dims[3], b.dims[3])],
 	        rank: max(a.rank, b.rank) }
 }
 
 -- Row-major strides: the last dimension has stride 1.
 fn strides(s Shape) [Int] {
-	[s.dims[1] * s.dims[2] * s.dims[3], s.dims[2] * s.dims[3], s.dims[3], 1]
+	[s dimAt(1) * s dimAt(2) * s dimAt(3), s dimAt(2) * s dimAt(3), s dimAt(3), 1]
 }
 
 -- The source channel output channel w reads when src is broadcast to out:
@@ -187,21 +234,21 @@ fn broadcastChannel(src Shape, out Shape, w Int) Int {
 	var p = 0;
 	var d = MAX_RANK - 1;
 	while (d >= 0) {
-		p = p + (rem % out.dims[d] % src.dims[d]) * st[d];
-		rem = rem // out.dims[d];
+		p = p + (rem % out dimAt(d) % src dimAt(d)) * st[d];
+		rem = rem // out dimAt(d);
 		d = d - 1;
 	}
 	p
 }
 
--- "6", "2x3": the dimensions in use.
+-- "6", "2x3": the dimensions in use. With a symbolic one, "outs x ins".
 fn toString(s Shape) String {
 	let r = s.rank;
 	if (r == 0) { return "1"; }
 	var parts [String] = [];
 	var d = MAX_RANK - r;
 	while (d < MAX_RANK) { parts push!(s.dims[d] toString); d = d + 1; }
-	parts join("x")
+	parts join(s isSymbolic ? " x " : "x")
 }
 
 -- The dims index (0 .. MAX_RANK - 1) of an axis of s: axis 0 is the
@@ -214,15 +261,16 @@ fn axisDim(s Shape, axis Int) Int {
 }
 
 -- s with dims index d set to n; the rank grows to cover d.
-fn withDim(s Shape, d Int, n Int) Shape {
+fn withDim(s Shape, d Int, n Dim) Shape {
 	var dims = s.dims copy;
 	dims[d] = n;
 	Shape { dims: dims, rank: max(s.rank, MAX_RANK - d) }
 }
+fn withDim(s Shape, d Int, n Int) Shape = s withDim(d, n asDim);
 
 -- s without dims index d (rank one less).
 fn removeDim(s Shape, d Int) Shape {
-	var dims = [1];
+	var dims [Dim] = [1 asDim];
 	var k = 0;
 	while (k < MAX_RANK) { if (k != d) { dims push!(s.dims[k]); } k = k + 1; }
 	Shape { dims: dims, rank: max(s.rank, MAX_RANK - d) - 1 }
@@ -232,19 +280,20 @@ fn removeDim(s Shape, d Int) Shape {
 fn innerSize(s Shape, d Int) Int {
 	var n = 1;
 	var k = d + 1;
-	while (k < MAX_RANK) { n = n * s.dims[k]; k = k + 1; }
+	while (k < MAX_RANK) { n = n * s dimAt(k); k = k + 1; }
 	n
 }
 
 -- A leading voice dimension: n copies of s (for voicers). A rank-4 shape
 -- folds the new dimension into its first.
-fn prependDim(s Shape, n Int) Shape {
+fn prependDim(s Shape, n Dim) Shape {
 	let r = s.rank;
 	var dims = s.dims copy;
 	if (r < MAX_RANK) { dims[MAX_RANK - 1 - r] = n; }
 	else { dims[0] = n * dims[0]; }
 	Shape { dims: dims, rank: min(r + 1, MAX_RANK) }
 }
+fn prependDim(s Shape, n Int) Shape = s prependDim(n asDim);
 
 ---------------------------------------------------------------------------
 -- ControlSpec
@@ -313,6 +362,13 @@ struct SignalGraph {
 	buffers [BufferVar],
 	sampleBanks [SampleBankVar],
 	root SignalExpr,
+	-- The def's instantiation arguments, in the order `arg` first named them,
+	-- and what it recorded about them (dims.x). All of a def's graphs share
+	-- the root's lists.
+	dimArgs [DimArg],
+	dimDerived [DimDerived],
+	dimConds [DimCond],
+	dimErrors [String],   -- conditions broken by sizes written as numbers
 }
 
 ---------------------------------------------------------------------------
@@ -421,21 +477,22 @@ fn scalar(x Float) S {
 	SignalExprKind.float([x], x numType, scalarShape()) _newSignalExpr
 }
 
-fn fill(chans Int, x Int) S = fill(chansShape(chans max(1)), x);
-fn fill(chans Int, x Fraction) S = fill(chansShape(chans max(1)), x);
-fn fill(chans Int, x Float) S = fill(chansShape(chans max(1)), x);
 
-fn fill(a AsShape, x Int) S {
-	let sh = a asShape;
-	SignalExprKind.int(x repeat(sh chans), ANY_NUM, sh) _newSignalExpr
+-- How many values a constant of shape sh holds when they are all the same:
+-- one when the number of channels depends on an argument.
+fn _fillCount(sh Shape) Int = sh isSymbolic ? 1 : sh chans;
+
+fn fill(shape AsShape, x Int) S {
+	let sh = shape asShape;
+	SignalExprKind.int(x repeat(sh _fillCount), ANY_NUM, sh) _newSignalExpr
 }
-fn fill(a AsShape, x Fraction) S {
-	let sh = a asShape;
-	SignalExprKind.float(x toFloat repeat(sh chans), ANY_NUM, sh) _newSignalExpr
+fn fill(shape AsShape, x Fraction) S {
+	let sh = shape asShape;
+	SignalExprKind.float(x toFloat repeat(sh _fillCount), ANY_NUM, sh) _newSignalExpr
 }
-fn fill(a AsShape, x Float) S {
-	let sh = a asShape;
-	SignalExprKind.float(x repeat(sh chans), x numType, sh) _newSignalExpr
+fn fill(shape AsShape, x Float) S {
+	let sh = shape asShape;
+	SignalExprKind.float(x repeat(sh _fillCount), x numType, sh) _newSignalExpr
 }
 
 fn vec(v [Bool]) S {
@@ -454,15 +511,15 @@ fn vec(v [Float]) S {
 
 -- A constant tensor of the given shape; values fill it cyclically in
 -- row-major order (the last dimension varies fastest).
-fn tensor(a AsShape, v [Int]) S {
-	let sh = a asShape;
+fn tensor(shape AsShape, v [Int]) S {
+	let sh = shape asShape;
 	var out [Int] = [];
 	var i = 0;
 	while (i < sh chans) { out push!(v[i % v length]); i = i + 1; }
 	SignalExprKind.int(out, ANY_NUM, sh) _newSignalExpr
 }
-fn tensor(a AsShape, v [Float]) S {
-	let sh = a asShape;
+fn tensor(shape AsShape, v [Float]) S {
+	let sh = shape asShape;
 	var out [Float] = [];
 	var i = 0;
 	while (i < sh chans) { out push!(v[i % v length]); i = i + 1; }
@@ -530,10 +587,10 @@ fn asSignal(x [Float]) S = x vec;
 
 enum UnaryOp {
 	-- prefix ops
-	abs, neg, not, bitNot,
+	neg, not, bitNot,
 
-	-- mixed
-	sign,
+	-- any type
+	abs, sign,
 
 	-- float
 	floor, ceil, trunc, round,
@@ -553,8 +610,6 @@ enum UnaryOp {
 
 	-- bit ops
 	clz, ctz, clo, cto,
-	rotr, rotl,
-
 	bitCeil, bitFloor,
 	bitWidth, popCount, hasSingleBit,
 
@@ -566,10 +621,9 @@ enum BinaryOp {
 	add, sub, mul, div, idiv,
 	mod, bend,
 
-	lt, le, eq, ne, gt, ge,
-
 	bitAnd, bitOr, bitXor,
 	shiftLeft, shiftRight, unsignedShiftRight,
+	rotl, rotr,
 
 	gcd, lcm,
 
@@ -616,7 +670,7 @@ enum VecOp {
 	rotate Int,              -- axis; the amount is input 1 (a signal)
 	reverse Int,             -- axis
 	permute [Int],           -- axes: output axis k is input axis perm[k]
-	reshape [Int],           -- dims (one may be -1); the flattening is unchanged
+	reshape [Dim],           -- dims (one may be -1); the flattening is unchanged
 	join(Int, Bool),         -- axis, whether it is a new axis (stack)
 	reduce BinaryOp,         -- every channel to one
 	reduceAxis(BinaryOp, Int),   -- along an axis, which goes away
@@ -662,10 +716,12 @@ struct SignalType {
 }
 
 -- An input's UI metadata (the old controls): its spec, whose init is the
--- value the input holds while unconnected, and the widget kind.
+-- value the input holds while unconnected, and the widget kind. `initOnly`
+-- marks an initControl: read once, when the node is made.
 struct InletSpec {
 	spec ControlSpec,
 	kind ControlKind,
+	initOnly Bool,
 }
 
 struct DelayVar {
@@ -678,9 +734,9 @@ struct BufferVar {
 }
 
 enum BufferOp {
-	fixRead(Int, Int, Int),         -- index, readChans, startChan
-	vread(Interpolation, Int, Int), -- interp, readChans, startChan
-	write(Int, Int),                -- writeChans, startChan
+	fixRead(Int, Shape, Int),         -- index, read channels, startChan
+	vread(Interpolation, Shape, Int), -- interp, read channels, startChan
+	write(Dim, Int),                -- writeChans (0: as many as are written), startChan
 	length,
 }
 
@@ -698,8 +754,8 @@ struct BankSample {
 }
 
 enum BankOp {
-	fixRead(Int, Int, Int),         -- index, readChans, startChan
-	vread(Interpolation, Int, Int), -- interp, readChans, startChan
+	fixRead(Int, Shape, Int),         -- index, read channels, startChan
+	vread(Interpolation, Shape, Int), -- interp, read channels, startChan
 	rootKey,
 	sampleRate,
 	length,
@@ -727,7 +783,7 @@ enum SignalExprKind {
 	outlet(String),
 
 	-- A column (or `chans` columns) of the enclosing voicer's `notes` input.
-	noteParam(ControlSpec, Int, String),
+	noteParam(ControlSpec, Int, String, Bool),   -- spec, channels, name, init-only
 
 	delay(DelayVar, DelayOp),
 	buffer(BufferVar, BufferOp),
@@ -740,13 +796,16 @@ enum SignalExprKind {
 	select,
 	select2,
 	varexpr String,
-	voicer(Int, SignalGraph, Float),   -- maxVoices, body, silence seconds
+	voicer(Dim, SignalGraph, Float),   -- maxVoices, body, silence seconds
 	-- In a voice body: the voice is done when this is nonzero after release.
 	voiceDone,
 	spectralChain(Int, Int, SignalGraph),
 	spectralFrame Int,
 
 	debug(String, Int, Int),
+	-- Its input may change no faster than the rate given; the String names
+	-- the input in the error.
+	rateLimit(Rate, String),
 }
 
 ---------------------------------------------------------------------------
@@ -775,10 +834,9 @@ fn sharedIn(slot Int, rate Rate = Rate.audio) S {
 
 -- An input port. Shape and element type are fixed; what feeds it is up to
 -- the engine at run time (a connection, or a value set on it).
-fn inlet(typ NumType, chans Int = 1, name String = "in") S = inlet(typ, chansShape(chans max(1)), name);
 
-fn inlet(typ NumType, sh AsShape, name String) S {
-    SignalExprKind.inlet(typ, sh asShape, name, Option<InletSpec>.none) _newSignalExpr
+fn inlet(typ NumType, shape AsShape = 1, name String = "in") S {
+    SignalExprKind.inlet(typ, shape asShape, name, Option<InletSpec>.none) _newSignalExpr
 }
 
 fn outlet(a S, name String = "out") S {
@@ -788,55 +846,61 @@ fn outlet(a S, name String = "out") S {
 -- A control: an f32 input with a spec. Its spec's init is its value while
 -- nothing sets or connects it; UIs derive a widget from the kind. Like any
 -- input it can be set, ramped, or patched from another signal at run time.
-fn _specInlet(name String, spec ControlSpec, kind ControlKind, sh Shape) S {
+fn _specInlet(name String, spec ControlSpec, kind ControlKind, sh Shape, initOnly Bool) S {
     SignalExprKind.inlet(FLOAT32, sh, name,
-        Option<InletSpec>.some(InletSpec { spec: spec, kind: kind })) _newSignalExpr
+        Option<InletSpec>.some(InletSpec { spec: spec, kind: kind, initOnly: initOnly })) _newSignalExpr
 }
+fn _specInlet(name String, spec ControlSpec, kind ControlKind, sh Shape) S =
+    _specInlet(name, spec, kind, sh, false);
 
-fn control(name String, spec ControlSpec, chans Int = 1) S =
-    _specInlet(name, spec, ControlKind.continuous, chansShape(chans max(1)));
-fn control(name String, spec ControlSpec, sh AsShape) S =
-    _specInlet(name, spec, ControlKind.continuous, sh asShape);
+fn control(name String, spec ControlSpec, shape AsShape = 1) S =
+    _specInlet(name, spec, ControlKind.continuous, shape asShape);
+
+-- An init-only control: an f32 input read once, when the node is made (its
+-- value is the one newNode gives it, else its spec's init), and constant
+-- after that, like SuperCollider's maxDelayTime or an initial phase. Being
+-- init rate it can size things that are fixed for the node's life, such as
+-- the maximum delay of a delayVar. The engine refuses a bundle that sets or
+-- connects it later.
+fn initControl(name String, spec ControlSpec, shape AsShape = 1) S =
+    _specInlet(name, spec, ControlKind.continuous, shape asShape, true);
 
 -- Momentary control (0..1, init 0): set with an impulse, so a nonzero value
 -- lasts one sample (retrigger an envelope, reset a phase). UIs render a button.
-fn trigger(name String, chans Int = 1) S =
+fn trigger(name String, shape AsShape = 1) S =
     _specInlet(name, ControlSpec { lo: 0.0, hi: 1.0, init: 0.0, warp: ControlWarp.linear },
-               ControlKind.trigger, chansShape(chans max(1)));
-fn trigger(name String, sh AsShape) S =
-    _specInlet(name, ControlSpec { lo: 0.0, hi: 1.0, init: 0.0, warp: ControlWarp.linear },
-               ControlKind.trigger, sh asShape);
+               ControlKind.trigger, shape asShape);
 
 -- Latched on/off control (0 or 1). UIs render a toggle.
-fn toggle(name String, init Float = 0.0, chans Int = 1) S =
+fn toggle(name String, init Float = 0.0, shape AsShape = 1) S =
     _specInlet(name, ControlSpec { lo: 0.0, hi: 1.0, init: init, warp: ControlWarp.linear },
-               ControlKind.boolean, chansShape(chans max(1)));
-fn toggle(name String, init Float, sh AsShape) S =
-    _specInlet(name, ControlSpec { lo: 0.0, hi: 1.0, init: init, warp: ControlWarp.linear },
-               ControlKind.boolean, sh asShape);
+               ControlKind.boolean, shape asShape);
 
 -- Integer choice control: 0 .. numChoices-1 in unit steps. UIs render a
 -- number box.
-fn choice(name String, numChoices Int, init Int = 0, chans Int = 1) S =
+fn choice(name String, numChoices Int, init Int = 0, shape AsShape = 1) S =
     _specInlet(name, ControlSpec { lo: 0.0, hi: (numChoices - 1) toFloat, init: init toFloat,
                                    warp: ControlWarp.step(1.0) },
-               ControlKind.select, chansShape(chans max(1)));
-fn choice(name String, numChoices Int, init Int, sh AsShape) S =
-    _specInlet(name, ControlSpec { lo: 0.0, hi: (numChoices - 1) toFloat, init: init toFloat,
-                                   warp: ControlWarp.step(1.0) },
-               ControlKind.select, sh asShape);
+               ControlKind.select, shape asShape);
 
--- A note parameter of the enclosing voicer: `chans` columns of its voiced
--- synth's `notes` input (gate is column 0; the others follow in the order
--- they are declared). Set per note by noteOn / noteSetParams.
-fn noteParam(name String, spec ControlSpec, chans Int = 1) S {
-    SignalExprKind.noteParam(spec, chans max(1) pow2Compat, name) _newSignalExpr
-}
--- A shaped note parameter: as many columns as the shape has channels,
--- read as that shape.
-fn noteParam(name String, spec ControlSpec, sh AsShape) S {
-    let s = sh asShape;
-    let p = noteParam(name, spec, s chans);
+-- A note parameter of the enclosing voicer: as many columns of its voiced
+-- synth's `notes` input as the shape has channels (gate is column 0; the
+-- others follow in the order they are declared), read as that shape. Set
+-- per note by noteOn / noteSetParams.
+fn noteParam(name String, spec ControlSpec, shape AsShape = 1) S =
+    _noteParam(name, spec, shape asShape, false);
+
+-- An init-only note parameter: read once, when a voice starts a note, and
+-- fixed for that note, as initControl is for a node. Its value comes with
+-- noteOn (else its spec's init); the engine refuses a noteSetParams that
+-- changes it on a sounding note. What is computed from it alone is computed
+-- once per note: an initial phase, a sample start, a per-note choice.
+-- (It cannot size anything: a voice's memory is allocated with the node.)
+fn initNoteParam(name String, spec ControlSpec, shape AsShape = 1) S =
+    _noteParam(name, spec, shape asShape, true);
+
+fn _noteParam(name String, spec ControlSpec, s Shape, initOnly Bool) S {
+    let p = SignalExprKind.noteParam(spec, s chans, name, initOnly) _newSignalExpr;
     s.rank <= 1 ? p : p reshape(s)
 }
 
@@ -851,10 +915,15 @@ fn gate() S {
 -- audible pitch, so a slow tremolo's dips do not end a voice). `silence` 0
 -- turns skipping off entirely, `doneWhen` included: with 4 or 8 cheap
 -- voices the checks can cost more than skipping saves.
-fn voicer(maxVoices Int, voiceFn GraphFn, silence Float = 0.2) S {
+-- The count may be an instantiation argument, voicer(arg("voices", 8), ...):
+-- it is then given when a node is made, newNode(def, id, ["voices": 32]),
+-- and the voicer's output is voices x the voice's channels like any other
+-- size that depends on an argument.
+fn voicer(maxVoices Dim, voiceFn GraphFn, silence Float = 0.2) S {
     let bodyGraph = voiceFn _makeSubGraph;
     SignalExprKind.voicer(maxVoices, bodyGraph, silence max(0.0)) _newSignalExpr
 }
+fn voicer(maxVoices Int, voiceFn GraphFn, silence Float = 0.2) S = voicer(maxVoices asDim, voiceFn, silence);
 
 -- In a voice body: declare the voice done once its gate is off and `cond`
 -- is nonzero (for example its envelope has finished). Returns `x`, so it
@@ -922,6 +991,15 @@ fn debug(input S, label String = "debug", period Int = 4096, consecutive Int = 1
     input
 }
 
+-- The def is refused unless `input` changes no faster than `r`: for an
+-- argument a ugen reads as fixed, such as the delay time of `delayn`.
+-- `what` names it in the error. Returns the input unchanged.
+fn atMost(input AsSignal, r Rate, what String) S {
+    let x = input asSignal;
+    SignalExprKind.rateLimit(r, what) _newSignalExpr([x]);
+    x
+}
+
 ---------------------------------------------------------------------------
 -- Random numbers
 
@@ -929,28 +1007,21 @@ fn debug(input S, label String = "debug", period Int = 4096, consecutive Int = 1
 -- directly: the synthc importer has no lowering for RandOp.frand/irand (see
 -- lang/modules/synthc/importer.x, "FRand/IRand is not supported by the
 -- synthdef compiler") and urand's lowering is already exercised end-to-end.
-fn frand(lo Float, hi Float, chans Int = 1, rate Rate = Rate.audio) S =
-    lo + (hi - lo) * urand(chans, rate);
-fn frand(lo Float, hi Float, sh AsShape, rate Rate = Rate.audio) S =
-    lo + (hi - lo) * urand(sh, rate);
+fn frand(lo Float, hi Float, shape AsShape = 1, rate Rate = Rate.audio) S =
+    lo + (hi - lo) * urand(shape, rate);
 -- Uniform integer in [lo, hi] inclusive. Same urand-based construction as
 -- frand above, for the same reason (no synthc lowering for RandOp.irand);
 -- the min() guards the one-in-2^24 f32 case where u*(n) rounds up to n.
-fn irand(lo Int, hi Int, chans Int = 1, rate Rate = Rate.audio) S =
-    (lo + min(hi - lo, (urand(chans, rate) * (hi - lo + 1)) floor)) i32;
-fn irand(lo Int, hi Int, sh AsShape, rate Rate = Rate.audio) S =
-    (lo + min(hi - lo, (urand(sh, rate) * (hi - lo + 1)) floor)) i32;
-fn urand(chans Int = 1, rate Rate = Rate.audio) S = urand(chansShape(chans max(1)), rate);
-fn birand(chans Int = 1, rate Rate = Rate.audio) S = birand(chansShape(chans max(1)), rate);
-fn rand64(chans Int = 1, rate Rate = Rate.audio) S = rand64(chansShape(chans max(1)), rate);
-fn urand(sh AsShape, rate Rate = Rate.audio) S {
-    SignalExprKind.random(RandOp.unipolar, rate, sh asShape) _newSignalExpr
+fn irand(lo Int, hi Int, shape AsShape = 1, rate Rate = Rate.audio) S =
+    (lo + min(hi - lo, (urand(shape, rate) * (hi - lo + 1)) floor)) i32;
+fn urand(shape AsShape = 1, rate Rate = Rate.audio) S {
+    SignalExprKind.random(RandOp.unipolar, rate, shape asShape) _newSignalExpr
 }
-fn birand(sh AsShape, rate Rate = Rate.audio) S {
-    SignalExprKind.random(RandOp.bipolar, rate, sh asShape) _newSignalExpr
+fn birand(shape AsShape = 1, rate Rate = Rate.audio) S {
+    SignalExprKind.random(RandOp.bipolar, rate, shape asShape) _newSignalExpr
 }
-fn rand64(sh AsShape, rate Rate = Rate.audio) S {
-    SignalExprKind.random(RandOp.bits, rate, sh asShape) _newSignalExpr
+fn rand64(shape AsShape = 1, rate Rate = Rate.audio) S {
+    SignalExprKind.random(RandOp.bits, rate, shape asShape) _newSignalExpr
 }
 
 ---------------------------------------------------------------------------
@@ -967,6 +1038,10 @@ fn _newCompareOp(op CompareOp, a S, b S) S {
     SignalExprKind.compareop(op) _newSignalExpr([a, b])
 }
 
+-- An op node by its enum value (tables of ops: the ugen library manifest).
+fn unaryOp(op UnaryOp, a S) S = op _newUnaryOp(a);
+fn binaryOp(op BinaryOp, a S, b S) S = op _newBinaryOp(a, b);
+
 fn _newCastOp(op CastOp, a S) S {
     SignalExprKind.castop(op) _newSignalExpr([a])
 }
@@ -980,7 +1055,7 @@ fn ~ (a S) S = UnaryOp.bitNot _newUnaryOp(a);
 
 fn abs (a S) S = UnaryOp.abs _newUnaryOp(a);
 
-fn sign (a S) S = UnaryOp.sign _newUnaryOp(a);
+fn sign (a S) S = UnaryOp.sign _newUnaryOp(a);  -- -1, 0 or 1
 fn floor (a S) S = UnaryOp.floor _newUnaryOp(a);
 fn ceil (a S) S = UnaryOp.ceil _newUnaryOp(a);
 fn trunc (a S) S = UnaryOp.trunc _newUnaryOp(a);
@@ -1027,8 +1102,6 @@ fn clz (a S) S = UnaryOp.clz _newUnaryOp(a);
 fn ctz (a S) S = UnaryOp.ctz _newUnaryOp(a);
 fn clo (a S) S = UnaryOp.clo _newUnaryOp(a);
 fn cto (a S) S = UnaryOp.cto _newUnaryOp(a);
-fn rotr (a S) S = UnaryOp.rotr _newUnaryOp(a);
-fn rtol (a S) S = UnaryOp.rotl _newUnaryOp(a);
 fn bitCeil (a S) S = UnaryOp.bitCeil _newUnaryOp(a);
 fn bitFloor (a S) S = UnaryOp.bitFloor _newUnaryOp(a);
 fn bitWidth (a S) S = UnaryOp.bitWidth _newUnaryOp(a);
@@ -1086,6 +1159,15 @@ fn >>> (a S, b S) S = BinaryOp.unsignedShiftRight _newBinaryOp(a, b);
 fn >>> (a S, b AsConstantSignal) S = BinaryOp.unsignedShiftRight _newBinaryOp(a, b asSignal);
 fn >>> (a AsConstantSignal, b S) S = BinaryOp.unsignedShiftRight _newBinaryOp(a asSignal, b);
 
+-- rotate the bits of a by b places (modulo the width of the type)
+fn rotl (a S, b S) S = BinaryOp.rotl _newBinaryOp(a, b);
+fn rotl (a S, b AsConstantSignal) S = BinaryOp.rotl _newBinaryOp(a, b asSignal);
+fn rotl (a AsConstantSignal, b S) S = BinaryOp.rotl _newBinaryOp(a asSignal, b);
+
+fn rotr (a S, b S) S = BinaryOp.rotr _newBinaryOp(a, b);
+fn rotr (a S, b AsConstantSignal) S = BinaryOp.rotr _newBinaryOp(a, b asSignal);
+fn rotr (a AsConstantSignal, b S) S = BinaryOp.rotr _newBinaryOp(a asSignal, b);
+
 fn min (a S, b S) S = BinaryOp.min _newBinaryOp(a, b);
 fn min (a S, b AsConstantSignal) S = BinaryOp.min _newBinaryOp(a, b asSignal);
 fn min (a AsConstantSignal, b S) S = BinaryOp.min _newBinaryOp(a asSignal, b);
@@ -1109,6 +1191,24 @@ fn hypot (a AsConstantSignal, b S) S = BinaryOp.hypot _newBinaryOp(a asSignal, b
 fn copysign (a S, b S) S = BinaryOp.copysign _newBinaryOp(a, b);
 fn copysign (a S, b AsConstantSignal) S = BinaryOp.copysign _newBinaryOp(a, b asSignal);
 fn copysign (a AsConstantSignal, b S) S = BinaryOp.copysign _newBinaryOp(a asSignal, b);
+
+-- a bounced back and forth between 0 and b
+fn bend (a S, b S) S = BinaryOp.bend _newBinaryOp(a, b);
+fn bend (a S, b AsConstantSignal) S = BinaryOp.bend _newBinaryOp(a, b asSignal);
+fn bend (a AsConstantSignal, b S) S = BinaryOp.bend _newBinaryOp(a asSignal, b);
+
+-- -1, 0 or 1 as a is less than, equal to or greater than b
+fn cmp (a S, b S) S = BinaryOp.cmp _newBinaryOp(a, b);
+fn cmp (a S, b AsConstantSignal) S = BinaryOp.cmp _newBinaryOp(a, b asSignal);
+fn cmp (a AsConstantSignal, b S) S = BinaryOp.cmp _newBinaryOp(a asSignal, b);
+
+fn gcd (a S, b S) S = BinaryOp.gcd _newBinaryOp(a, b);
+fn gcd (a S, b AsConstantSignal) S = BinaryOp.gcd _newBinaryOp(a, b asSignal);
+fn gcd (a AsConstantSignal, b S) S = BinaryOp.gcd _newBinaryOp(a asSignal, b);
+
+fn lcm (a S, b S) S = BinaryOp.lcm _newBinaryOp(a, b);
+fn lcm (a S, b AsConstantSignal) S = BinaryOp.lcm _newBinaryOp(a, b asSignal);
+fn lcm (a AsConstantSignal, b S) S = BinaryOp.lcm _newBinaryOp(a asSignal, b);
 
 
 -- functions for using binary operators in space separated pipeline syntax.
@@ -1217,21 +1317,31 @@ fn bufferVar() BufferVar {
 	BufferVar { id: _nextBufferVarId() } _addToGraph
 }
 
-fn read(b BufferVar, index Int, chans Int = 1, startChan Int = 0) S {
-	SignalExprKind.buffer(b, BufferOp.fixRead(index, chans, startChan)) _newSignalExpr
+-- A read is elementwise over its index: each channel of the index is a read
+-- position of its own. `shape` is the shape of the buffer channels read,
+-- startChan, startChan + 1, ... in row-major order; it broadcasts against
+-- the index as any operand does. A count c is a row: one position reads
+-- c channels, c positions read a channel each, and an [n, 1] index gives
+-- [n, c]. Channels of shape [m, 1] lie on the first axis:
+-- a row of n positions gives [m, n].
+fn read(b BufferVar, index Int, shape AsShape = 1, startChan Int = 0) S {
+	SignalExprKind.buffer(b, BufferOp.fixRead(index, shape asShape, startChan)) _newSignalExpr
 }
 
 fn vread(b BufferVar, index AsSignal, interp Interpolation = Interpolation.cubic,
-         chans Int = 1, startChan Int = 0) S {
-	SignalExprKind.buffer(b, BufferOp.vread(interp, chans, startChan)) _newSignalExpr([index asSignal])
+         shape AsShape = 1, startChan Int = 0) S {
+	SignalExprKind.buffer(b, BufferOp.vread(interp, shape asShape, startChan)) _newSignalExpr([index asSignal])
 }
 
-fn write(b BufferVar, value AsSignal, index AsSignal, chans Int = 0, startChan Int = 0) S {
-	SignalExprKind.buffer(b, BufferOp.write(chans, startChan)) _newSignalExpr([value asSignal, index asSignal])
+-- Writes value at frame index; value and index broadcast against each other.
+-- Returns the value, as a delay write does.
+fn write(b BufferVar, value AsSignal, index AsSignal, chans AsDim = 0, startChan Int = 0) S {
+	let sig = value asSignal;
+	SignalExprKind.buffer(b, BufferOp.write(chans asDim, startChan)) _newSignalExpr([sig, index asSignal]);
+	sig
 }
-fn write(value AsSignal, b BufferVar, index AsSignal, chans Int = 0, startChan Int = 0) S {
-	SignalExprKind.buffer(b, BufferOp.write(chans, startChan)) _newSignalExpr([value asSignal, index asSignal])
-}
+fn write(value AsSignal, b BufferVar, index AsSignal, chans AsDim = 0, startChan Int = 0) S =
+	b write(value, index, chans, startChan);
 
 fn length(b BufferVar) S {
 	SignalExprKind.buffer(b, BufferOp.length) _newSignalExpr
@@ -1253,13 +1363,16 @@ fn lookup(b SampleBankVar, pitch AsSignal, velocity AsSignal) BankSample {
 		SignalExprKind.bankLookup(b) _newSignalExpr([pitch asSignal, velocity asSignal]) }
 }
 
-fn read(h BankSample, index Int, chans Int = 1, startChan Int = 0) S {
-	SignalExprKind.bank(BankOp.fixRead(index, chans, startChan)) _newSignalExpr([h.expr])
+-- With several channels of pitch or velocity each is a lookup of its own,
+-- and what is read from the result has a channel for each.
+-- `chans` as in a buffer read.
+fn read(h BankSample, index Int, shape AsShape = 1, startChan Int = 0) S {
+	SignalExprKind.bank(BankOp.fixRead(index, shape asShape, startChan)) _newSignalExpr([h.expr])
 }
 
 fn vread(h BankSample, index AsSignal, interp Interpolation = Interpolation.cubic,
-         chans Int = 1, startChan Int = 0) S {
-	SignalExprKind.bank(BankOp.vread(interp, chans, startChan)) _newSignalExpr([h.expr, index asSignal])
+         shape AsShape = 1, startChan Int = 0) S {
+	SignalExprKind.bank(BankOp.vread(interp, shape asShape, startChan)) _newSignalExpr([h.expr, index asSignal])
 }
 
 -- Metadata of the resolved sample (reset-rate signals): the MIDI note at
@@ -1371,13 +1484,24 @@ fn transpose(a S) S = SignalExprKind.vecop(VecOp.permute([Int]())) _newSignalExp
 fn transpose(a S, perm [Int]) S = SignalExprKind.vecop(VecOp.permute(perm)) _newSignalExpr([a]);
 
 -- The same channels in a new shape (one dim may be -1: whatever is left).
-fn reshape(a S, dims [Int]) S = SignalExprKind.vecop(VecOp.reshape(dims)) _newSignalExpr([a]);
-fn reshape(a S, sh Shape) S = a reshape(sh dimsInUse);
+fn reshape(a S, dims [Dim]) S = SignalExprKind.vecop(VecOp.reshape(dims)) _newSignalExpr([a]);
+fn reshape(a S, dims [Int]) S {
+	var d [Dim] = [];
+	for (x : dims) { d push!(x asDim); }
+	a reshape(d)
+}
+fn reshape(a S, sh Shape) S {
+	var d [Dim] = [];
+	var k = MAX_RANK - sh.rank;
+	while (k < MAX_RANK) { d push!(sh.dims[k]); k = k + 1; }
+	a reshape(d)
+}
 
 -- Concatenation along an axis; the other dims must agree.
-fn join(a [S], axis Int = -1) S = SignalExprKind.vecop(VecOp.join(axis, false)) _newSignalExpr(a);
--- The signals (all of one shape) along a new axis, which is `axis` of the
--- result: [l, r] stack is a 2 x n matrix of n-channel l and r.
+fn join(a [S], axis Int = -1) S = a length == 1 ? a[0] : SignalExprKind.vecop(VecOp.join(axis, false)) _newSignalExpr(a);
+-- The signals along a new axis, which is `axis` of the result: [l, r] stack
+-- is a 2 x n matrix of n-channel l and r. Signals of different shapes are
+-- broadcast against each other first, as the operands of + are.
 fn stack(a [S], axis Int = 0) S = SignalExprKind.vecop(VecOp.join(axis, true)) _newSignalExpr(a);
 
 -- reduce(op): every channel to one. reduce(op, axis): along an axis, which
@@ -1420,6 +1544,12 @@ fn _makeTopGraph(f GraphFn) SignalGraph {
 	var `bufferVarIds Int = 0;
 	var `sampleBankVarIds Int = 0;
 	var `delayWrites [Int: S] = [:];   -- delayVar id -> written signal (for d(0))
+	-- the def's instantiation arguments and their conditions
+	var `dimArgs [DimArg] = [];
+	var `dimDerived [DimDerived] = [];
+	var `dimConds [DimCond] = [];
+	var `dimFixedNames [String] = [];
+	var `dimErrors [String] = [];
 
 	let root S = f();
 
@@ -1429,6 +1559,10 @@ fn _makeTopGraph(f GraphFn) SignalGraph {
 		buffers: `curGraphBuffers,
 		sampleBanks: `curGraphSampleBanks,
 		root: root,
+		dimArgs: `dimArgs,
+		dimDerived: `dimDerived,
+		dimConds: `dimConds,
+		dimErrors: `dimErrors,
 	};
 
 	graph
@@ -1449,6 +1583,10 @@ fn _makeSubGraph(f GraphFn) SignalGraph {
 		buffers: `curGraphBuffers,
 		sampleBanks: `curGraphSampleBanks,
 		root: root,
+		dimArgs: `dimArgs,
+		dimDerived: `dimDerived,
+		dimConds: `dimConds,
+		dimErrors: `dimErrors,
 	};
 
 	graph
@@ -1469,6 +1607,10 @@ fn _makeSubGraph1 (f GraphFn1, x S) SignalGraph {
 		buffers: `curGraphBuffers,
 		sampleBanks: `curGraphSampleBanks,
 		root: root,
+		dimArgs: `dimArgs,
+		dimDerived: `dimDerived,
+		dimConds: `dimConds,
+		dimErrors: `dimErrors,
 	};
 
 	graph
@@ -1574,6 +1716,39 @@ fn play(defName String) Int {
 	let nodeID = _nextNodeID;
 	_nextNodeID = _nextNodeID + 1;
 	play(defName, nodeID)
+}
+
+-- With instantiation arguments (a def made with defSynthArgs, or any def
+-- that takes them: ae.defArgs), by position or by name:
+--     play("gainN", [4]);   play("gainN", ["chans": 4]);
+fn play(defName String, nodeID Int, args [Int]) Int {
+	synthDefReady(defName) await;
+	ae.begin();
+	ae.newNode(defName, nodeID, args);
+	ae.connect(nodeID, 0, 0, 0);
+	ae.sched(0);
+	nodeID
+}
+
+fn play(defName String, args [Int]) Int {
+	let nodeID = _nextNodeID;
+	_nextNodeID = _nextNodeID + 1;
+	play(defName, nodeID, args)
+}
+
+fn play(defName String, nodeID Int, named [String: Int]) Int {
+	synthDefReady(defName) await;
+	ae.begin();
+	ae.newNode(defName, nodeID, named);
+	ae.connect(nodeID, 0, 0, 0);
+	ae.sched(0);
+	nodeID
+}
+
+fn play(defName String, named [String: Int]) Int {
+	let nodeID = _nextNodeID;
+	_nextNodeID = _nextNodeID + 1;
+	play(defName, nodeID, named)
 }
 
 fn stop(nodeID Int) Int {

@@ -8,12 +8,8 @@ const twopi = 2 * pi;
 -- safe division.
 fn divz(numer, denom, otherwise) = select2(denom == 0.0, otherwise, numer / denom);
 
-fn sign(x) = (x > 0) - (x < 0);
-
-fn cmp(a, b) = (a > b) - (a < b);
-
 fn ustep(x) = (x > 0);
-fn ustepz(x) = sgn(x) uni;
+fn ustepz(x) = sign(x) uni;
 
 fn cmpl(x) = 1 - x;  -- complement
 
@@ -31,9 +27,9 @@ fn cb(x) = x * x * x;
 fn qu(x) = x sq sq;
 
 fn ssq(x) = x * x abs;  -- signed square
-fn ssqrt(x) = x sgn * x abs sqrt;  -- signed real square root
+fn ssqrt(x) = x sign * x abs sqrt;  -- signed real square root
 
-fn spow(x, y) = x sgn * x abs pow(y);  -- signed pow
+fn spow(x, y) = x sign * x abs pow(y);  -- signed pow
 
 fn sin2pi(x) = sinpi(2 * x);
 fn cos2pi(x) = cospi(2 * x);
@@ -118,21 +114,21 @@ fn softclip(x) {
 	select2(ax < 0.5, x, (ax - 0.25) / x)
 }
 
-fn sigmoid0(x) = select2(abs(x)>1.5, sgn(x), x - (4/27)*cb(x));
+fn sigmoid0(x) = select2(abs(x)>1.5, sign(x), x - (4/27)*cb(x));
 fn sigmoid1(x) = erf(sqrt(pi)/2*x);
 fn sigmoid2(x) = 2*x/(abs(2*x)+3/(2+4*sq(x)));
 fn sigmoid3(x) = (27*x+cb(x))/(27+9*sq(x));
 fn sigmoid4(x) = tanh(x);
-fn sigmoid5(x) = sgn(x)*(1-1/(1+abs(x)+sq(x)+qu(x)));
+fn sigmoid5(x) = sign(x)*(1-1/(1+abs(x)+sq(x)+qu(x)));
 fn sigmoid6(x) = x / sqrt(x sq + 1);
 fn sigmoid7(x) = (2/pi)*atan(pi/2*x);
 fn sigmoid8(x) = x/(1+abs(x));
 
 --
 
-fn isuni(x) = 0 <= x && x <= 1;  -- is in unipolar range
+fn isuni(x) = (0 <= x) * (x <= 1);  -- is in unipolar range
 
-fn isbi(x) = -1 <= x && x <= 1;  -- is in bipolar range
+fn isbi(x) = (-1 <= x) * (x <= 1);  -- is in bipolar range
 
 fn isint(x) = x == x floor;
 
@@ -201,7 +197,7 @@ fn warp_pow(x, p) = pow(x, p);  -- reciprocal of p gives a curve inverted around
 
 fn warp_sin(x) = sinpi(0.5 * x);  -- warp_asin is the inverse about y = x.
 
-fn warp_asin(x) = (2 / pi) * arcsin(x);
+fn warp_asin(x) = (2 / pi) * asin(x);
 
 
 -- unipolar to unipolar warps, double reflection (i.e., rotated 180 about (.5, .5))
@@ -209,7 +205,7 @@ fn warp_pow_r(x, p) = 1 - pow(1 - x, p);  -- reciprocal of p gives a curve inver
 
 fn warp_sin_r(x) = 1 - sinpi(0.5 * (1 - x));  -- warp_asinR is the inverse about y = x.
 
-fn warp_asin_r(x) = 1 - (2 / pi) * arcsin(1 - x);
+fn warp_asin_r(x) = 1 - (2 / pi) * asin(1 - x);
 
 
 -- unipolar to unipolar S warps
@@ -237,7 +233,7 @@ fn bwarp(x, w) {  -- bipolar to bipolar warping
 fn bswarp(x, w) {  -- bipolar to bipolar S warping
     select2(x == 0, 0, {
     	let wx = w * x;
-    	let sx = x sgn;
+	let sx = x sign;
     	sx * (wx - x) / (2 * wx - sx * w - x)
 	})
 }
@@ -358,7 +354,7 @@ fn absbelow(x, a) = select2(x abs < a, x, 0);
 
 fn zapgremlins(x) {
     let ax = x abs;
-    select2(1e-15 < ax && ax < 1e15, x, 0);
+    select2((1e-15 < ax) * (ax < 1e15), x, 0)
 }
 
 fn decayCoeff(n, amp) = amp pow(1/n);  -- calculate coefficient to decay to amp in n cycles.
@@ -445,13 +441,13 @@ fn setResetToggle(s S, r S, t S) S {
 	y <- select2(r > 0, 0, select2(s > 0, 1, select2(t > 0, 1 - y(1), y(1))))
 }
 
--- trigger divider
-fn trDiv(x S, n, offset=0) {
+-- trigger divider: passes one trigger in every n, the one numbered offset
+fn trDiv(x S, n AsSignal, offset AsSignal = 0) S {
 	let t = x > 0;
 	let c = delayVar();
 	let c1 = c(1);
-	c <- (c1 + t) i32 % n;
-	y <- t * (c1 == offset)
+	c <- (c1 + t) i32 % (n asSignal i32);
+	t * (c1 == offset asSignal)
 }
 
 -- trigger counter with reset
@@ -723,7 +719,7 @@ fn rpanfun(x AsSignal) {
 fn panfuns(x AsSignal) = [x, 1 - x] panfun;
 
 fn pan(x S, pos S) [S] = x * pos uni panfuns;
-fn pan(x S, pos AsConstantSignal) [S] = x * pos uni panfuns;
+fn pan(x S, pos AsConstantSignal) [S] = x * pos asSignal uni panfuns;
 
 -- signal movement
 fn rising(x S)   S = x > x z1;
@@ -785,24 +781,22 @@ fn xline(lo, hi, dur) S = lo * (hi / lo) pow(ramp(dur));
 -- the output continuous -- the same trick the original delay-indexed
 -- version used.
 
-fn lfnoise0(freq S, chans Int) S = lfnoise0(freq, chansShape(chans max(1)));
-fn lfnoise0(freq S, sh AsShape) S {
+fn lfnoise0(freq S, shape AsShape) S {
 	let trig = freq phasor eoc;
-	let y = delayVar() init(1, birand(sh, Rate.init));
-	if_((trig sum) > 0, fn(){ y <- select2(trig, white(sh), y(1)) });
+	let y = delayVar() init(1, birand(shape, Rate.init));
+	if_((trig sum) > 0, fn(){ y <- select2(trig, white(shape), y(1)) });
 	y(1)
 }
 
-fn lfnoise1(freq S, chans Int) S = lfnoise1(freq, chansShape(chans max(1)));
-fn lfnoise1(freq S, sh AsShape) S {
+fn lfnoise1(freq S, shape AsShape) S {
 	let p = freq phasor;
 	let trig = p eoc;
-	let a = delayVar() init(1, birand(sh, Rate.init));  -- segment start
-	let b = delayVar() init(1, birand(sh, Rate.init));  -- segment end
+	let a = delayVar() init(1, birand(shape, Rate.init));  -- segment start
+	let b = delayVar() init(1, birand(shape, Rate.init));  -- segment end
 	if_((trig sum) > 0, fn(){
 		let b1 = b(1);
 		a <- select2(trig, b1, a(1));
-		b <- select2(trig, white(sh), b1)
+		b <- select2(trig, white(shape), b1)
 	});
 	let q = z1(p);
 	let a1 = a(1);
@@ -812,14 +806,13 @@ fn lfnoise1(freq S, sh AsShape) S {
 -- Cubic (Catmull-Rom) noise, one period of latency so the curve has a point
 -- ahead of it. Stands in for SC's LFNoise2 (parabolic) when translating SC
 -- examples, since only the cubic variant is available here.
-fn lfnoise3(freq S, chans Int) S = lfnoise3(freq, chansShape(chans max(1)));
-fn lfnoise3(freq S, sh AsShape) S {
+fn lfnoise3(freq S, shape AsShape) S {
 	let p = freq phasor;
 	let trig = p eoc;
-	let y0 = delayVar() init(1, birand(sh, Rate.init));  -- newest
-	let y1 = delayVar() init(1, birand(sh, Rate.init));
-	let y2 = delayVar() init(1, birand(sh, Rate.init));
-	let y3 = delayVar() init(1, birand(sh, Rate.init));  -- oldest
+	let y0 = delayVar() init(1, birand(shape, Rate.init));  -- newest
+	let y1 = delayVar() init(1, birand(shape, Rate.init));
+	let y2 = delayVar() init(1, birand(shape, Rate.init));
+	let y3 = delayVar() init(1, birand(shape, Rate.init));  -- oldest
 	if_((trig sum) > 0, fn(){
 		let v0 = y0(1);
 		let v1 = y1(1);
@@ -827,7 +820,7 @@ fn lfnoise3(freq S, sh AsShape) S {
 		y3 <- select2(trig, v2, y3(1));
 		y2 <- select2(trig, v1, v2);
 		y1 <- select2(trig, v0, v1);
-		y0 <- select2(trig, white(sh), v0)
+		y0 <- select2(trig, white(shape), v0)
 	});
 	let q = z1(p);
 	let n0 = y0(1);
@@ -887,41 +880,34 @@ fn pinkingFilterEcoMat(x S) S
     0.1848 * x + d write(aCoeffs * d(1) + bCoeffs * x) sum;
 }
 
-fn pinkmf(chans Int = 1) S = 0.25 * white(chans) pinkingFilterMat;
-fn pinkmfe(chans Int = 1) S = 0.25 * white(chans) pinkingFilterEcoMat;
+fn pinkmf(shape AsShape = 1) S = 0.25 * white(shape) pinkingFilterMat;
+fn pinkmfe(shape AsShape = 1) S = 0.25 * white(shape) pinkingFilterEcoMat;
 */
 
 
-fn white(chans Int = 1) S = birand(chans);
-fn white(sh AsShape) S = birand(sh);
+fn white(shape AsShape = 1) S = birand(shape);
 
 -- Measured at fs = 48 kHz: 1/f within +/-0.05 dB from 100 Hz to Nyquist
 -- (+/-0.2 dB from 20 Hz); flattens to white below ~10 Hz (lowest pole).
-fn pinkf(chans Int = 1) S = 0.25 * white(chans) pinkingFilter;
-fn pinkf(sh AsShape) S = 0.25 * white(sh) pinkingFilter;
+fn pinkf(shape AsShape = 1) S = 0.25 * white(shape) pinkingFilter;
 
 -- Measured at fs = 48 kHz: 1/f within +/-0.6 dB over 20 Hz-20 kHz;
 -- flattens to white below ~20 Hz.
-fn pinkfe(chans Int = 1) S = 0.25 * white(chans) pinkingFilterEco;
-fn pinkfe(sh AsShape) S = 0.25 * white(sh) pinkingFilterEco;
+fn pinkfe(shape AsShape = 1) S = 0.25 * white(shape) pinkingFilterEco;
 
 
-fn violet(chans Int = 1) S = 0.5 * white(chans) diff;
-fn violet(sh AsShape) S = 0.5 * white(sh) diff;
+fn violet(shape AsShape = 1) S = 0.5 * white(shape) diff;
 
-fn blue(chans Int = 1) S = 2.0 * pinkf(chans) diff;
-fn blue(sh AsShape) S = 2.0 * pinkf(sh) diff;
+fn blue(shape AsShape = 1) S = 2.0 * pinkf(shape) diff;
 
-fn red(chans Int = 1, a=0.05) S = red(chansShape(chans max(1)), a);
-fn red(sh AsShape, a Float = 0.05) S {
+fn red(shape AsShape = 1, a Float = 0.05) S {
 	let y = delayVar();
-	y <- (y(1) + sh birand * a) bfold_cheaper
+	y <- (y(1) + shape birand * a) bfold_cheaper
 }
 
-fn gray(chans Int = 1) S = gray(chansShape(chans max(1)));
-fn gray(sh AsShape) S {
-	let r = delayVar() init(1, rand64(sh, Rate.init));
-	(r <- r(1) ^ (1 << (rand64(sh) & 63))) f64 * 1.084202172485504434e-19 |> f32
+fn gray(shape AsShape = 1) S {
+	let r = delayVar() init(1, rand64(shape, Rate.init));
+	(r <- r(1) ^ (1 << (rand64(shape) & 63))) f64 * 1.084202172485504434e-19 |> f32
 }
 
 -- pink noise: the SuperCollider PinkNoise algorithm (Voss-McCartney with
@@ -972,44 +958,60 @@ fn _pink1() S {
 	((total + 40 * aux - 2522015791327477760 i64) f64) * 4.336808689942017736e-19 |> f32
 }
 
-fn pink(chans Int = 1) S {
-	if (chans == 1) { return _pink1(); }
-	var v [S] = [];
-	for (i : (1..chans)) { v push!(_pink1()); }
-	v join
+-- The same for n channels, each with dice and draws of its own. The dice
+-- are one row, 16 to a channel, so that n may depend on an argument and
+-- one die a channel is replaced each sample.
+fn _pinks(n Dim) S {
+	let kw = [39, 29, 36, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32] vec i64;
+	let sh = chansShape(n);
+	let first = (fill(sh, 16) scan(BinaryOp.add)) - 16;   -- each channel's first die
+
+	let r = rand64(sh);
+	let k = r ctz & 15;
+	let newDie = r >>> 11 i64;
+
+	let dice0 = rand64(matrix(n, 16), Rate.init) >>> 11 i64;
+	let d = delayVar() init(1, dice0 reshape(shape([n * 16])));
+	let t = delayVar() init(1, (dice0 * kw) reduce(BinaryOp.add, -1));
+
+	let prev = d(1) at(first + k);
+	d(1) put(first + k, newDie) write(d);
+	let total = (t(1) + kw at(k) * (newDie - prev)) write(t);
+
+	let r2 = rand64(sh);
+	let a = delayVar() init(1, rand64(sh, Rate.init) >>> 11 i64);
+	let aux = ((r2 & 3) != 0) select2(r2 >>> 11 i64, a(1)) write(a);
+
+	((total + 40 * aux - 2522015791327477760 i64) f64) * 4.336808689942017736e-19 |> f32
 }
+
 -- Independent generators for each channel of the shape.
-fn pink(sh AsShape) S {
-	let s = sh asShape;
-	let p = pink(s chans);
-	s.rank <= 1 ? p : p reshape(s)
+fn pink(shape AsShape = 1) S {
+	let s = shape asShape;
+	if (s.rank == 0) { return _pink1(); }
+	let p = _pinks(s chansDim);
+	s.rank == 1 ? p : p reshape(s)
 }
 
 -- 1 with probability `prob`, else zero, each sample.
-fn coin(prob AsSignal, chans Int = 1) S = urand(chans) < prob;
-fn coin(prob AsSignal, sh AsShape) S = urand(sh) < prob;
+fn coin(prob AsSignal, shape AsShape = 1) S = urand(shape) < prob;
 
 -- velvet noise = `density` 1's each second (on average), otherwise zero.
-fn velvet(density AsSignal, chans Int = 1) S = coin(density * T(), chans);
-fn velvet(density AsSignal, sh AsShape) S = coin(density * T(), sh);
+fn velvet(density AsSignal, shape AsShape = 1) S = coin(density * T(), shape);
 
 -- dust = `density` values of random unipolar values each second (on average), otherwise zero.
-fn dust(density AsSignal, chans Int = 1) S = urand(chans) * velvet(density, chans);
-fn dust(density AsSignal, sh AsShape) S = urand(sh) * velvet(density, sh);
+fn dust(density AsSignal, shape AsShape = 1) S = urand(shape) * velvet(density, shape);
 
 -- dust2 = `density` values of random bipolar values each second (on average), otherwise zero.
-fn dust2(density AsSignal, chans Int = 1) S = birand(chans) * velvet(density, chans);
-fn dust2(density AsSignal, sh AsShape) S = birand(sh) * velvet(density, sh);
+fn dust2(density AsSignal, shape AsShape = 1) S = birand(shape) * velvet(density, shape);
 
 -- randomly panned, randomly timed, random amplitude impulses: a 2 x chans
 -- matrix (row 0 left, row 1 right); `sum(cols)` mixes it to stereo.
-fn pandust(density AsSignal, chans Int = 1) S = urand(chans) panfuns stack * velvet(density, chans);
+fn pandust(density AsSignal, shape AsShape = 1) S = urand(shape) panfuns stack * velvet(density, shape);
 
-fn dustep(freq AsSignal, chans Int = 1) S = white(chans) sampleAndHold(velvet(freq, chans));
-fn dustep(freq AsSignal, sh AsShape) S = white(sh) sampleAndHold(velvet(freq, sh));
+fn dustep(freq AsSignal, shape AsShape = 1) S = white(shape) sampleAndHold(velvet(freq, shape));
 
-fn exprand(a AsSignal, b AsSignal, chans Int = 1, rate = Rate.audio) S = urand(chans, rate) uniexp(a, b);
-fn exprand(a AsSignal, b AsSignal, sh AsShape, rate = Rate.audio) S = urand(sh, rate) uniexp(a, b);
+fn exprand(a AsSignal, b AsSignal, shape AsShape = 1, rate = Rate.audio) S = urand(shape, rate) uniexp(a, b);
 
 
 -- mouse input
@@ -1354,8 +1356,10 @@ fn comb(x S, delayTime AsSignal, maxDelayTime AsSignal, decayTime AsSignal, inte
 }
 
 -- no interpolation comb delay
+-- The delay time is fixed: a constant or a value known when the node is made.
 fn combn(x S, delayTime AsSignal, decayTime AsSignal) S {
-	x comb(delayTime, delayTime, decayTime, Interpolation.none)
+	let t = delayTime atMost(Rate.init, "the delay time of combn");
+	x comb(t, t, decayTime, Interpolation.none)
 }
 
 -- linear interpolation comb delay
@@ -1370,11 +1374,13 @@ fn combc(x S, delayTime AsSignal, maxDelayTime AsSignal, decayTime AsSignal) S {
 
 
 -- plain (no feedback) delay lines -- SC's DelayN/DelayC.
+-- The delay time is fixed: a constant or a value known when the node is made.
 fn delayn(x S, delayTime AsSignal, maxDelayTime AsSignal) S {
+	let t = delayTime atMost(Rate.init, "the delay time of delayn");
 	let maxDelaySamples = maxDelayTime * fs();
 	let y = delayVar(maxDelaySamples);
 	y <- x;
-	y(delayTime * fs(), Interpolation.none)
+	y(t * fs(), Interpolation.none)
 }
 
 fn delayc(x S, delayTime AsSignal, maxDelayTime AsSignal) S {
@@ -1398,8 +1404,10 @@ fn alpas(x S, delayTime AsSignal, maxDelayTime AsSignal, decayTime AsSignal, int
 }
 
 -- no interpolation all pass delay
+-- The delay time is fixed: a constant or a value known when the node is made.
 fn alpasn(x S, delayTime AsSignal, decayTime AsSignal) S {
-	x alpas(delayTime, delayTime, decayTime, Interpolation.none)
+	let t = delayTime atMost(Rate.init, "the delay time of alpasn");
+	x alpas(t, t, decayTime, Interpolation.none)
 }
 
 -- linear interpolation all pass delay

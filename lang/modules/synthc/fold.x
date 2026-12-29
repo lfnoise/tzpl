@@ -93,8 +93,15 @@ fn _imodFloored(x Int, y Int) Int {
 ---------------------------------------------------------------------------
 -- Unary
 
+-- The helpers of tzpl_matrix_transform.hpp, for constants.
+fn _idiv(x Int, y Int) Int = y == 0 ? 0 : x // y;
+fn _bendI(x Int, y Int) Int = y == 0 ? 0 : y - (y - _imodFloored(x, 2 * y)) abs;
+fn _bendF(x Float, y Float) Float = y - (y - _fmodFloored(x, 2.0 * y)) abs;
+-- 0 where the power of two does not fit
+fn _bitCeil(x Int) Int = x < 0 && x != 1 << 63 ? 0 : x bitCeil;
+
 fn _applyFloatUnary(op UnaryOp, x Float) Float = match (op) {
-	neg: 0.0 - x;  abs: x abs;
+	neg: 0.0 - x;  abs: x abs;  sign: x sign toFloat;
 	floor: x floor;  ceil: x ceil;  trunc: x trunc;  round: x round;
 	sqrt: x sqrt;  cbrt: x cbrt;
 	log: x log;  log2: x log2;  log10: x log10;  log1p: x log1p;
@@ -104,13 +111,14 @@ fn _applyFloatUnary(op UnaryOp, x Float) Float = match (op) {
 	sinh: x sinh;  cosh: x cosh;  tanh: x tanh;
 	asinh: x asinh;  acosh: x acosh;  atanh: x atanh;
 	sinpi: (PI * x) sin;  cospi: (PI * x) cos;  tanpi: (PI * x) tan;
-	erf: x erf;  erfc: x erfc;
+	erf: x erf;  erfc: x erfc;  lgamma: x lgamma;  tgamma: x tgamma;
 	_: x;            -- unreachable for supported ops
 };
 
 fn _applyIntUnary(op UnaryOp, x Int) Int = match (op) {
-	neg: 0 - x;  abs: x abs;  not: x == 0 ? 1 : 0;  bitNot: ~x;
-	clz: x clz;  ctz: x ctz;
+	neg: 0 - x;  abs: x abs;  sign: x sign;  not: x == 0 ? 1 : 0;  bitNot: ~x;
+	clz: x clz;  ctz: x ctz;  clo: x clo;  cto: x cto;
+	bitCeil: x _bitCeil;  bitFloor: x bitFloor;  hasSingleBit: x hasSingleBit ? 1 : 0;
 	popCount: x popCount;  bitWidth: x bitWidth;
 	_: x;
 };
@@ -120,7 +128,13 @@ fn _applyIntUnary(op UnaryOp, x Int) Int = match (op) {
 -- garbage, so the importer must decline and leave the node unfolded (the
 -- reference compiler emits the unfolded op, which then fails to compile --
 -- refusing loudly beats folding wrong).
-fn canFoldUnary(v ConstVal, op UnaryOp) Bool = !(op isIntUnop) || v _isInts;
+-- An op whose value depends on the width of the type folds only for i64,
+-- the width the interpreter computes at: elsewhere the plugin computes it.
+fn _needsWidth(op UnaryOp) Bool = op isIntUnop && op != UnaryOp.not && op != UnaryOp.bitNot;
+fn _needsWidth(op BinaryOp) Bool = op == BinaryOp.rotl || op == BinaryOp.rotr || op == BinaryOp.unsignedShiftRight;
+
+fn canFoldUnary(v ConstVal, t NumType, op UnaryOp) Bool =
+	!(op isIntUnop) || (v _isInts && (!(op _needsWidth) || t == INT64));
 
 -- Returns the folded ConstVal. Float unary ops promote int storage to float.
 fn foldUnary(v ConstVal, op UnaryOp) ConstVal {
@@ -143,7 +157,7 @@ fn foldUnary(v ConstVal, op UnaryOp) ConstVal {
 
 fn _applyFloatBinary(op BinaryOp, x Float, y Float) Float = match (op) {
 	add: x + y;  sub: x - y;  mul: x * y;  div: x / y;
-	mod: _fmodFloored(x, y);
+	mod: _fmodFloored(x, y);  bend: _bendF(x, y);  cmp: cmp(x, y) toFloat;
 	min: min(x, y);  max: max(x, y);
 	pow: pow(x, y);  hypot: hypot(x, y);  atan2: atan2(x, y);  copysign: copysign(x, y);
 	_: x;
@@ -151,12 +165,17 @@ fn _applyFloatBinary(op BinaryOp, x Float, y Float) Float = match (op) {
 
 fn _applyIntBinary(op BinaryOp, x Int, y Int) Int = match (op) {
 	add: x + y;  sub: x - y;  mul: x * y;  div: x // y;
-	mod: _imodFloored(x, y);
+	mod: _imodFloored(x, y);  bend: _bendI(x, y);  cmp: cmp(x, y);
+	idiv: _idiv(x, y);  gcd: gcd(x, y);  lcm: lcm(x, y);  rotl: rotl(x, y);  rotr: rotr(x, y);
 	bitAnd: x & y;  bitOr: x | y;  bitXor: x ^ y;
-	shiftLeft: x << y;  shiftRight: x >> y;  unsignedShiftRight: x >> y;
+	shiftLeft: x << y;  shiftRight: x >> y;  unsignedShiftRight: x >>> y;
 	min: min(x, y);  max: max(x, y);
 	_: x;
 };
+
+-- As canFoldUnary, for the integer-only binary ops.
+fn canFoldBinary(a ConstVal, b ConstVal, t NumType, op BinaryOp) Bool =
+	!(op isIntBinop) || (a _isInts && b _isInts && (!(op _needsWidth) || t == INT64));
 
 fn foldBinary(a ConstVal, b ConstVal, op BinaryOp) ConstVal {
 	let n = _broadcastSize(a, b);
@@ -213,18 +232,18 @@ fn foldReduce(v ConstVal, cols Int, op BinaryOp) ConstVal = match (v) {
 };
 
 ---------------------------------------------------------------------------
--- Compare (result is always an i64 vector: -1 true, 0 false)
+-- Compare (result is always an i64 vector: 1 true, 0 false, as the plugin computes)
 
 fn _cmpF(op CompareOp, x Float, y Float) Int = match (op) {
-	lt: x < y ? -1 : 0;  le: x <= y ? -1 : 0;
-	eq: x == y ? -1 : 0;  ne: x != y ? -1 : 0;
-	ge: x >= y ? -1 : 0;  gt: x > y ? -1 : 0;
+	lt: x < y ? 1 : 0;  le: x <= y ? 1 : 0;
+	eq: x == y ? 1 : 0;  ne: x != y ? 1 : 0;
+	ge: x >= y ? 1 : 0;  gt: x > y ? 1 : 0;
 };
 
 fn _cmpI(op CompareOp, x Int, y Int) Int = match (op) {
-	lt: x < y ? -1 : 0;  le: x <= y ? -1 : 0;
-	eq: x == y ? -1 : 0;  ne: x != y ? -1 : 0;
-	ge: x >= y ? -1 : 0;  gt: x > y ? -1 : 0;
+	lt: x < y ? 1 : 0;  le: x <= y ? 1 : 0;
+	eq: x == y ? 1 : 0;  ne: x != y ? 1 : 0;
+	ge: x >= y ? 1 : 0;  gt: x > y ? 1 : 0;
 };
 
 fn foldCompare(a ConstVal, b ConstVal, op CompareOp) ConstVal {

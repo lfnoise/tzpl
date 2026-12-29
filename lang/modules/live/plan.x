@@ -35,7 +35,7 @@ fn shapeTag(sh Shape) String {
 	var d = MAX_RANK - r;
 	while (d < MAX_RANK) {
 		if (out length > 0) { out = out $ "x"; }
-		out = out $ sh.dims[d] toString;
+		out = out $ sh dimAt(d) toString;
 		d = d + 1;
 	}
 	out
@@ -49,6 +49,11 @@ fn pxDefName(silo Int, serial Int) String =
 fn pxRefName(idx Int) String = "pxref" $ idx toString;
 
 fn isPxRefName(name String) Bool = name startsWith("pxref");
+
+-- A proxy's graph def source (live.proxy, `p <- fn() G`). Not the synth
+-- def's name, so a graph def never replaces a plugin def or the reverse.
+fn pxGraphDefName(silo Int, serial Int) String =
+    "_pxg" $ silo toString $ "_" $ serial toString;
 
 ---------------------------------------------------------------------------
 -- Graph wrapping
@@ -143,12 +148,35 @@ fn scanControls(g SignalGraph) [String] {
 fn _scanControlsInto(g SignalGraph, out [String]) Void {
     for (e : g.exprs) {
         match (e.kind) {
-            inlet(typ, sh, nm, sp): match (sp) { some(_): out push!(nm); none: 0; };
+            -- not an init-only input (initControl): setInput on one is refused
+            inlet(typ, sh, nm, sp): match (sp) { some(x): if (!x.initOnly) { out push!(nm); } none: 0; };
             voicer(v, sub, sil): sub _scanControlsInto(out);
             if_(a, b): { a _scanControlsInto(out); b _scanControlsInto(out); }
             for_(c, sub): sub _scanControlsInto(out);
             switch_(gs): for (sg : gs) { sg _scanControlsInto(out); }
             spectralChain(fs, hs, sub): sub _scanControlsInto(out);
+            _: 0;
+        }
+    }
+}
+
+-- Names of every initControl in the graph (init-only inputs): their
+-- stored values go to newNode, the only way to give one a value.
+fn scanInitControls(g SignalGraph) [String] {
+    var out = [String]();
+    g _scanInitControlsInto(out);
+    out
+}
+
+fn _scanInitControlsInto(g SignalGraph, out [String]) Void {
+    for (e : g.exprs) {
+        match (e.kind) {
+            inlet(typ, sh, nm, sp): match (sp) { some(x): if (x.initOnly) { out push!(nm); } none: 0; };
+            voicer(v, sub, sil): sub _scanInitControlsInto(out);
+            if_(a, b): { a _scanInitControlsInto(out); b _scanInitControlsInto(out); }
+            for_(c, sub): sub _scanInitControlsInto(out);
+            switch_(gs): for (sg : gs) { sg _scanInitControlsInto(out); }
+            spectralChain(fs, hs, sub): sub _scanInitControlsInto(out);
             _: 0;
         }
     }
@@ -169,7 +197,7 @@ fn scanNoteParams(g SignalGraph) ([Symbol], [Float]) {
 fn _scanNoteParamsInto(g SignalGraph, names [Symbol], defaults [Float]) Void {
     for (e : g.exprs) {
         match (e.kind) {
-            noteParam(spec, ch, nm): {
+            noteParam(spec, ch, nm, io): {
                 if (nm != "gate") {
                     names push!(nm toSymbol);
                     defaults push!(spec.init);
@@ -205,6 +233,7 @@ fn nextQuant(now Float, q Float) Float =
 
 enum PxOp {
     opNewNode (String, Int),                    -- defName, nodeID
+    opNewNodeValues (String, Int, [(String, Float)]), -- ... + initial input values
     opFreeNode Int,                             -- nodeID
     opSetInputNamed (Int, String, Float),       -- node, input name, value
     opSetInput (Int, Int, Float),               -- node, port, value
@@ -220,11 +249,19 @@ enum PxOp {
 -- break, and ordering within one atomic bundle satisfies that.
 --   refWires: (referenced proxy's anchor node, dst port on the new source)
 --   params:   stored values already filtered against the new def's controls
+--   inits:    stored values for the new def's init-only inputs, given
+--             to newNode (a later setInput on one is refused)
 fn swapOps(defName String, newID Int, oldSrc Int, anchor Int,
            refWires [(Int, Int)], params [(String, Float)],
-           fade Float) [PxOp] {
+           fade Float) [PxOp] =
+    swapOps(defName, newID, oldSrc, anchor, refWires, params, [(String, Float)](), fade);
+
+fn swapOps(defName String, newID Int, oldSrc Int, anchor Int,
+           refWires [(Int, Int)], params [(String, Float)],
+           inits [(String, Float)], fade Float) [PxOp] {
     var ops = [PxOp]();
-    ops push!(PxOp.opNewNode(defName, newID));
+    ops push!(inits isEmpty ? PxOp.opNewNode(defName, newID)
+                            : PxOp.opNewNodeValues(defName, newID, inits));
     for (p : params) {
         ops push!(PxOp.opSetInputNamed(newID, p.0, p.1));
     }
@@ -298,6 +335,13 @@ fn reshapeOps(anchorDef String, newAnchor Int, oldAnchor Int, src Int,
 fn toString(op PxOp) String {
     match (op) {
         opNewNode(def, id): "newNode(%^, %^)" fmt(def, id);
+        opNewNodeValues(def, id, vs): {
+            var inner = "";
+            for (v : vs) {
+                inner = inner $ (inner isEmpty ? "" : ", ") $ v.0 $ ": " $ v.1 toString;
+            }
+            "newNode(%^, %^, [%^])" fmt(def, id, inner)
+        }
         opFreeNode(id): "freeNode(%^)" fmt(id);
         opSetInputNamed(n, nm, v): "setInput(%^, %^, %^)" fmt(n, nm, v);
         opSetInput(n, p, v): "setInput(%^, %^, %^)" fmt(n, p, v);

@@ -7,7 +7,140 @@ documentation site as the Changelog page.
 
 ## Unreleased
 
+### Added
+
+- live pattern players are quantized: `play(proxy, events, ..., quant)`
+  starts, and `pl replace(events, quant)` switches, on the next beat of a
+  `quant`-beat grid, where the old sequence's notes are released. Left
+  out, `quant` is the silo's `quant()` setting. Before, `replace` took
+  effect when the old sequence's next note was due and started its first
+  note late, off the grid (#22).
+
+- Init-only note parameters: `initNoteParam(name, spec, shape)` in a voice
+  body is read once, when the voice starts a note, and is fixed for that
+  note; what the voice computes from it alone runs once per note. noteOn
+  gives its value, and a bundle whose `noteSetParams` changes it on a
+  sounding note is refused (`errInitOnlyInput`). Voiced plugins now
+  describe their note parameters (the optional plugin symbol
+  `loadNoteParamDefs`: names, columns, specs, which are init-only), and
+  `defNoteParams(def)` reports them, for graph defs around a voiced def
+  too.
+- Live proxies: patterns play into a proxy given a voiced def by name (the
+  library's instruments, `u_wtLead` and the others), its note parameters
+  read from the def. An init-only input takes the proxy's stored value when
+  the source node is made, and `set` (or `<-` with a map) that changes one
+  while the source plays crossfades to a new node made with the new value.
+- OSC `/engine/newNode` and NATS `engine.newNode` take instantiation
+  arguments and initial input values after the node ID:
+  `/engine/newNode "echo" 100 "maxDelayTime" 4.0`, `'passN 101 3 2'`.
+- Signal operators that were declared but did not compile now do: `sign`,
+  `//`, `clo`, `cto`, `bitCeil`, `bitFloor`, `hasSingleBit`, `lgamma` and
+  `tgamma`, and `erf` and `erfc` in vector loops. New for signals: `gcd`,
+  `lcm`, `bend`, `cmp`, `rotl` and `rotr`. A rotation takes the number of
+  places (`a rotl(b)`); the one-argument `rotr` and `rtol`, which never
+  compiled, are gone.
+- The channel count of a buffer or sample bank read, of `pink` and of
+  `stride` may be an instantiation argument (`arg`), and so may the sizes
+  given to `fill` and `reshape`.
+- A sample bank lookup with several channels of pitch or velocity makes a
+  lookup for each.
+- A sample bank lookup's pitch and velocity may be computed from note
+  parameters, controls and values known at init, as `pitch + [0, 12]` for
+  the note and the octave above. Only those, unchanged, were accepted.
+- A number is a shape (`AsShape`): a count of channels. The overloads that
+  took `chans Int` beside an `AsShape` are gone; calls are unchanged.
+  An argument that is an `AsShape` is named `shape` everywhere (it was
+  `chans`, `sh` or `a`); `chans` is left to mean a shape's channel count.
+- `atMost(input, rate, what)` refuses a def whose input changes faster than
+  the rate given.
+- A synth reports an output as constant for the block when it is computed,
+  with no state, from inputs that are themselves constant this block (or from
+  values fixed at init). The engine passes that on, so a node fed by it
+  computes what depends only on that input once, not every sample: a
+  resonant lowpass whose frequency comes from another node's `control * 1.5`
+  costs about a fifth of what it did (benchmark `ctlpair`).
+- The ugen library, first part (`lang/modules/ugenlib`): the f32 unary and
+  binary operators and the filters of `filters.x` as precompiled defs, so a
+  graph def can patch them where there is no compiler. Each is `u_<name>`
+  (`u_rlpf`, `u_mul`), with a `chans` argument (default 1; bodies made for 1
+  and 2 channels, the general body for others) and its parameters as
+  controls.
+- Graph defs have buffers and sample banks: `buffer("wave")` and
+  `sampleBank("kit")` in a graph def, bound to a node's own with `bind`
+  (several nodes can share one). Loading or filling buffer k of the graph
+  def's node goes into each node bound to it. graphugens has `osc(b, fm,
+  pm)` and `vread(b, index, interp)` on them, and a whole sample player
+  (`u_smpPerc` and the others) plays inside a voiced graph def through the
+  graph def's bank.
+- The ugen library is in every build: its generated C++ is checked in
+  (`app/ugenlib`) and linked into the apps (`TZPL_BUILD_UGENLIB`, on by
+  default), so graph defs can use it with no compiler at run time. After
+  changing a ugen, the library or synthc's code generation, run
+  `tools/ugenlib/gen_cpp.sh`; `run_ugenlib_cpp_test.sh` fails until then.
+- Live proxies from graph defs: `p <- fn() G {...}` defines a proxy from a
+  graphugens graph, registered as a graph def with no compile, so the
+  crossfade starts at once; `p <- "name"` uses any def already registered
+  (a library def, a `defGraph`, a `defSynth`). In a `G` graph, `drone g`
+  reads another proxy. Controls come from the def's inputs, so `set` and
+  stored values work the same for every kind of source, and one proxy can
+  switch between kinds. Cookbook chapter 13, "Synths from precompiled
+  ugens", covers graph defs, widths, shared wavetables and these proxies.
+- `graphugens`: graph defs written with the usual ugen names. `import
+  graphugens.*` gives `sinosc`, `rlpf`, `comb`, `tremolo`, ... and `+ - * /`
+  on graph values (`G`), each adding a library node as wide as its
+  arguments broadcast to (the least common multiple of their widths, as in
+  a synthdef), so `inlet("in", 2) rlpf(sinosc(rate) * 600.0 + 900.0, 0.2)`
+  makes a stereo filter fed by one oscillator. Every `G` has a width;
+  `inlet` and `control` take one.
+- The ugen library covers `common_ugens.x`, `effects.x` and `instruments.x`:
+  477 defs. Every signal function is a `u_` def (its first argument an
+  inlet, its parameters controls with specs, maximum delays init-only), and
+  the `fx*` effects and the six instruments are whole defs (`u_fxReverb`,
+  `u_ksPluck`). Overloads with different parameters are numbered:
+  `u_lag` is `lag(x, t)` and `u_lag_3` is `lag(x, u, d)`.
+- `echo`, `pingpong`, `multitap`, `matrixDelay`, `dampcomb`, `granulator` and
+  `pitchShift` take their maximum delay (or window) as a signal known at
+  init, not only a `Float`.
+- The ugen library has the comb, all-pass and plain delays, one def per
+  interpolation: `u_combn`, `u_combl`, `u_combc`, `u_combLagrange`,
+  `u_combSinc`, and the same for `alpas` and `delay` (`u_delayl`, ...).
+  Their `maxDelayTime` is an init-only input, given in `newNode` or as a
+  graph def's value or inlet; the delay and decay times are controls, so an
+  LFO can be patched into them. The kinds without interpolation read a
+  fixed delay, so their delay time is init-only too.
+- Init-only controls: `initControl(name, spec, shape)` makes an input the
+  synth reads once, when the node is made, like SuperCollider's
+  `maxDelayTime` or an initial phase. It is init rate, so it can be a
+  `delayVar`'s maximum. `newNode(def, id, args, values)` gives any input a
+  starting value from before the node first runs, and is the only way to set
+  an init-only one: a bundle that sets or connects one later is refused
+  (`errInitOnlyInput`). Plugins mark these inputs `tzpl_initRate`;
+  `defInputs` reports them as `initOnly`. A graph def's inlet that feeds an
+  init-only input is init-only too, and passes its value to the inner node
+  before that node's init (inner nodes are now initialised after their
+  inputs are wired, so they also see the graph def's fixed values).
+- Def names that start with `u_` are reserved for the ugen library:
+  `defSynth` and `defGraph` refuse them.
+- A buffer or sample bank read takes a `shape` (it was `chans`, a count):
+  the buffer channels read, broadcast against the index as any operand is. A count is a row, as
+  before; `[2, 1]` puts the channels on the first axis, so a row of n
+  positions reads [2, n].
+
 ### Changed
+
+- A buffer read makes one read for each channel of its index. An index of
+  several channels used to read at the position in its first channel only,
+  so `osc` at 3 frequencies played one. A def that relied on that reads
+  more channels now.
+- The maximum delay of a `delayVar` must be a constant or known when the
+  node is made (an init-rate signal). One that depends on a control or an
+  input is refused; give an explicit bound. (It used to read the input as 0
+  when the node was made, so the line was the shortest size.)
+- The random numbers `pink(n)` draws for n above 1 come in another order;
+  its spectrum is the same.
+- `combn`, `delayn` and `alpasn` refuse a delay time that is not a constant
+  or a value known when the node is made. Use `combl`, `combc`, `delayc`,
+  `alpasl` or `alpasc` for a delay time that changes.
 
 - `ksPluck` (instruments.x) plays about 10 dB louder, as loud as `wtLead`
   at the same amp; it was 11 dB quieter than `wtLead` and 17 dB quieter
@@ -23,6 +156,64 @@ documentation site as the Changelog page.
 
 ### Fixed
 
+- A graph def node sized by the graph def's own argument crashed when the
+  inner def was not built for sizes 1, 2 and 3 (the widths of its outputs
+  were found by asking for those sizes); they are now found from the
+  first sizes the def was built for.
+- A graph def inlet that fed inputs of different widths took its shape from
+  the first, so a 1-wide control feeding a stereo node and then a mono one
+  was refused ("shape 2 does not broadcast to 1"). The inlet now takes the
+  shape of the input every other one broadcasts from.
+- Fraction and Complex globals and dynamic variables were not garbage
+  collection roots: they are stored boxed, but their slots were laid out as
+  two-word inline values with no root flag, so a collection could free the
+  value and later allocations reuse it. `common_ugens`' `kSecsToMin` (1/60)
+  read as garbage in long sessions, which put a wrong constant into
+  `bpmhz`, `bpmnn`, `bpmoct` and `bpmcents`.
+- A module's Fraction or Complex global read qualified (`m.k`) loaded the
+  box's pointer as the value; it is unboxed now, as an unqualified read is.
+
+- A filter fed an affine expression of its input, such as `lfsaw * 0.3`,
+  could compute wrong samples while its parameters held still (in its block
+  state-space form, which assumed no constant terms). It now runs as the
+  plain recurrence.
+- A def with an instantiation argument whose default made its ports single
+  values (`arg("chans", 1)`) refused every other value.
+- A template from another module could not read a global its own module
+  imports when it was called from another of that module's templates (as
+  `filters.x` does with `twopi`), unless the caller imported it too.
+- The garbage collector could free a value a program was still using, which
+  showed as corrupted strings, wrong results or a crash, at places that moved
+  with unrelated edits. Two causes: local variables of a loop body after an
+  `if` that ends in `continue` or `break`, and arguments passed for
+  parameters that have a default value.
+- `ustepz`, `ssqrt`, `spow`, `sigmoid0`, `sigmoid1`, `sigmoid5`, `bswarp`,
+  `swarp`, `warp_asin` and `warp_asin_r` (common_ugens.x) compile; they called functions that did not
+  exist or were not supported.
+- Integer signal expressions with literals keep integer arithmetic:
+  `(n + 12) >>> k` computed the sum in floating point, and `(n - 1) & 255`
+  was refused.
+- `isuni`, `isbi`, `zapgremlins`, `trDiv` and `pan` with a constant position
+  (common_ugens.x) compile, and a buffer write can be used as a signal.
+- `combn` and `alpasn` with a delay time from a control made a line of at
+  most 128 samples, whatever the control, and one for an audio-rate delay
+  time did not compile.
+- An initial value that depends on an input (`z1(x, i)`) is the input's
+  initial value. It was 0. It is the value `newNode` gave the input, else its
+  spec's init. Inside a graph def, an inner input that another inner node
+  feeds reads its spec's init there, as a top-level input does before a
+  connect.
+- `fadeout` with times shared by several channels could crash.
+- A value found by a sample bank lookup outside a voicer follows the bank
+  when one is loaded. Anything computed from it stayed as it was when the
+  node was made, with no bank.
+- A buffer with fewer channels than a def reads repeats them in order when
+  their number is not a power of two.
+- In a voicer whose body has control flow or several channels of state, a
+  value computed once outside the voicer can be used inside it; the def did
+  not compile.
+- A comparison of two constants in a synthdef gives 1 when true, as one of
+  signals does. It gave -1.
 - `xs @ f` with an untyped lambda (`let f = fn(j) { ... }`) maps `f` over
   the elements. Before, the `@` was ignored and `f` received the whole
   array, so a body like `if (j > 0.0) ...` failed with "If condition must be
@@ -52,7 +243,6 @@ documentation site as the Changelog page.
   `true` instead of mapping; it now maps one level, as comparisons do. A
   collection whose elements are not Bool or Int is a type error. Scalar
   `&&` and `||` still short-circuit.
-
 - Graph edits scheduled inside one block land at their exact sample in
   every case. The engine now runs the nodes up to each edit before applying
   it, instead of sorting the whole block once. Before, two edits in one block

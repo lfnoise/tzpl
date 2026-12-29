@@ -482,7 +482,7 @@ OUT 0 out f32 1
      17   18 [17 16           ]  2  1 Audio    None      f32     1 *
      18   22 [21 18           ]  2  1 Audio    None      f32     1 +
      19   23 [22              ]  1  1 Audio    None      f64     1 cast_f64
-     20   24 [2               ]  1  1 Reset    Rate      f64     1 bank_length
+     20   24 [2               ]  1  1 Audio    None      f64     1 bank_length
      21   25 [23 24           ]  2  1 Audio    None      f64     1 *
      22   26 [2 25            ]  2  1 Audio    None      f64     1 bank_var_read
      23   27 [26              ]  1  1 Audio    None      f32     1 cast_f32
@@ -508,19 +508,18 @@ OUT 0 out f32 1
       0   12 [11              ]  1  1 Audio    None      f64     1 floor
       1   13 [11 12           ]  2  1 Audio    None      f64     1 -
       2   14 [13              ]  1  0 Audio    Sink      f64     1 delay_write
-    TREE 7    [1] Reset  Rate      f64     1
-      0   24 [2               ]  1  1 Reset    Rate      f64     1 bank_length
-    TREE 8    [1 2 7] Audio  Sink      f32     1
+    TREE 7    [1 2] Audio  Sink      f32     1
       0   21 [                ]  0  1 Const    None      f32     1 -1.0f
       1   17 [                ]  0  1 Const    None      f32     1 2.0f
       2   16 [5               ]  1  1 Audio    None      f32     1 cast_f32
       3   18 [17 16           ]  2  1 Audio    None      f32     1 *
       4   22 [21 18           ]  2  1 Audio    None      f32     1 +
       5   23 [22              ]  1  1 Audio    None      f64     1 cast_f64
-      6   25 [23 24           ]  2  1 Audio    None      f64     1 *
-      7   26 [2 25            ]  2  1 Audio    None      f64     1 bank_var_read
-      8   27 [26              ]  1  1 Audio    None      f32     1 cast_f32
-      9   28 [27              ]  1  0 Audio    Sink      f32     1 outlet
+      6   24 [2               ]  1  1 Audio    None      f64     1 bank_length
+      7   25 [23 24           ]  2  1 Audio    None      f64     1 *
+      8   26 [2 25            ]  2  1 Audio    None      f64     1 bank_var_read
+      9   27 [26              ]  1  1 Audio    None      f32     1 cast_f32
+     10   28 [27              ]  1  0 Audio    Sink      f32     1 outlet
 -- INIT
   LOOP  2 [] Init   0
     TREE 3    [] Init   Sink      f32     0
@@ -538,8 +537,6 @@ OUT 0 out f32 1
       0    0 [                ]  0  1 Const    None      f32     1 60.0f
       1    1 [                ]  0  1 Const    None      f32     1 100.0f
       2    2 [0 1             ]  2  2 Reset    Rate      i32     1 bank_lookup
-    TREE 7    [1] Reset  Rate      f64     1
-      0   24 [2               ]  1  1 Reset    Rate      f64     1 bank_length
 -- BLOCK
 -- AUDIO
 GRAPH 0
@@ -552,17 +549,18 @@ GRAPH 0
       0   12 [11              ]  1  1 Audio    None      f64     1 floor
       1   13 [11 12           ]  2  1 Audio    None      f64     1 -
       2   14 [13              ]  1  0 Audio    Sink      f64     1 delay_write
-    TREE 8    [1 2 7] Audio  Sink      f32     1
+    TREE 7    [1 2] Audio  Sink      f32     1
       0   21 [                ]  0  1 Const    None      f32     1 -1.0f
       1   17 [                ]  0  1 Const    None      f32     1 2.0f
       2   16 [5               ]  1  1 Audio    None      f32     1 cast_f32
       3   18 [17 16           ]  2  1 Audio    None      f32     1 *
       4   22 [21 18           ]  2  1 Audio    None      f32     1 +
       5   23 [22              ]  1  1 Audio    None      f64     1 cast_f64
-      6   25 [23 24           ]  2  1 Audio    None      f64     1 *
-      7   26 [2 25            ]  2  1 Audio    None      f64     1 bank_var_read
-      8   27 [26              ]  1  1 Audio    None      f32     1 cast_f32
-      9   28 [27              ]  1  0 Audio    Sink      f32     1 outlet
+      6   24 [2               ]  1  1 Audio    None      f64     1 bank_length
+      7   25 [23 24           ]  2  1 Audio    None      f64     1 *
+      8   26 [2 25            ]  2  1 Audio    None      f64     1 bank_var_read
+      9   27 [26              ]  1  1 Audio    None      f32     1 cast_f32
+     10   28 [27              ]  1  0 Audio    Sink      f32     1 outlet
 -- PARAMETER GROUPS
 -- CYCLES
 CYCLE 0 weight 1 recurrence nodes [5 11 12 13] delays [5<-13:1]
@@ -1115,7 +1113,7 @@ OUT 0 out f32 1
      17   18 [17 16           ]  2  1 Audio    None      f32     1 *
      18   22 [21 18           ]  2  1 Audio    None      f32     1 +
      19   23 [22              ]  1  1 Audio    None      f64     1 cast_f64
-     20   24 [2               ]  1  1 Reset    Rate      f64     1 bank_length
+     20   24 [2               ]  1  1 Audio    None      f64     1 bank_length
      21   25 [23 24           ]  2  1 Audio    None      f64     1 *
      22   26 [2 25            ]  2  1 Audio    None      f64     1 bank_var_read
      23   27 [26              ]  1  1 Audio    None      f32     1 cast_f32
@@ -1141,19 +1139,18 @@ OUT 0 out f32 1
       0   12 [11              ]  1  1 Audio    None      f64     1 floor
       1   13 [11 12           ]  2  1 Audio    None      f64     1 -
       2   14 [13              ]  1  0 Audio    Sink      f64     1 delay_write
-    TREE 7    [1] Reset  Rate      f64     1
-      0   24 [2               ]  1  1 Reset    Rate      f64     1 bank_length
-    TREE 8    [1 2 7] Audio  Sink      f32     1
+    TREE 7    [1 2] Audio  Sink      f32     1
       0   21 [                ]  0  1 Const    None      f32     1 -1.0f
       1   17 [                ]  0  1 Const    None      f32     1 2.0f
       2   16 [5               ]  1  1 Audio    None      f32     1 cast_f32
       3   18 [17 16           ]  2  1 Audio    None      f32     1 *
       4   22 [21 18           ]  2  1 Audio    None      f32     1 +
       5   23 [22              ]  1  1 Audio    None      f64     1 cast_f64
-      6   25 [23 24           ]  2  1 Audio    None      f64     1 *
-      7   26 [2 25            ]  2  1 Audio    None      f64     1 bank_var_read
-      8   27 [26              ]  1  1 Audio    None      f32     1 cast_f32
-      9   28 [27              ]  1  0 Audio    Sink      f32     1 outlet
+      6   24 [2               ]  1  1 Audio    None      f64     1 bank_length
+      7   25 [23 24           ]  2  1 Audio    None      f64     1 *
+      8   26 [2 25            ]  2  1 Audio    None      f64     1 bank_var_read
+      9   27 [26              ]  1  1 Audio    None      f32     1 cast_f32
+     10   28 [27              ]  1  0 Audio    Sink      f32     1 outlet
 -- INIT
   LOOP  2 [] Init   0
     TREE 3    [] Init   Sink      f32     0
@@ -1171,8 +1168,6 @@ OUT 0 out f32 1
       0    0 [                ]  0  1 Const    None      f32     1 60.0f
       1    1 [                ]  0  1 Const    None      f32     1 100.0f
       2    2 [0 1             ]  2  2 Reset    Rate      i32     1 bank_lookup
-    TREE 7    [1] Reset  Rate      f64     1
-      0   24 [2               ]  1  1 Reset    Rate      f64     1 bank_length
 -- BLOCK
 -- AUDIO
 GRAPH 0
@@ -1185,17 +1180,18 @@ GRAPH 0
       0   12 [11              ]  1  1 Audio    None      f64     1 floor
       1   13 [11 12           ]  2  1 Audio    None      f64     1 -
       2   14 [13              ]  1  0 Audio    Sink      f64     1 delay_write
-    TREE 8    [1 2 7] Audio  Sink      f32     1
+    TREE 7    [1 2] Audio  Sink      f32     1
       0   21 [                ]  0  1 Const    None      f32     1 -1.0f
       1   17 [                ]  0  1 Const    None      f32     1 2.0f
       2   16 [5               ]  1  1 Audio    None      f32     1 cast_f32
       3   18 [17 16           ]  2  1 Audio    None      f32     1 *
       4   22 [21 18           ]  2  1 Audio    None      f32     1 +
       5   23 [22              ]  1  1 Audio    None      f64     1 cast_f64
-      6   25 [23 24           ]  2  1 Audio    None      f64     1 *
-      7   26 [2 25            ]  2  1 Audio    None      f64     1 bank_var_read
-      8   27 [26              ]  1  1 Audio    None      f32     1 cast_f32
-      9   28 [27              ]  1  0 Audio    Sink      f32     1 outlet
+      6   24 [2               ]  1  1 Audio    None      f64     1 bank_length
+      7   25 [23 24           ]  2  1 Audio    None      f64     1 *
+      8   26 [2 25            ]  2  1 Audio    None      f64     1 bank_var_read
+      9   27 [26              ]  1  1 Audio    None      f32     1 cast_f32
+     10   28 [27              ]  1  0 Audio    Sink      f32     1 outlet
 -- PARAMETER GROUPS
 -- CYCLES
 CYCLE 0 weight 1 recurrence nodes [5 11 12 13] delays [5<-13:1]

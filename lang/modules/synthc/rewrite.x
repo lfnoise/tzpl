@@ -117,7 +117,7 @@ fn monotonicity(op UnaryOp) Int = match (op) {
 
 fn isCommutativeBin(op BinaryOp) Bool = match (op) {
 	add: true; mul: true; min: true; max: true;
-	bitAnd: true; bitOr: true; bitXor: true; hypot: true;
+	bitAnd: true; bitOr: true; bitXor: true; hypot: true; gcd: true; lcm: true;
 	_: false;
 };
 
@@ -153,7 +153,8 @@ fn _scalarOfVal(v ConstVal) Option<Float> = match (v) {
 	floats(a): (a length == 1) ? a[0] _someF : _noF();
 };
 fn _scalarOf(ctx Ctx, n Int) Option<Float> = match (ctx.kind[n]) {
-	constant(v, _): _scalarOfVal(v);
+	-- (one of a symbolic shape widens what it is combined with)
+	constant(v, _): ctx.shape[n] isSymbolic ? _noF() : _scalarOfVal(v);
 	_: _noF();
 };
 
@@ -399,6 +400,22 @@ fn _buildRules() [Rule] {
 		rule(ceil(trunc(x)),  trunc(x)),
 		rule(round(trunc(x)), trunc(x)),
 		rule(trunc(trunc(x)), trunc(x)),
+
+		-- an integer-valued shift inside a remainder cancels:
+		-- (x - n) - g(x - n) == x - g(x) for an integer n and g one of
+		-- floor, ceil, round (exact for floor and ceil; with round, which
+		-- rounds halves away from zero, not at exact halves)
+		rule((x - floor(x)) - floor(x - floor(x)), x - floor(x)),
+		rule((x - ceil(x)) - floor(x - ceil(x)), x - floor(x)),
+		rule((x - round(x)) - floor(x - round(x)), x - floor(x)),
+
+		rule((x - floor(x)) - ceil(x - floor(x)), x - ceil(x)),
+		rule((x - ceil(x)) - ceil(x - ceil(x)), x - ceil(x)),
+		rule((x - round(x)) - ceil(x - round(x)), x - ceil(x)),
+
+		rule((x - floor(x)) - round(x - floor(x)), x - round(x)),
+		rule((x - ceil(x)) - round(x - ceil(x)), x - round(x)),
+		rule((x - round(x)) - round(x - round(x)), x - round(x)),
 
 		rule(max(max(x, y), y), max(x, y)),
 		rule(max(max(x, y), x), max(x, y)),

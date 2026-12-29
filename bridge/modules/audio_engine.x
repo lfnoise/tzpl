@@ -9,6 +9,26 @@ export audio_engine_ffi.*;
 
 enum Enable { kOff, kOn }
 
+-- Library def names. The ugen library's defs (lang/modules/ugenlib) are
+-- registered as u_<ugen> ("u_lpf"), and defs are matched by name only, so
+-- the prefix is reserved: defSynth and defGraph refuse a name that starts
+-- with it, except while generating the library (TZPL_UGENLIB_GEN=1 in the
+-- environment). Otherwise a script could replace a library def under
+-- every graph def made after it, or, with no compiler, appear to define one
+-- while getting the library's.
+let libraryDefPrefix = "u_";
+
+-- An error message for defining a def named `name`, or none if it may be.
+fn reservedDefNameError(name String) Option<String> {
+    if (!(name startsWith(libraryDefPrefix))) { return Option<String>.none; }
+    match (getEnv("TZPL_UGENLIB_GEN")) {
+        Option.some(v): { if (v == "1") { return Option<String>.none; } }
+        Option.none: {}
+    }
+    Option<String>.some("'" $ name $ "': names starting with " $ libraryDefPrefix
+        $ " are reserved for the ugen library")
+}
+
 -- How a silo runs a cycle of connections between nodes. feedbackSample (the
 -- default): the cycle's nodes run a sample at a time, the connection that
 -- closes it a sample late, as on the per-sample engine. feedbackBlock: whole
@@ -63,7 +83,34 @@ enum Err {
     errResourceLimit,
     errBadSampleBank,
     errRegionOutOfRange,
+    errInitOnlyInput,
 }
+
+-- Nodes (bundled commands):
+--   newNode(def, id)            a node of def `def`
+--   newNode(def, id, [4])       with instantiation arguments, by position:
+--                               integers that size the node (a voice count,
+--                               a channel count). defArgs(def) lists what a
+--                               def takes; missing ones take their defaults.
+--   newNode(def, id, ["voices": 4])   the same, by name.
+--   newNode(def, id, args, ["maxDelayTime": 2.0])
+--                               with initial input values (args by position
+--                               or by name; [Int]() for none): each named
+--                               input starts at its value (or a [Float],
+--                               cyclic over its channels) instead of its
+--                               spec's init, from before the node first
+--                               runs. The only way to give an init-only input
+--                               (initControl) a value: a later setInput or
+--                               connect on one refuses the bundle with
+--                               errInitOnlyInput. An input name the def does
+--                               not have refuses it with errInputOutOfRange.
+--                               A voiced def always takes `voices`: a plugin
+--                               built for a fixed maximum limits the node to
+--                               that many of its voices. The bundle fails
+--                               with errNotImplemented for more arguments
+--                               than the def takes or a combination it has
+--                               no body for, errResourceLimit for a value
+--                               out of range.
 
 -- Input values (block engine: synths have no controls; every parameter is
 -- an input, and an unconnected input holds a value). Address the input by
@@ -213,4 +260,161 @@ fn spawn(clock Int, c Coroutine<Float>) Int {
         let r = c next;
         if (r isSome) { r unwrap } else { 0.0 - 1.0 }
     })
+}
+
+-- A def's ports (any def: a compiled synthdef, a built-in, a graph def).
+--   defInputs("lpf") / defOutputs("lpf")   the ports, in port order
+--   hasSynthDef("lpf")                     is a def of that name registered
+-- shape is the dims in use, outermost first ([] for a scalar); elem is the
+-- element type (0 i32, 1 i64, 2 f32, 3 f64). lo/hi/init are the port's
+-- control spec when hasSpec; init is the value an unconnected input holds.
+-- initOnly marks an init-only input (initControl): give it a value with
+-- newNode's initial values; setInput and connect on it are refused.
+struct DefPort {
+    name String,
+    shape [Int],
+    elem Int,
+    hasSpec Bool,
+    lo Float,
+    hi Float,
+    init Float,
+    initOnly Bool,
+}
+
+fn _defPorts(def String, outs Bool) [DefPort] =
+    _defPortsFrom(defPortNames(def, outs), defPortData(def, outs));
+
+fn _defPortsFrom(names [String], data [Float]) [DefPort] {
+    var ports = [DefPort]();
+    var i = 0;
+    while (i < names length && (i + 1) * 13 <= data length) {
+        let at = i * 13;
+        let rank = data[at] toInt;
+        var dims = [Int]();
+        var k = 0;
+        while (k < rank) { dims push!(data[at + 1 + k] toInt); k = k + 1; }
+        ports push!(DefPort {
+            name: names[i], shape: dims, elem: data[at + 5] toInt,
+            hasSpec: data[at + 6] != 0.0,
+            lo: data[at + 7], hi: data[at + 8], init: data[at + 9],
+            initOnly: data[at + 12] == 1.0 });
+        i = i + 1;
+    }
+    ports
+}
+
+-- A voiced def's note parameters, the gate first, as its plugin describes
+-- them (empty when it does not). A parameter covers `columns` columns of
+-- the def's `notes` input from `column`; a noteOn's params start at column
+-- 1. initOnly marks an init-only note parameter (initNoteParam): fixed for
+-- each note, its value given by noteOn; noteSetParams on it is refused.
+struct NoteParamPort {
+    name String,
+    column Int,
+    columns Int,
+    lo Float,
+    hi Float,
+    init Float,
+    initOnly Bool,
+}
+
+fn defNoteParams(def String) [NoteParamPort] {
+    let names = defNoteParamNames(def);
+    let data = defNoteParamData(def);
+    var out = [NoteParamPort]();
+    var i = 0;
+    while (i < names length && (i + 1) * 7 <= data length) {
+        let at = i * 7;
+        out push!(NoteParamPort {
+            name: names[i], column: data[at] toInt, columns: data[at + 1] toInt,
+            lo: data[at + 2], hi: data[at + 3], init: data[at + 4],
+            initOnly: data[at + 6] == 1.0 });
+        i = i + 1;
+    }
+    out
+}
+
+fn defInputs(def String) [DefPort] = _defPorts(def, false);
+fn defOutputs(def String) [DefPort] = _defPorts(def, true);
+
+-- The ports of a node made with instantiation arguments `args` (their
+-- shapes may depend on them). Empty if the def refuses the arguments.
+fn defInputs(def String, args [Int]) [DefPort] =
+    _defPortsFrom(defPortNames(def, false), defPortData(def, false, args));
+fn defOutputs(def String, args [Int]) [DefPort] =
+    _defPortsFrom(defPortNames(def, true), defPortData(def, true, args));
+
+-- The instantiation arguments newNode takes for a def, in order, each with
+-- its default. Empty for a def that takes none.
+struct DefArg {
+    name String,
+    init Int,
+}
+
+fn defArgs(def String) [DefArg] {
+    let names = defArgNames(def);
+    let inits = defArgDefaults(def);
+    var out = [DefArg]();
+    var i = 0;
+    while (i < names length) { out push!(DefArg { names[i], inits[i] }); i = i + 1; }
+    out
+}
+
+-- Arguments given by name, as the positional list newNode takes. Ones not
+-- named take their defaults. none (with the reason printed) for a name the
+-- def does not have.
+fn positionalArgs(def String, named [String: Int]) Option<[Int]> {
+    let names = defArgNames(def);
+    var out = defArgDefaults(def);
+    for (k : named keys) {
+        var at = -1;
+        var i = 0;
+        while (i < names length) { if (names[i] == k) { at = i; } i = i + 1; }
+        if (at < 0) {
+            println("def '" $ def $ "' has no argument named '" $ k $ "'"
+                $ (names isEmpty ? " (it takes none)" : " (it takes: " $ names join(", ") $ ")"));
+            return Option<[Int]>.none;
+        }
+        out[at] = named[k] unwrap;
+    }
+    Option.some(out)
+}
+
+fn newNode(def String, id Int, named [String: Int]) Int {
+    match (positionalArgs(def, named)) {
+        some(args): newNode(def, id, args);
+        -- No def accepts a 0: the bundle is refused when submitted.
+        none: newNode(def, id, [0]);
+    }
+}
+
+-- With initial input values (see the list above).
+fn newNode(def String, id Int, args [Int], values [String: [Float]]) Int {
+    var names [String] = [];
+    var counts [Int] = [];
+    var flat [Float] = [];
+    for (k : values keys) {
+        let v = values[k] unwrap;
+        names push!(k);
+        counts push!(v length);
+        flat append!(v);
+    }
+    newNodeValues(def, id, args, names, counts, flat)
+}
+fn newNode(def String, id Int, args [Int], values [String: Float]) Int {
+    var m [String: [Float]] = [:];
+    for (k : values keys) { m[k] = [values[k] unwrap]; }
+    newNode(def, id, args, m)
+}
+fn newNode(def String, id Int, named [String: Int], values [String: [Float]]) Int {
+    match (positionalArgs(def, named)) {
+        some(args): newNode(def, id, args, values);
+        none: newNode(def, id, [0], values);
+    }
+}
+fn newNode(def String, id Int, named [String: Int], values [String: Float]) Int {
+    match (positionalArgs(def, named)) {
+        some(args): newNode(def, id, args, values);
+        none: newNode(def, id, [0], values);
+    }
 }

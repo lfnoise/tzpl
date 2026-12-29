@@ -10,6 +10,13 @@ import effects.*;
 import instruments.*;
 
 fn arith() S { (inlet(FLOAT32, 4) * 0.5 + 0.5) sin * [0.1, 0.2, 0.3, 0.4] |> outlet }
+-- An affine source into a biquad: the source's map folds into the filter's
+-- coefficients, which puts offsets in its step. The block state space finds
+-- its matrices by stepping unit states and inputs, so it is linear only and
+-- must not take this cycle (forms equivalence, with the controls held).
+fn affineBiquad() S {
+	110.0 lfsaw * 0.3 |> rlpf(control("freq", espec(10.0, 20000.0, 800.0)), control("rq", lspec(0.0, 2.0, 0.3))) |> outlet
+}
 fn echoTest() S {
 	let x = inlet(FLOAT32, 4); let d = delayVar(); d init(2, 0.0);
 	let r = d read(2); d write(x + r * 0.5); (x + r) |> outlet
@@ -25,6 +32,7 @@ dumpCorpus([
 	("lib_smpLoopEnv", smpLoopEnv()),
 	("arith", arith),
 	("echo", echoTest),
+	("affineBiquad", affineBiquad),
 	("fxTremolo", fxTremolo),
 	("fxVibrato", fxVibrato),
 	("fxFlanger", fxFlanger),

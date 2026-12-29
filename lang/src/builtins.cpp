@@ -1579,6 +1579,9 @@ static bool isOptionType(Type* t) {
 static void builtin_panic(VM& vm, u16, u16, u16 ab) {
     auto* s = static_cast<StringObj*>(vm.reg(ab).o);
     fprintf(vm.printOutput(), "Error: %.*s\n", (int)s->s.size(), s->s.data());
+    // TZPL_PANIC_STACK=1: the call stack that led here, to stderr (a panic
+    // in library code names the failure, not where it was reached from).
+    if (std::getenv("TZPL_PANIC_STACK")) { vm.dumpCallStack(); }
     vm.haltWithError();
 }
 

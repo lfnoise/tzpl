@@ -408,6 +408,15 @@ if (localStorage.getItem('tzpl-docs-theme') === 'light') document.documentElemen
         <li><a href="#live-extras">Meters, reshaping, named proxies</a></li>
       </ol>
     </li>
+    <li><a href="#graphdefs">Synths from precompiled ugens</a>
+      <ol>
+        <li><a href="#graphdefs-first">A first graph def</a></li>
+        <li><a href="#graphdefs-widths">Inputs and widths</a></li>
+        <li><a href="#graphdefs-buffers">Wavetables &amp; sample banks</a></li>
+        <li><a href="#graphdefs-live">Live proxies from graph defs</a></li>
+        <li><a href="#graphdefs-limits">What to keep in mind</a></li>
+      </ol>
+    </li>
     <li><a href="#appendix">Appendix</a>
       <ol>
         <li><a href="#quickref">Function quick reference</a></li>
@@ -1820,7 +1829,8 @@ drone &lt;- [<span class="str">'freq</span>: <span class="num">220.0</span>];   
 
 <h3 id="live-notes">12.4 Notes into proxies</h3>
 <p>A proxy whose definition uses <code>voicer</code> and <code>noteParam</code> is
-a note target. <code>play(proxy, events)</code> derives the parameter list from
+a note target, and so is one given a voiced def by name (&sect;13.4).
+<code>play(proxy, events)</code> derives the parameter list from
 the definition itself (each <code>noteParam</code>'s name and default, in
 declaration order &mdash; waiting for the definition if it is still compiling,
 so the whole cell below can be run as one) and schedules the events
@@ -1842,7 +1852,16 @@ keys play;
     wpicks([<span class="num">0</span>, <span class="num">2</span>, <span class="num">4</span>, <span class="num">7</span>], [<span class="num">3.0</span>, <span class="num">2.0</span>, <span class="num">2.0</span>, <span class="num">1.0</span>]) degree,
     List(<span class="num">0.25</span>) cyc) takeDur(<span class="num">16.0</span>));</code></pre>
 <p><code>pl replace(events)</code> swaps the sequence, <code>pl enqueue(events)</code>
-appends one, <code>pl stop</code> releases everything it holds.</p>
+appends one, <code>pl stop</code> releases everything it holds. To change what
+is playing, call <code>replace</code> on the handle: running the
+<code>let pl = play(...)</code> cell again starts a second player beside the first.</p>
+<p>Both <code>play</code> and <code>replace</code> take a <code>quant</code> in beats:
+the sequence starts, or the switch happens, on the next beat of that grid, and
+the old sequence plays up to it and is released there. <code>pl replace(events,
+4.0)</code> swaps on the next 4-beat bar. Left out, <code>quant</code> is the
+silo's <code>quant()</code> setting (12.5); <code>0.0</code> is now. The grid is
+the one <code>music.play</code> uses, so live patterns and <code>music.play</code>
+patterns line up.</p>
 <pre><code><span class="cmt">-- stop cell:</span>
 pl stop;
 keys stop;</code></pre>
@@ -1851,7 +1870,8 @@ keys stop;</code></pre>
 <p><code>silence(p)</code> fades a proxy's sound out but keeps the proxy (and its
 stored parameters) ready for the next definition. <code>free(p)</code> fades out
 and releases everything the proxy owns. <code>quant(4.0)</code> makes every
-redefinition land on the next 4-beat boundary of the silo's clock;
+redefinition land on the next 4-beat boundary of the silo's clock, and pattern
+players start and switch on that grid unless given their own <code>quant</code>;
 <code>quant(0.0)</code> turns that off. <code>dump() println</code> lists the
 live proxies. If handles were lost to a re-run creation cell, the escape hatches
 are <code>clearAll()</code> &mdash; free every proxy now &mdash; and
@@ -1898,9 +1918,226 @@ drone play;</code></pre>
 <pre><code><span class="cmt">-- stop cell:</span>
 drone free;</code></pre>
 
-<h2 id="appendix">13. Appendix</h2>
+<!-- ================================================================ -->
+<h2 id="graphdefs">13. Synths from precompiled ugens</h2>
+<p>Every build carries a library of about 480 unit generators already compiled
+into the app: the oscillators, noise, envelopes, filters, delays and effects of
+<code>common_ugens</code>, <code>filters</code> and <code>effects</code>, and the
+whole instruments of <code>instruments</code>, each as its own def. A
+<em>graph def</em> patches them together into a synth that plays as one node,
+much as a SuperCollider SynthDef patches its UGens. Nothing is compiled when
+you make one, so it is ready the moment you define it. On a platform with no
+compiler at run time (iOS, the web), graph defs are how you make a new
+synth.</p>
+<table>
+  <tr><th></th><th><code>defSynth</code> (chapter 2)</th><th><code>defGraph</code> (this chapter)</th></tr>
+  <tr><td>Signal type</td><td><code>S</code></td><td><code>G</code></td></tr>
+  <tr><td>Ready after</td><td>a compile with <code>clang</code> (a few hundred ms)</td><td>at once</td></tr>
+  <tr><td>Needs a compiler</td><td>yes</td><td>no</td></tr>
+  <tr><td>CPU</td><td>the whole graph fused into one loop</td><td>each ugen a pass over the block, so it costs more</td></tr>
+  <tr><td>What it can do</td><td>anything you can write in <code>S</code> (recurrences, your own voicers, tensors)</td><td>whatever the library's ugens do, patched together</td></tr>
+</table>
+<p>The two front ends are separate: a <code>G</code> is not an <code>S</code>,
+and you don't convert one into the other. The ugen functions in
+<code>graphugens</code> have the same names and argument orders as those in
+<code>common_ugens</code>, <code>filters</code> and <code>effects</code>, so a
+patch written for one usually moves to the other by changing imports and the
+signal type.</p>
 
-<h3 id="quickref">13.1 Function quick reference</h3>
+<h3 id="graphdefs-first">13.1 A first graph def</h3>
+<p><code>defGraph(name, fn)</code> runs the function once to build the patch
+and registers it as a def. Inside it, <code>control</code> declares a
+parameter (with its range and initial value), and <code>outlet</code> marks the
+output. After that the graph def is an ordinary def: <code>newNode</code>,
+<code>connect</code> and <code>setInput</code> work on it as on any other.</p>
+<pre><code><span class="kw">import</span> graphugens.*;
+<span class="kw">import</span> audio_engine.*;
+
+engineStart();
+
+defGraph(<span class="str">"wobble"</span>, <span class="kw">fn</span>() <span class="typ">Void</span> {
+    <span class="kw">let</span> rate = control(<span class="str">"rate"</span>, <span class="num">0.1</span>, <span class="num">20.0</span>, <span class="num">3.0</span>);
+    <span class="kw">let</span> fc = sinosc(rate) * <span class="num">600.0</span> + <span class="num">900.0</span>;
+    lfsaw([<span class="num">110.0</span>, <span class="num">110.6</span>]) rlpf(fc, <span class="num">0.2</span>) * <span class="num">0.2</span> |&gt; outlet;
+});
+
+begin();
+newNode(<span class="str">"wobble"</span>, <span class="num">100</span>);
+connect(<span class="num">100</span>, <span class="num">0</span>, <span class="num">0</span>, <span class="num">0</span>);
+sched(<span class="num">0</span>);</code></pre>
+<p>You hear a stereo saw pair through a resonant filter that sweeps three times
+a second. Change the rate, ramped over half a second:</p>
+<pre><code>begin();
+setInput(<span class="num">100</span>, <span class="str">"rate"</span>, <span class="num">8.0</span>, <span class="num">0.5</span>);
+sched(<span class="num">0</span>);</code></pre>
+<pre><code><span class="cmt">-- stop cell:</span>
+begin();
+freeNode(<span class="num">100</span>);
+sched(<span class="num">0</span>);</code></pre>
+<p><strong>How it works.</strong> Each ugen call adds one node of a library def
+(<code>u_sinosc</code>, <code>u_rlpf</code>, ...) to the graph and returns its
+output as a <code>G</code>. The arithmetic operators on <code>G</code> add
+nodes too (<code>u_mul</code>, <code>u_add</code>). Plain numbers become fixed
+input values. The engine works out the run order once, when the graph def is
+defined. <code>newNode</code> then makes all the inner nodes at once, hidden
+inside one node, and no samples are copied at its edges: the inner nodes read
+the outer node's inputs directly, and its outputs are the inner nodes' outputs.
+<code>control</code> uses a linear range; <code>controlExp</code> uses an
+exponential one, for frequencies and times.</p>
+<div class="note"><strong>Imports</strong>
+This script imports <code>graphugens</code> without <code>synthdef</code>, so
+<code>lfsaw([110.0, 110.6])</code> can only mean the graph-def
+<code>lfsaw</code>. In a script that imports both, a call whose arguments are
+all numbers goes to the <code>S</code> version. There, write
+<code>lfsaw(g([110.0, 110.6]))</code>: <code>g(x)</code> turns a number or an
+array into a <code>G</code>. A call with any <code>G</code> argument already
+goes to the graph-def version.</div>
+
+<h3 id="graphdefs-widths">13.2 Inputs and widths</h3>
+<p>A graph def that processes another node's sound declares an
+<code>inlet</code>. Every <code>G</code> has a width, its number of channels,
+and each ugen call makes its node as wide as its widest argument. That is the
+broadcasting rule of chapter 2: <code>lfsaw([110.0, 110.6])</code> above is 2
+wide, and so is the filter it feeds. An inlet is 1 wide unless you give it a
+width:</p>
+<pre><code>defGraph(<span class="str">"grit"</span>, <span class="kw">fn</span>() <span class="typ">Void</span> {
+    <span class="kw">let</span> drive = control(<span class="str">"drive"</span>, <span class="num">1.0</span>, <span class="num">20.0</span>, <span class="num">4.0</span>);
+    <span class="kw">let</span> x = inlet(<span class="str">"in"</span>, <span class="num">2</span>) * drive;
+    x tanh * <span class="num">0.3</span> |&gt; outlet;
+});
+
+begin();
+newNode(<span class="str">"wobble"</span>, <span class="num">110</span>);
+newNode(<span class="str">"grit"</span>, <span class="num">111</span>);
+connect(<span class="num">110</span>, <span class="num">0</span>, <span class="num">111</span>, <span class="num">0</span>);
+connect(<span class="num">111</span>, <span class="num">0</span>, <span class="num">0</span>, <span class="num">0</span>);
+sched(<span class="num">0</span>);</code></pre>
+<pre><code><span class="cmt">-- stop cell:</span>
+begin();
+freeNode(<span class="num">110</span>);
+freeNode(<span class="num">111</span>);
+sched(<span class="num">0</span>);</code></pre>
+<p>With <code>inlet("in", 2)</code> the multiply and the <code>tanh</code> are
+2 wide, so the two channels are distorted separately. Written
+<code>inlet("in")</code>, they would be mono, and the engine would fold the
+stereo source down into the inlet. A control can feed inputs of different
+widths: in <code>wobble</code>, <code>rate</code> feeds only the mono
+<code>sinosc</code>, but a 1-wide control could feed a 2-wide node as well,
+and each node gets the channels it needs.</p>
+<p>A width can also be an argument of the graph def, set for each node it
+makes, like the instantiation arguments of chapter 3:</p>
+<pre><code>defGraph(<span class="str">"gritN"</span>, <span class="kw">fn</span>() <span class="typ">Void</span> {
+    <span class="kw">let</span> n = arg(<span class="str">"chans"</span>, <span class="num">2</span>);
+    <span class="kw">let</span> drive = control(<span class="str">"drive"</span>, <span class="num">1.0</span>, <span class="num">20.0</span>, <span class="num">4.0</span>);
+    <span class="kw">let</span> x = inlet(<span class="str">"in"</span>, n) * drive;
+    x tanh * <span class="num">0.3</span> |&gt; outlet;
+});
+<span class="cmt">-- newNode("gritN", 112, [4]) makes a 4-channel one</span></code></pre>
+<p>An input takes one source. To mix two signals, add them with
+<code>+</code>, which adds a node. For a feedback loop, the lower-level
+<code>node</code>/<code>input</code> calls of <code>graphdef</code> make a node
+first and feed it afterwards (see the header of
+<code>lang/modules/graphdef.x</code>).</p>
+
+<h3 id="graphdefs-buffers">13.3 Wavetables and sample banks</h3>
+<p>A graph def can have its own buffers and sample banks, bound to the ones of
+its inner nodes. Filling a graph def's buffer fills every inner buffer bound
+to it, so several oscillators can share one wavetable bank. Here three
+<code>osc</code> oscillators (the band-limited wavetable oscillator of
+&sect;2.4) read one saw bank:</p>
+<pre><code><span class="kw">import</span> wavetables.*;
+
+defGraph(<span class="str">"pad"</span>, <span class="kw">fn</span>() <span class="typ">Void</span> {
+    <span class="kw">let</span> wave = buffer(<span class="str">"wave"</span>);
+    <span class="kw">let</span> f = controlExp(<span class="str">"freq"</span>, <span class="num">40.0</span>, <span class="num">2000.0</span>, <span class="num">110.0</span>);
+    <span class="kw">let</span> a = osc(wave, f);
+    <span class="kw">let</span> b = osc(wave, f * <span class="num">1.5</span>);
+    <span class="kw">let</span> c = osc(wave, f * <span class="num">2.003</span>);
+    (a + b + c) * <span class="num">0.1</span> |&gt; outlet;
+});
+
+begin();
+newNode(<span class="str">"pad"</span>, <span class="num">120</span>);
+fillBuffer(<span class="num">120</span>, <span class="num">0</span>, <span class="num">1</span>, sawTables());   <span class="cmt">-- buffer 0 of the node: all three read it</span>
+connect(<span class="num">120</span>, <span class="num">0</span>, <span class="num">0</span>, <span class="num">0</span>);
+sched(<span class="num">0</span>);</code></pre>
+<pre><code><span class="cmt">-- stop cell:</span>
+begin();
+freeNode(<span class="num">120</span>);
+sched(<span class="num">0</span>);</code></pre>
+<p>Buffers and banks are numbered from 0 in the order the graph def makes them,
+as a synthdef's are. <code>sampleBank(name)</code> and <code>bind</code> do the
+same for sample banks. The library's sample players are whole voiced defs
+(<code>u_smpPerc</code>, <code>u_smpLoopEnv</code>, <code>u_smpLoopTail</code>): a graph def with an
+inlet named <code>"notes"</code> that feeds one of them plays notes, and
+<code>loadSampleBank</code> on the graph def's node loads the bank the player
+reads. See the header of <code>lang/modules/graphdef.x</code> for the
+calls.</p>
+
+<h3 id="graphdefs-live">13.4 Live proxies from graph defs</h3>
+<p>A proxy (chapter 12) takes a <code>fn() G</code> as readily as a
+<code>fn() S</code>. Since nothing compiles, each redefinition starts its
+crossfade at once:</p>
+<pre><code><span class="kw">import</span> live.*;
+
+<span class="kw">let</span> pad = ndef(<span class="num">2</span>);
+pad &lt;- <span class="kw">fn</span>() <span class="typ">G</span> {
+    <span class="kw">let</span> f = controlExp(<span class="str">"freq"</span>, <span class="num">40.0</span>, <span class="num">800.0</span>, <span class="num">110.0</span>);
+    lfsaw([<span class="num">1.0</span>, <span class="num">1.003</span>] * f) rlpf(f * <span class="num">6.0</span>, <span class="num">0.3</span>) * <span class="num">0.2</span>
+};
+pad play;</code></pre>
+<pre><code>pad set(<span class="str">"freq"</span>, <span class="num">147.0</span>);</code></pre>
+<p>In a <code>G</code> graph, <code>pad g</code> reads another proxy, as
+<code>pad()</code> does in an <code>S</code> graph. Here an echo listens to the
+pad:</p>
+<pre><code><span class="kw">let</span> echo = ndef(<span class="num">2</span>);
+echo &lt;- <span class="kw">fn</span>() <span class="typ">G</span> { pad g combn(<span class="num">0.25</span>, <span class="num">3.0</span>) * <span class="num">0.4</span> };
+echo play;</code></pre>
+<p>A proxy can also be given the name of any def already registered: a graph
+def of yours, a library def, or one made with <code>defSynth</code>. This
+crossfades the pad to the <code>wobble</code> graph def of &sect;13.1, and the
+echo keeps listening:</p>
+<pre><code>pad &lt;- <span class="str">"wobble"</span>;</code></pre>
+<pre><code><span class="cmt">-- stop cell:</span>
+endAll(<span class="num">1.0</span>) <span class="kw">await</span>;</code></pre>
+<p><strong>How it works.</strong> <code>&lt;-</code> with a <code>fn() G</code>
+registers the graph as a graph def under a name of the proxy's own, then makes
+a node of it and crossfades exactly as for a compiled source. The proxy's
+controls are the inputs of the new source that have a range (and are not
+init-only), so <code>set</code> and the map form of <code>&lt;-</code> work the
+same for all three kinds of source, and stored values carry across. One proxy
+can switch between kinds freely, and a <code>G</code> proxy can read an
+<code>S</code> proxy or the reverse. An init-only input (a library delay's
+<code>maxDelayTime</code>, an <code>initControl</code>) takes its stored value
+when the source node is made; <code>set</code> on one while the source plays
+crossfades to a new node made with the new value. Events play (&sect;12.4) into
+any voiced source: an <code>S</code> voicer, or a voiced def given by name
+(the library's instruments, <code>"u_wtLead"</code> and the others), whose note
+parameters the module reads from the def.</p>
+
+<h3 id="graphdefs-limits">13.5 What to keep in mind</h3>
+<ul>
+  <li><strong>CPU.</strong> Every ugen in a graph def makes a separate pass over
+  the block. The same patch compiled with <code>defSynth</code> fuses into one
+  loop, so it is cheaper. A loop between inner nodes runs a sample at a time,
+  as a loop of top-level nodes does (&sect;3.3).</li>
+  <li><strong>One level.</strong> A graph def can't contain another graph def.
+  It can contain any other def, including your own <code>defSynth</code>
+  defs.</li>
+  <li><strong>Fixed patch.</strong> The patch is fixed when you define it.
+  Sizes (the <code>arg</code> widths) change per node; the wiring doesn't.
+  Redefining a graph def leaves nodes already playing on the old one.</li>
+  <li><strong>Maximum delay times</strong> of <code>comb</code> and
+  <code>delay</code> are fixed when a node is made: give a number or an inlet,
+  not a ugen's output.</li>
+  <li><strong>Reserved names.</strong> The library's defs are named
+  <code>u_&lt;name&gt;</code>; <code>defSynth</code> and <code>defGraph</code>
+  refuse names that start with <code>u_</code>.</li>
+</ul>
+
+<h2 id="appendix">14. Appendix</h2>
+
+<h3 id="quickref">14.1 Function quick reference</h3>
 <table>
   <tr><th>Function</th><th>Module</th><th>Runs at</th></tr>
   <tr><td><code>engineStart / engineStop / masterGain</code></td><td>audio_engine</td><td>NRT</td></tr>
@@ -1930,9 +2167,11 @@ drone free;</code></pre>
   <tr><td><code>siloOutbox</code></td><td>audio_engine</td><td>silo</td></tr>
   <tr><td><code>encode / decode / isMessage</code></td><td>message</td><td>NRT / silo</td></tr>
   <tr><td><code>await delay(beats) / awaitAll</code></td><td>(builtin) / futures</td><td>NRT / silo (on the NRT VM <code>delay</code> is logical time; for the live clock use <code>delayBeats</code>, for wall-clock <code>delayReal</code>)</td></tr>
+  <tr><td><code>defGraph / control / controlExp / inlet / outlet / g / arg / buffer / sampleBank / bind</code></td><td>graphdef (via graphugens)</td><td>NRT</td></tr>
+  <tr><td><code>ndef / &lt;- / play / set / free / endAll</code> (<code>p &lt;- fn() G</code>, <code>p &lt;- "name"</code>, <code>p g</code>)</td><td>live</td><td>NRT</td></tr>
 </table>
 
-<h3 id="more">13.2 Where to read more</h3>
+<h3 id="more">14.2 Where to read more</h3>
 <table>
   <tr><th>Topic</th><th>Reference</th></tr>
   <tr><td>Language syntax, async/await, pattern matching</td><td><a href="Tzopilotl_by_Example.html">Tzopilotl By Example</a></td></tr>
@@ -1942,6 +2181,7 @@ drone free;</code></pre>
   <tr><td>Engine FFI surface (every node/connection/note call)</td><td><a href="FFI_Guide.html#audio-engine">FFI Guide &mdash; Audio Engine</a></td></tr>
   <tr><td>Engine design: silos, nodes, commands, voices, topo sort</td><td><code>engine/Architecture.md</code>, <code>engine/CLAUDE.md</code></td></tr>
   <tr><td>SynthDefs: the <code>S</code> graph, rates, shapes, inputs, voicers</td><td><a href="Writing_SynthDefs.html">Writing SynthDefs</a>; the compiler, <code>lang/modules/synthc/</code></td></tr>
+  <tr><td>Graph defs: the builder, buffers and banks, sizes, loops</td><td><code>lang/modules/graphdef.x</code> (header), <code>graphugens.x</code>; the engine side, <code>engine/Architecture.md</code> &sect;6b</td></tr>
   <tr><td>UGen / filter / DSP libraries</td><td><code>lang/modules/common_ugens.x</code>, <code>filters.x</code>, <code>dsp_math.x</code></td></tr>
   <tr><td>Ready-made note-playing instruments (defs + voice-building UGens)</td><td><code>lang/modules/instruments.x</code>, <code>examples/note_synthdefs.x</code></td></tr>
   <tr><td>Actor model + message format</td><td><code>lang/modules/actors.x</code>, <code>messageEncoding.x</code>, <code>message.x</code></td></tr>

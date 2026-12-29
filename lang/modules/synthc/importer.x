@@ -14,6 +14,16 @@ import synthc.rewrite.*;
 ---------------------------------------------------------------------------
 -- Entry point
 
+-- When > 0, every voicer is imported with this voice count in place of the
+-- one written in the graph (tests: a run-time count against the same count
+-- compiled in).
+var `scVoiceOverride Int = 0;
+-- A voicer whose count is written as a number takes it as the def's
+-- argument `voices` instead, with the number as the default: the count is
+-- then given when a node is made (defSynthVoices, a static plugin export).
+-- Writing voicer(arg("voices", 8), ...) in the graph is the same thing.
+var `scVoicesOpen Bool = false;
+
 fn importGraph(g SignalGraph, name String, applyRewrites Bool = false,
                tags [String] = [String]()) Ctx {
 	var `scCtx = newCtx(name);
@@ -36,6 +46,8 @@ fn importGraph(g SignalGraph, name String, applyRewrites Bool = false,
 	-- Graph being imported into (0 = root). M3.2's subgraph import pushes/pops
 	-- this; for non-control-flow synths it stays 0.
 	var `scCurGraph Int = 0;
+	-- Inside a voicer body (or a subgraph of one).
+	var `scInVoice Bool = false;
 	-- Note parameter columns of the voicer body being imported: gate is
 	-- column 0, the others follow in declaration order.
 	var `scNoteCol Int = 1;
@@ -44,12 +56,30 @@ fn importGraph(g SignalGraph, name String, applyRewrites Bool = false,
 	var `scRandSerials Int = 0;
 	var `scDebugSerials Int = 0;
 
+	-- Instantiation arguments (`arg`, dims.x): the context takes the graph's
+	-- lists, and sizes computed from here on add their conditions to them.
+	for (e : g.dimErrors) { _impError(e); }
+	`scCtx.dimArgs append!(g.dimArgs);
+	`scCtx.dimDerived append!(g.dimDerived);
+	`scCtx.dimConds append!(g.dimConds);
+	var `dimArgs [DimArg] = `scCtx.dimArgs;
+	var `dimDerived [DimDerived] = `scCtx.dimDerived;
+	var `dimConds [DimCond] = `scCtx.dimConds;
 	for (e : g.exprs) {
 		_importExpr(e);
 	}
 	`scCtx.nextSerial[0] = `scExprSerials;
 	`scCtx
 }
+
+-- A rate as the most it allows, for errors.
+fn _rateWords(r Rate) String = match (r) {
+	Rate.constant: "a constant";
+	Rate.init: "a constant or a value known when the node is made";
+	Rate.reset: "fixed for each note";
+	Rate.block: "computed from controls or note parameters";
+	Rate.audio: "an audio signal";
+};
 
 fn _impError(msg String) Void {
 	var ctx Ctx = `scCtx;
@@ -132,7 +162,7 @@ fn _vecOpKey(vop VecOp) String = match (vop) {
 	slicev(l, ax):    "L" $ l toString $ _axKey(ax);
 	reverse(ax):      "r" $ _axKey(ax);
 	permute(p):       "X" $ _intsKey(p);
-	reshape(d):       "h" $ _intsKey(d);
+	reshape(d):       "h" $ dimsString(d);
 	rotate(ax):       "o" $ _axKey(ax);
 	at(ax):           "@" $ _axKey(ax);
 	put(ax):          "P" $ _axKey(ax);
@@ -147,7 +177,7 @@ fn _kindKey(kind NodeKind) String = match (kind) {
 	sampleRate:           "SR";
 	sampleDur:            "SD";
 	sharedInK(slot, r):   "SI|" $ slot toString $ "|" $ r ordinal toString;
-	noteParamK(spec, _, col): "NP|" $ spec _specKey $ "|" $ col toString;
+	noteParamK(spec, _, col, io): "NP|" $ spec _specKey $ "|" $ col toString $ (io ? "|I" : "");
 	inletK(_, sn, _):     "IN|" $ sn toString;
 	outletK(_, sn):       "OUT|" $ sn toString;
 	unopK(op):            "U|" $ op ordinal toString;
@@ -211,7 +241,7 @@ fn _appendNode(kind NodeKind, ins [Int], serial Int, r Rate, t NumType, sh Shape
 	ctx.nrate push!(r);
 	ctx.typ push!(t);
 	ctx.shape push!(sh);
-	ctx.chans push!(sh chans);
+	ctx.chans push!(sh chansDim);
 	ctx.graphOf push!(`scCurGraph);
 	ctx.cut push!(GraphCut.none);
 	ctx.treeOf push!(NONE);
@@ -224,7 +254,7 @@ fn _appendNode(kind NodeKind, ins [Int], serial Int, r Rate, t NumType, sh Shape
 	match (kind) {
 		inletK(_, _, _):     ctx.inlets push!(idx);
 		outletK(_, _):       ctx.outlets push!(idx);
-		noteParamK(_, _, _): ctx.noteParams push!(idx);
+		noteParamK(_, _, _, _): ctx.noteParams push!(idx);
 		delayInitK(d, _):    ctx.delays[d].initters push!(idx);
 		delayFixReadK(d, _): ctx.delays[d].fixReaders push!(idx);
 		delayVarReadK(d, _): ctx.delays[d].varReaders push!(idx);
@@ -287,6 +317,12 @@ fn _addConstantNode(kind NodeKind, sh Shape) Int {
 -- type set to init_type (any_float for f64 results, any for i64, or the cast
 -- target type). Mirror that by reusing _addExprNode with a constant kind.
 fn _addFoldedConstant(v ConstVal, initType NumType, sh Shape) Int {
+	-- (a constant of a symbolic shape is not consed with the scalar of its value)
+	if (sh isSymbolic) {
+		let serial Int = `scExprSerials;
+		`scExprSerials = serial + 1;
+		return _appendNode(NodeKind.constant(v, initType), [Int](), serial, Rate.constant, initType, sh);
+	}
 	_addExprNode(NodeKind.constant(v, initType), [Int](), Rate.constant, initType, sh)
 }
 
@@ -303,7 +339,7 @@ fn _compatPad(v ConstVal) ConstVal {
 		floats(a): { var o = a copy; while (o length < m) { o push!(0.0); } ConstVal.floats(o) }
 	}
 }
-fn _compatShape(v ConstVal, sh Shape) Shape = (v constSize == sh chans) ? sh : chansShape(v constSize);
+fn _compatShape(v ConstVal, sh Shape) Shape = (sh isSymbolic || v constSize == sh chans) ? sh : chansShape(v constSize);
 
 -- A shape not known yet (0 channels): the identity of broadcast.
 fn noShape() Shape = shape([0]);
@@ -363,11 +399,16 @@ fn _constValOf(ctx Ctx, n NIdx) ConstVal = match (ctx.kind[n]) {
 };
 
 -- init_type for a non-cast fold result: f64 storage -> any_float, i64 -> any
--- (matching the Constant constructor defaults).
+-- (matching the Constant constructor defaults). Whole numbers may be of any
+-- type, as an Int literal may: `n - 1` is `n + (-1)` for an integer n too.
 fn _foldInitType(v ConstVal) NumType = match (v) {
 	ints(_):   ANY_NUM;
-	floats(_): ANY_FLOAT;
+	floats(a): a _allWhole ? ANY_NUM : ANY_FLOAT;
 };
+fn _allWhole(a [Float]) Bool {
+	for (x : a) { if (x != x floor || x abs >= 9007199254740992.0) { return false; } }
+	true
+}
 
 ---------------------------------------------------------------------------
 -- Rate helpers
@@ -394,35 +435,6 @@ fn _broadcastShape(ins [Int]) Shape {
 	}
 	sh
 }
-
----------------------------------------------------------------------------
--- Supported-op checks (mirror the C++ s-expression parser's op maps; ops
--- outside these sets are rejected by the reference compiler)
-
-fn _unopSupported(op UnaryOp) Bool = match (op) {
-	neg: true;  not: true;  bitNot: true;  abs: true;
-	floor: true;  ceil: true;  trunc: true;  round: true;
-	sqrt: true;  cbrt: true;
-	exp: true;  exp2: true;  exp10: true;  expm1: true;
-	log: true;  log2: true;  log10: true;  log1p: true;
-	sin: true;  cos: true;  tan: true;
-	asin: true;  acos: true;  atan: true;
-	sinh: true;  cosh: true;  tanh: true;
-	asinh: true;  acosh: true;  atanh: true;
-	sinpi: true;  cospi: true;  tanpi: true;
-	erf: true;  erfc: true;
-	clz: true;  ctz: true;  popCount: true;  bitWidth: true;
-	_: false;
-};
-
-fn _binopSupported(op BinaryOp) Bool = match (op) {
-	add: true;  sub: true;  mul: true;  div: true;  mod: true;
-	bitAnd: true;  bitOr: true;  bitXor: true;
-	shiftLeft: true;  shiftRight: true;  unsignedShiftRight: true;
-	min: true;  max: true;
-	pow: true;  hypot: true;  atan2: true;  copysign: true;
-	_: false;
-};
 
 ---------------------------------------------------------------------------
 -- Delay records
@@ -463,13 +475,28 @@ fn _bufIdxFor(bvId Int) Int {
 
 -- True for values readable at note-on time: constants, note params,
 -- controls (inputs with a spec), and init-rate values.
+-- What a lookup can compute at note-on: note parameters, controls, values
+-- known at init, and arithmetic, comparisons, casts, selections and shape
+-- operations on them. Codegen inlines it into the lookup (cgNoteOnValue).
 fn _bankLookupInputOK(n NIdx) Bool {
 	var ctx Ctx = `scCtx;
 	match (ctx.kind[n]) {
 		constant(_, _):      true;
-		noteParamK(_, _, _): true;
+		sampleRate:          true;
+		sampleDur:           true;
+		noteParamK(_, _, _, _): true;
 		inletK(_, _, sp):    match (sp) { some(_): true; none: false; };
-		_:                   ctx.nrate[n] <= Rate.init;
+		_: {
+			if (ctx.nrate[n] <= Rate.init) { return true; }
+			let pure = match (ctx.kind[n]) {
+				unopK(_): true; binopK(_): true; compareopK(_): true; castopK(_): true;
+				reduceK(_, _): true; vecK(_): true; selectK: true;
+				_: false;
+			};
+			if (!pure) { return false; }
+			for (x : ctx.ins[n]) { if (!(x _bankLookupInputOK)) { return false; } }
+			true
+		}
 	}
 }
 
@@ -534,7 +561,7 @@ fn _foldUnopNode(ctx Ctx, op UnaryOp, ins [Int]) Int {
 	_addFoldedConstant(r, _foldedType1(_constInitOf(ctx, ins[0]), r), ctx.shape[ins[0]])
 }
 -- A binary fold works on both operands expanded to their broadcast shape.
-fn _gathered(ctx Ctx, n NIdx, out Shape) ConstVal =
+fn _gathered(ctx Ctx, n NIdx, out Shape) ConstVal = out isSymbolic ? _constValOf(ctx, n) :
 	gatherShape(_constValOf(ctx, n), ctx.shape[n], out);
 fn _foldBinopNode(ctx Ctx, op BinaryOp, ins [Int]) Int {
 	let sh = broadcast(ctx.shape[ins[0]], ctx.shape[ins[1]]);
@@ -546,10 +573,18 @@ fn _foldCmpNode(ctx Ctx, op CompareOp, ins [Int]) Int {
 	let r = foldCompare(_gathered(ctx, ins[0], sh), _gathered(ctx, ins[1], sh), op);
 	_addFoldedConstant(r, r _foldInitType, sh)
 }
-fn _foldOp(ctx Ctx, kind NodeKind, ins [Int]) Option<Int> = match (kind) {
-	unopK(op):      canFoldUnary(_constValOf(ctx, ins[0]), op)
+-- Constants whose channel count depends on an argument hold one value for
+-- all channels (synthdef.x `fill`): operations on those fold as scalars do.
+fn _canGather(ctx Ctx, ins [Int]) Bool {
+	if (!(_broadcastShape(ins) isSymbolic)) { return true; }
+	for (x : ins) { if (_constValOf(ctx, x) constSize != 1) { return false; } }
+	true
+}
+fn _foldOp(ctx Ctx, kind NodeKind, ins [Int]) Option<Int> = !(ctx _canGather(ins)) ? _noInt() : match (kind) {
+	unopK(op):      canFoldUnary(_constValOf(ctx, ins[0]), _constInitOf(ctx, ins[0]), op)
 	                    ? _someInt(_foldUnopNode(ctx, op, ins)) : _noInt();
-	binopK(op):     _someInt(_foldBinopNode(ctx, op, ins));
+	binopK(op):     canFoldBinary(_constValOf(ctx, ins[0]), _constValOf(ctx, ins[1]), _constInitOf(ctx, ins[0]), op)
+	                    ? _someInt(_foldBinopNode(ctx, op, ins)) : _noInt();
 	compareopK(op): _someInt(_foldCmpNode(ctx, op, ins));
 	_:              _noInt();
 };
@@ -622,7 +657,7 @@ fn _buildRHS(p Pat, subs [Int]) Int = match (p) {
 -- reduce(op, cols): C++ ReduceExpr(a->rate, {a}), chans=cols, type=in type. A
 -- constant input folds via reduce_int/reduce_float (addConstantExpr, no hash-cons).
 fn _makeReduce(ctx Ctx, ins [Int], op BinaryOp, cols Int) Int {
-	if (ctx.kind[ins[0]] isConstantKind) {
+	if (ctx.kind[ins[0]] isConstantKind && !(ctx.shape[ins[0]] isSymbolic)) {
 		let r = foldReduce(_constValOf(ctx, ins[0]), cols, op);
 		return _addConstantNode(NodeKind.constant(r, r _foldInitType), chansShape(r constSize));
 	}
@@ -691,18 +726,20 @@ fn _importExpr(e SignalExpr) Void {
 			_mapId(e.id, _addExprNode(NodeKind.sharedInK(slot, srate), [Int](),
 				srate, ANY_FLOAT, scalarShape()));
 		}
-		noteParam(spec, chans, name): {
+		noteParam(spec, chans, name, initOnly): {
 			-- A column (or `chans` columns) of the voicer's `notes` input, read
 			-- for the current voice. Gate is column 0; the others are assigned
 			-- in declaration order. Placed at block: constant while a note
-			-- holds still, recomputed when its row changes.
+			-- holds still, recomputed when its row changes. An init-only one
+			-- (initNoteParam) is read at note-on, reset rate: it and what is
+			-- computed from it alone are latched for the note.
 			var col = 0;
 			if (name != "gate") {
 				col = `scNoteCol;
 				`scNoteCol = col + chans;
 			}
-			_mapId(e.id, _addExprNode(NodeKind.noteParamK(spec, name, col), [Int](),
-				Rate.block, FLOAT32, chansShape(chans)));
+			_mapId(e.id, _addExprNode(NodeKind.noteParamK(spec, name, col, initOnly), [Int](),
+				initOnly ? Rate.reset : Rate.block, FLOAT32, chansShape(chans)));
 		}
 		inlet(typ, sh, name, spec): {
 			-- An input port. One with a spec (a control) is nominally block
@@ -711,7 +748,8 @@ fn _importExpr(e SignalExpr) Void {
 			-- plain inlet is declared as a signal input and placed at audio.
 			let sn Int = `scInletSerials;
 			`scInletSerials = sn + 1;
-			let r = match (spec) { some(_): Rate.block; none: Rate.audio; };
+			-- An init-only control (initControl) is read once, at init.
+			let r = match (spec) { some(x): (x.initOnly ? Rate.init : Rate.block); none: Rate.audio; };
 			_mapId(e.id, _addExprNode(NodeKind.inletK(name, sn, spec), [Int](),
 				r, typ, sh));
 		}
@@ -726,18 +764,10 @@ fn _importExpr(e SignalExpr) Void {
 				Rate.audio, ANY_NUM, ctx.shape[ins[0]]));
 		}
 		unop(op): {
-			if (!(op _unopSupported)) {
-				_impError("Unknown unary operator: " $ op tag toString);
-				return;
-			}
 			-- _makeOp folds (if constant), rewrites (if enabled), then hash-conses.
 			_mapId(e.id, _makeOp(NodeKind.unopK(op), e _resolveIns));
 		}
 		binop(op): {
-			if (!(op _binopSupported)) {
-				_impError("Unknown binary operator: " $ op tag toString);
-				return;
-			}
 			_mapId(e.id, _makeOp(NodeKind.binopK(op), e _resolveIns));
 		}
 		compareop(op): {
@@ -827,6 +857,13 @@ fn _importExpr(e SignalExpr) Void {
 			_mapId(e.id, _addExprNode(NodeKind.debugK(label, period, consecutive, sn), ins,
 				ctx.nrate[ins[0]], ANY_NUM, scalarShape()));
 		}
+		rateLimit(r, what): {
+			let ins = e _resolveIns;
+			if (ctx.nrate[ins[0]] > r) {
+				_impError("%^ must be %^, and is %^" fmt(what, _rateWords(r), _rateWords(ctx.nrate[ins[0]])));
+			}
+			_mapId(e.id, ins[0]);
+		}
 		voiceDone: {
 			-- One per voice body (a second declaration replaces the first in
 			-- codegen's scan); a sink, so it survives the sink-rooted walk.
@@ -841,18 +878,18 @@ fn _importExpr(e SignalExpr) Void {
 			match (op) {
 				fixRead(index, readChans, startChan): {
 					_mapId(e.id, _addExprNode(NodeKind.bufFixReadK(bi, index, readChans, startChan), [Int](),
-						Rate.audio, FLOAT64, chansShape(readChans)));
+						Rate.audio, FLOAT64, readChans));
 				}
 				vread(interp, readChans, startChan): {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bufVarReadK(bi, interp, readChans, startChan), ins,
-						Rate.audio, FLOAT64, chansShape(readChans)));
+						Rate.audio, FLOAT64, readShape(ctx.shape[ins[0]], readChans)));
 				}
 				write(writeChans, startChan): {
 					let ins = e _resolveIns;
-					-- BufWrite::calcShape sets chans = in0().chans.
+					-- value and index broadcast
 					_mapId(e.id, _addExprNode(NodeKind.bufWriteK(bi, writeChans, startChan), ins,
-						Rate.audio, FLOAT64, ctx.shape[ins[0]]));
+						Rate.audio, FLOAT64, broadcast(ctx.shape[ins[0]], ctx.shape[ins[1]])));
 				}
 				length: {
 					_mapId(e.id, _addExprNode(NodeKind.bufLengthK(bi), [Int](),
@@ -867,54 +904,60 @@ fn _importExpr(e SignalExpr) Void {
 			-- be evaluated at that moment (mirrors bankLookupInputOK).
 			for (n : ins) {
 				if (!(n _bankLookupInputOK)) {
-					_impError("bank lookup pitch/velocity must be a note param, control, constant, or init-rate value (computable at note-on)");
+					_impError("bank lookup pitch/velocity must be computed at note-on: from note parameters, controls and values known at init, by arithmetic, comparisons, casts, selections and shape operations (no audio signals, random numbers or state)");
 				}
 			}
-			-- BankLookup: rate FORCED to Reset (a latch), i32, chans 1, sink.
+			-- BankLookup: rate FORCED to Reset (a latch), i32, sink; one
+			-- lookup for each channel of pitch and velocity.
 			_mapId(e.id, _addExprNode(NodeKind.bankLookupK(bi), ins,
-				Rate.reset, INT32, scalarShape()));
+				Rate.reset, INT32, broadcast(ctx.shape[ins[0]], ctx.shape[ins[1]])));
 		}
 		bank(op): {
+			-- What a lookup found holds for a voice's whole note. Outside a
+			-- voice the lookup is made once, and what it finds changes when
+			-- a bank is loaded into the running synth, as a buffer's length
+			-- does: read every sample.
+			let found Rate = `scInVoice ? Rate.reset : Rate.audio;
 			match (op) {
 				fixRead(index, readChans, startChan): {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bankFixReadK(index, readChans, startChan), ins,
-						Rate.audio, FLOAT64, chansShape(readChans)));
+						Rate.audio, FLOAT64, readShape(ctx.shape[ins[0]], readChans)));
 				}
 				vread(interp, readChans, startChan): {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bankVarReadK(interp, readChans, startChan), ins,
-						Rate.audio, FLOAT64, chansShape(readChans)));
+						Rate.audio, FLOAT64, readShape(broadcast(ctx.shape[ins[0]], ctx.shape[ins[1]]), readChans)));
 				}
 				rootKey: {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bankRootKeyK, ins,
-						Rate.reset, FLOAT32, scalarShape()));
+						found, FLOAT32, ctx.shape[ins[0]]));
 				}
 				sampleRate: {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bankSampleRateK, ins,
-						Rate.reset, FLOAT64, scalarShape()));
+						found, FLOAT64, ctx.shape[ins[0]]));
 				}
 				length: {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bankLengthK, ins,
-						Rate.reset, FLOAT64, scalarShape()));
+						found, FLOAT64, ctx.shape[ins[0]]));
 				}
 				loopStart: {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bankLoopStartK, ins,
-						Rate.reset, FLOAT64, scalarShape()));
+						found, FLOAT64, ctx.shape[ins[0]]));
 				}
 				loopEnd: {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bankLoopEndK, ins,
-						Rate.reset, FLOAT64, scalarShape()));
+						found, FLOAT64, ctx.shape[ins[0]]));
 				}
 				hasLoop: {
 					let ins = e _resolveIns;
 					_mapId(e.id, _addExprNode(NodeKind.bankHasLoopK, ins,
-						Rate.reset, INT32, scalarShape()));
+						found, INT32, ctx.shape[ins[0]]));
 				}
 			}
 		}
@@ -962,7 +1005,9 @@ fn _importExpr(e SignalExpr) Void {
 			-- Hash-consed by name via the VAR| cons key.
 			_mapId(e.id, _addExprNode(NodeKind.varK(name), [Int](), Rate.audio, ANY_INT, noShape()));
 		}
-		voicer(maxVoices, bodySg, silence): {
+		voicer(declVoices, bodySg, silence): {
+			var maxVoices Dim = `scVoiceOverride > 0 ? `scVoiceOverride asDim : declVoices;
+			if (`scVoicesOpen && maxVoices isNumber) { maxVoices = arg("voices", maxVoices value); }
 			-- One subgraph (the voice body), its root wrapped in a PhiNode. The
 			-- voicer's shape is the body root's with a leading voice dimension,
 			-- computed from the root directly (not broadcast over the phi) to
@@ -971,6 +1016,7 @@ fn _importExpr(e SignalExpr) Void {
 			-- input, {maxVoices, 1 + params}, created here once the body has
 			-- declared them.
 			var `scNoteCol Int = 1;
+			var `scInVoice Bool = true;
 			let bodyPhi = _importSubgraph(bodySg);
 			let cols Int = `scNoteCol;
 			var ctx Ctx = `scCtx;
@@ -994,7 +1040,7 @@ fn _importExpr(e SignalExpr) Void {
 			-- The FFT frame: a source node (no inputs) of type f32, made inside
 			-- the chain's body graph. Its shape depends on the chain's input
 			-- channel count, so the enclosing spectral_chain sets it; mono until then.
-			let n = _addExprNode(NodeKind.spectralFrameK(fftSize), [Int](), Rate.audio, FLOAT32, spectralFrameShape(1, fftSize));
+			let n = _addExprNode(NodeKind.spectralFrameK(fftSize), [Int](), Rate.audio, FLOAT32, spectralFrameShape(1 asDim, fftSize));
 			_mapId(e.id, n);
 		}
 		spectralChain(fftSize, hopSize, bodySg): {
@@ -1008,9 +1054,9 @@ fn _importExpr(e SignalExpr) Void {
 			let scNode = _addCFNode(NodeKind.spectralChainK(fftSize, hopSize), ins, [bodyPhi], r, FLOAT32, sh);
 			let frame = ctx spectralFrameOf(scNode);
 			if (frame != NONE) {
-				let fsh = spectralFrameShape(sh chans, fftSize);
+				let fsh = spectralFrameShape(sh chansDim, fftSize);
 				ctx.shape[frame] = fsh;
-				ctx.chans[frame] = fsh chans;
+				ctx.chans[frame] = fsh chansDim;
 			}
 			_linkPhi(bodyPhi, scNode, r);
 			_mapId(e.id, scNode);

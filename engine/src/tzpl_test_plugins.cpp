@@ -249,6 +249,59 @@ void engine::createCounterNode(Engine* e) {
 }
 
 // ===========================================================================
+// bufprobe
+// ===========================================================================
+
+struct BufProbe : tzpl_SynthData {
+    tzpl_Buffer* buf = nullptr;
+    tzpl_SampleBank* bank = nullptr;
+};
+
+static void BufProbe_process(tzpl_SynthData* synth, int32_t off, int32_t n) {
+    auto* o = static_cast<BufProbe*>(synth);
+    f32 x = 0.f;
+    if (o->buf && o->buf->length > 0) x += (f32)o->buf->data[0][0];
+    if (o->bank) x += 1000.f * (f32)o->bank->numSamples;
+    f32* out = outChan<f32>(synth, 0, 0) + off;
+    for (int i = 0; i < n; ++i) out[i] = x;
+}
+
+static tzpl_Buffer* BufProbe_swapBuffer(tzpl_SynthData* synth, int64_t id, tzpl_Buffer* b) {
+    auto* o = static_cast<BufProbe*>(synth);
+    if (id != 0) return b;
+    std::swap(o->buf, b);
+    return b;
+}
+
+static tzpl_SampleBank* BufProbe_swapBank(tzpl_SynthData* synth, int64_t id, tzpl_SampleBank* b) {
+    auto* o = static_cast<BufProbe*>(synth);
+    if (id != 0) return b;
+    std::swap(o->bank, b);
+    return b;
+}
+
+void engine::createBufProbeNode(Engine* e) {
+    NodeDefInfo info{};
+    info.name = "bufprobe";
+    info.num_ins = 0;
+    info.num_outs = 1;
+    info.outs = portArray({PortInfo{"out", f32Type(1)}});
+    info.funs.alloc = allocT<BufProbe>;
+    info.funs.free = freeT<BufProbe>;
+    info.funs.init = initNone;
+    info.funs.process = BufProbe_process;
+    info.funs.swapBuffer = BufProbe_swapBuffer;
+    static BufferInfo bufs[1] = {{"table", f32Type(1), 0}};
+    static SampleBankInfo banks[1] = {{"bank", 0}};
+    info.num_buffers = 1;
+    info.buffers = bufs;
+    info.num_banks = 1;
+    info.banks = banks;
+    info.swapSampleBank = BufProbe_swapBank;
+    addNodeDef(e, info);
+}
+
+// ===========================================================================
 // vtest -- voiced probe
 // ===========================================================================
 
@@ -293,6 +346,184 @@ void engine::createVoicedTestNode(Engine* e) {
     info.funs.init = initNone;
     info.funs.process = VTest_process;
     info.funs.resetVoice = VTest_resetVoice;
+    addNodeDef(e, info);
+}
+
+// ===========================================================================
+// vtestInit -- a voiced probe that describes its note parameters
+// ===========================================================================
+
+static void VTestInit_process(tzpl_SynthData* synth, int32_t off, int32_t n) {
+    for (int v = 0; v < 4; ++v) {
+        f32 const* gate = inChan<f32>(synth, 0, v * 3) + off;
+        f32 const* val = inChan<f32>(synth, 0, v * 3 + 1) + off;
+        f32 const* lvl = inChan<f32>(synth, 0, v * 3 + 2) + off;
+        f32* out = outChan<f32>(synth, 0, v) + off;
+        for (int i = 0; i < n; ++i) out[i] = gate[i] * (val[i] + lvl[i]);
+    }
+}
+
+void engine::createVoicedInitTestNode(Engine* e) {
+    NodeDefInfo info{};
+    info.name = "vtestInit";
+    info.num_ins = 1;
+    info.num_outs = 1;
+    info.ins = portArray({PortInfo{"notes", {tzpl::shapeMatrix(4, 3), tzpl_kF32, tzpl_audioRate}}});
+    info.outs = portArray({PortInfo{"out", f32Type(4)}});
+    info.voiced = 1;
+    info.maxVoices = 4;
+    info.funs.alloc = allocT<VTest>;
+    info.funs.free = freeT<VTest>;
+    info.funs.init = initNone;
+    info.funs.process = VTestInit_process;
+    info.funs.resetVoice = VTest_resetVoice;
+    static tzpl_NoteParamDef params[3] = {
+        {"gate", 0, 1, {0., 1., 0., 0., tzpl_cwLinear, tzpl_ckContinuous}, 0},
+        {"value", 1, 1, {0., 100., 0., 0., tzpl_cwLinear, tzpl_ckContinuous}, 1},
+        {"level", 2, 1, {0., 1., 0.5, 0., tzpl_cwLinear, tzpl_ckContinuous}, 0},
+    };
+    info.num_noteParams = 3;
+    info.noteParams = params;
+    addNodeDef(e, info);
+}
+
+// ===========================================================================
+// vtestN -- vtest with its voice count as an instantiation argument
+// ===========================================================================
+
+struct VTestN : tzpl_SynthData {
+    int nv = 0;
+    i64* age = nullptr;
+    i64 processed = 0;
+};
+
+static tzpl_SErr VTestN_resetVoice(tzpl_SynthData* synth, int32_t v, int32_t) {
+    auto* o = static_cast<VTestN*>(synth);
+    if (v >= 0 && v < o->nv) o->age[v] = 0;
+    vtestResets.push_back({o->processed, v});
+    return tzpl_errNone;
+}
+
+static void VTestN_process(tzpl_SynthData* synth, int32_t off, int32_t n) {
+    auto* o = static_cast<VTestN*>(synth);
+    for (int v = 0; v < o->nv; ++v) {
+        f32 const* gate = inChan<f32>(synth, 0, v * 2) + off;
+        f32 const* val = inChan<f32>(synth, 0, v * 2 + 1) + off;
+        f32* out = outChan<f32>(synth, 0, v) + off;
+        i64 age = o->age[v];
+        for (int i = 0; i < n; ++i) out[i] = gate[i] * (val[i] + (f32)age++);
+        o->age[v] = age;
+    }
+    o->processed += n;
+}
+
+static tzpl_SErr VTestN_free(tzpl_SynthData* synth) {
+    auto* o = static_cast<VTestN*>(synth);
+    delete[] o->age;
+    delete o;
+    return tzpl_errNone;
+}
+
+static tzpl_SynthFuns VTestN_funs() {
+    tzpl_SynthFuns f{};
+    f.free = VTestN_free;
+    f.init = initNone;
+    f.process = VTestN_process;
+    f.resetVoice = VTestN_resetVoice;
+    return f;
+}
+
+static tzpl_SynthData* VTestN_allocArgs(int32_t, const int64_t* args) {
+    auto* o = new VTestN();
+    o->nv = (int)args[0];
+    o->age = new i64[o->nv]();
+    o->funs = VTestN_funs();
+    return o;
+}
+
+static tzpl_SynthData* VTestN_alloc(int32_t maxBlock) {
+    int64_t defaults[1] = {4};
+    return VTestN_allocArgs(maxBlock, defaults);
+}
+
+static tzpl_SErr VTestN_shapes(const int64_t* args, tzpl_Shape* ins, tzpl_Shape* outs) {
+    if (args[0] > 1000) return tzpl_errResourceLimit;
+    ins[0] = tzpl::shapeMatrix((int)args[0], 2);
+    outs[0] = tzpl::shapeRow((int)args[0]);
+    return tzpl_errNone;
+}
+
+void engine::createVoicedArgsTestNode(Engine* e) {
+    static const tzpl_ArgDef args[] = {{"voices", 4}};
+    NodeDefInfo info{};
+    info.name = "vtestN";
+    info.num_ins = 1;
+    info.num_outs = 1;
+    info.ins = portArray({PortInfo{"notes", {tzpl::shapeMatrix(4, 2), tzpl_kF32, tzpl_audioRate}}});
+    info.outs = portArray({PortInfo{"out", f32Type(4)}});
+    info.voiced = 1;
+    info.maxVoices = 4;
+    info.funs = VTestN_funs();
+    info.funs.alloc = VTestN_alloc;
+    info.argDefs = {1, args, VTestN_shapes, VTestN_allocArgs};
+    addNodeDef(e, info);
+}
+
+// ===========================================================================
+// passN -- out = in, {rows, chans} given as instantiation arguments
+// ===========================================================================
+
+int engine::passNMonoInstances = 0;
+
+// The body for chans = 1, rows = 1: chosen by alloc.
+static void PassN_processMono(tzpl_SynthData* synth, int32_t off, int32_t n) {
+    f32 const* in = inChan<f32>(synth, 0, 0) + off;
+    f32* out = outChan<f32>(synth, 0, 0) + off;
+    for (int i = 0; i < n; ++i) out[i] = in[i];
+}
+
+static tzpl_SynthData* PassN_allocArgs(int32_t, const int64_t* args) {
+    auto* o = new tzpl_SynthData();
+    o->funs = tzpl_SynthFuns{};
+    o->funs.free = freeT<tzpl_SynthData>;
+    o->funs.init = initNone;
+    if (args[0] == 1 && args[1] == 1) {
+        o->funs.process = PassN_processMono;
+        ++passNMonoInstances;
+    } else {
+        o->funs.process = Pass_process<f32>;
+    }
+    return o;
+}
+
+static tzpl_SynthData* PassN_alloc(int32_t maxBlock) {
+    int64_t defaults[2] = {2, 1};
+    return PassN_allocArgs(maxBlock, defaults);
+}
+
+static tzpl_SErr PassN_shapes(const int64_t* args, tzpl_Shape* ins, tzpl_Shape* outs) {
+    // A constraint a range could not state: a relation between the two.
+    if (args[0] * args[1] > 64) return tzpl_errResourceLimit;
+    tzpl_Shape sh = args[1] == 1 ? tzpl::shapeRow((int)args[0])
+                                 : tzpl::shapeMatrix((int)args[1], (int)args[0]);
+    ins[0] = sh;
+    outs[0] = sh;
+    return tzpl_errNone;
+}
+
+void engine::createPassArgsNode(Engine* e) {
+    static const tzpl_ArgDef args[] = {{"chans", 2}, {"rows", 1}};
+    NodeDefInfo info{};
+    info.name = "passN";
+    info.num_ins = 1;
+    info.num_outs = 1;
+    info.ins = portArray({PortInfo{"in", f32Type(2)}});
+    info.outs = portArray({PortInfo{"out", f32Type(2)}});
+    info.funs.alloc = PassN_alloc;
+    info.funs.free = freeT<tzpl_SynthData>;
+    info.funs.init = initNone;
+    info.funs.process = Pass_process<f32>;
+    info.argDefs = {2, args, PassN_shapes, PassN_allocArgs};
     addNodeDef(e, info);
 }
 

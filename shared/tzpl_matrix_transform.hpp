@@ -25,8 +25,10 @@
 
 #include "synthdef_types.hpp"
 #include <cstring>
+#include <cstdlib>
 #include "tzpl_simd.hpp"
 #include <bit>
+#include <numeric>
 #include <type_traits>
 
 namespace synthdef {
@@ -69,7 +71,7 @@ constexpr T fold(T a, T b) {
 }
 
 // Bit-manipulation ops. The plugin codegen emits these as plain function
-// calls (clz, ctz, popcount, numbits, ushr) for integer-typed signals.
+// calls (clz, ctz, popcount, numbits, ushr, ...) for integer-typed signals.
 
 template <typename T>
     requires std::is_integral_v<T>
@@ -91,7 +93,129 @@ template <typename T, typename U>
     requires (std::is_integral_v<T> && std::is_integral_v<U>)
 inline T ushr(T a, U b) { return T(std::make_unsigned_t<T>(a) >> b); }
 
+template <typename T>
+    requires std::is_integral_v<T>
+inline T clo(T x) { return T(std::countl_one(std::make_unsigned_t<T>(x))); }
+
+template <typename T>
+    requires std::is_integral_v<T>
+inline T cto(T x) { return T(std::countr_one(std::make_unsigned_t<T>(x))); }
+
+// The power of two at or above x, as unsigned; 0 where it does not fit
+// (std::bit_ceil is undefined there).
+template <typename T>
+    requires std::is_integral_v<T>
+inline T bitceil(T x) {
+    using U = std::make_unsigned_t<T>;
+    constexpr U top = U(1) << (sizeof(T) * 8 - 1);
+    return U(x) > top ? T(0) : T(std::bit_ceil(U(x)));
+}
+
+template <typename T>
+    requires std::is_integral_v<T>
+inline T bitfloor(T x) { return T(std::bit_floor(std::make_unsigned_t<T>(x))); }
+
+template <typename T>
+    requires std::is_integral_v<T>
+inline T onebit(T x) { return T(std::has_single_bit(std::make_unsigned_t<T>(x))); }
+
+// Rotations by b places, modulo the width.
+template <typename T, typename U>
+    requires (std::is_integral_v<T> && std::is_integral_v<U>)
+inline T rol(T a, U b) { return T(std::rotl(std::make_unsigned_t<T>(a), int(b))); }
+
+template <typename T, typename U>
+    requires (std::is_integral_v<T> && std::is_integral_v<U>)
+inline T ror(T a, U b) { return T(std::rotr(std::make_unsigned_t<T>(a), int(b))); }
+
+// Integer division, truncating. Division by 0 gives 0 (as arm64 divides; on
+// x86 it would trap, also in a vector's unused lanes), and the least integer
+// divided by -1 wraps.
+template <typename T, typename U>
+    requires (std::is_integral_v<T> && std::is_integral_v<U>)
+inline auto idiv(T aa, U bb) {
+    using C = std::common_type_t<T, U>;
+    C a = C(aa), b = C(bb);
+    if (b == 0) { return C(0); }
+    if constexpr (std::is_signed_v<C>) {
+        if (b == C(-1)) { return C(C(0) - std::make_unsigned_t<C>(a)); }
+    }
+    return C(a / b);
+}
+
+template <typename T, typename U>
+    requires (std::is_integral_v<T> && std::is_integral_v<U>)
+inline auto gcd(T a, U b) { return std::gcd(a, b); }
+
+template <typename T, typename U>
+    requires (std::is_integral_v<T> && std::is_integral_v<U>)
+inline auto lcm(T a, U b) { return std::lcm(a, b); }
+
+// a bounced back and forth between 0 and b.
+template <typename T, typename U>
+    requires (std::is_arithmetic_v<T> && std::is_arithmetic_v<U>)
+inline auto bend(T aa, U bb) {
+    using C = std::common_type_t<T, U>;
+    C a = C(aa), b = C(bb);
+    if constexpr (std::is_integral_v<C>) { if (b == 0) { return C(0); } }
+    return fold(a, b);
+}
+#define TZPL_BEND_VEC(VT) \
+    inline VT bend(VT a, VT b) { return b - simd::abs(b - mod(a, b + b)); }
+TZPL_BEND_VEC(f32x2)
+TZPL_BEND_VEC(f32x4)
+TZPL_BEND_VEC(f64x2)
+TZPL_BEND_VEC(f64x4)
+#undef TZPL_BEND_VEC
+
+// The sign of x, and of a - b: -1, 0 or 1. A select is faster than the
+// difference of two compares in a recurrence and for doubles.
+template <typename T>
+    requires std::is_arithmetic_v<T>
+inline T sgn(T x) { return x > T(0) ? T(1) : x < T(0) ? T(-1) : T(0); }
+inline f32x2 sgn(f32x2 x) { return simd::sign(x); }
+inline f32x4 sgn(f32x4 x) { return simd::sign(x); }
+inline f64x2 sgn(f64x2 x) { return simd::sign(x); }
+inline f64x4 sgn(f64x4 x) { return simd::sign(x); }
+
+template <typename T, typename U>
+    requires (std::is_arithmetic_v<T> && std::is_arithmetic_v<U>)
+inline auto cmp3(T a, U b) {
+    using C = std::common_type_t<T, U>;
+    return C(a) > C(b) ? C(1) : C(a) < C(b) ? C(-1) : C(0);
+}
+#define TZPL_CMP3_VEC(VT, ET) \
+    inline VT cmp3(VT a, VT b) { return simd::convert<ET>((a < b) - (a > b)); }
+TZPL_CMP3_VEC(f32x2, f32)
+TZPL_CMP3_VEC(f32x4, f32)
+TZPL_CMP3_VEC(f64x2, f64)
+TZPL_CMP3_VEC(f64x4, f64)
+#undef TZPL_CMP3_VEC
+
+// Signed integer vectors: a lane mask is already an integer 0 or -1. There
+// are no vector instructions for division, so those go lane by lane.
+#define TZPL_INTOPS_VEC(VT, N) \
+    inline VT sgn(VT x) { return (x < 0) - (x > 0); } \
+    inline VT cmp3(VT a, VT b) { return (a < b) - (a > b); } \
+    inline VT mod(VT a, VT b) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = b[i_] == 0 ? 0 : mod(a[i_], b[i_]); return r; } \
+    inline VT idiv(VT a, VT b) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = idiv(a[i_], b[i_]); return r; } \
+    inline VT bend(VT a, VT b) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = bend(a[i_], b[i_]); return r; } \
+    inline VT gcd(VT a, VT b) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = gcd(a[i_], b[i_]); return r; } \
+    inline VT lcm(VT a, VT b) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = lcm(a[i_], b[i_]); return r; }
+TZPL_INTOPS_VEC(i32x2, 2)
+TZPL_INTOPS_VEC(i32x4, 4)
+TZPL_INTOPS_VEC(i64x2, 2)
+TZPL_INTOPS_VEC(i64x4, 4)
+#undef TZPL_INTOPS_VEC
+
 #define TZPL_BITOPS_VEC(VT, N) \
+    inline VT clo(VT x) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = clo(x[i_]); return r; } \
+    inline VT cto(VT x) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = cto(x[i_]); return r; } \
+    inline VT bitceil(VT x) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = bitceil(x[i_]); return r; } \
+    inline VT bitfloor(VT x) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = bitfloor(x[i_]); return r; } \
+    inline VT onebit(VT x) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = onebit(x[i_]); return r; } \
+    inline VT rol(VT a, VT b) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = rol(a[i_], b[i_]); return r; } \
+    inline VT ror(VT a, VT b) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = ror(a[i_], b[i_]); return r; } \
     inline VT clz(VT x) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = clz(x[i_]); return r; } \
     inline VT ctz(VT x) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = ctz(x[i_]); return r; } \
     inline VT popcount(VT x) { VT r{}; for (int i_ = 0; i_ < N; ++i_) r[i_] = popcount(x[i_]); return r; } \
@@ -549,6 +673,54 @@ T reduce_rows(usize col, T const* in, F f) {
         z = f(z, inp[row * Cols]);
     } 
     return z;
+}
+
+// reduce_rows with the row count known only at run time (a voicer whose
+// voice count is given when the node is made).
+template <typename T, typename F>
+T reduce_rows_n(usize rows, usize cols, usize col, T const* in, F f) {
+    T const* inp = in + col;
+    T z = inp[0];
+    for (usize row = 1; row < rows; ++row) {
+        z = f(z, inp[row * cols]);
+    }
+    return z;
+}
+
+// The least common multiple of two sizes (a def's instantiation arguments
+// and sizes computed from them): what two dimensions broadcast to.
+inline int64_t dim_lcm(int64_t a, int64_t b) {
+    if (a <= 0 || b <= 0) return a > b ? a : b;
+    int64_t x = a, y = b;
+    while (y) { int64_t t = x % y; x = y; y = t; }
+    return a / x * b;
+}
+
+// The channel table of a broadcast (a def with instantiation arguments makes
+// it when a node is made): map[w] is the channel of a signal of dims `src`
+// that channel w of one of dims `dst` reads -- per dimension, the output
+// index mod the source's size. `n` channels of dst; the caller's padding
+// past n stays 0.
+inline void broadcast_map(int* map, const int src[4], const int dst[4], int n) {
+    const int st[4] = {src[1] * src[2] * src[3], src[2] * src[3], src[3], 1};
+    for (int w = 0; w < n; ++w) {
+        int rem = w, p = 0;
+        for (int d = 3; d >= 0; --d) {
+            p += (rem % dst[d] % src[d]) * st[d];
+            rem /= dst[d];
+        }
+        map[w] = p;
+    }
+}
+
+// Zeroed, 64-byte aligned memory for per-voice state sized at run time.
+// Release with free().
+inline void* voice_calloc(size_t count, size_t size) {
+    size_t bytes = (count * size + 63) & ~size_t(63);
+    if (bytes == 0) bytes = 64;
+    void* m = std::aligned_alloc(64, bytes);
+    if (m) std::memset(m, 0, bytes);
+    return m;
 }
 
 // The running f over `count` elements Stride apart from in[base]: one

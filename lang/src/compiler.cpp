@@ -265,9 +265,14 @@ void Compiler::fillDynVarRootFlags(CompileResult& result) const {
     result.dynVarInlineType.assign(result.numDynVars, nullptr);
     for (auto const& [name, info] : dynamicVars_) {
         Type* t = info.type;
-        bool inlineMulti = t && t->repr_ == Type::Repr::Inline && t->sizeWords_ > 1;
+        // Complex and Fraction dynvars are stored boxed (emitDynStore), so
+        // the slot holds an Obj*.
+        bool boxed = t && (t == complexType() || t == fractionType());
+        bool inlineMulti = t && !boxed && t->repr_ == Type::Repr::Inline && t->sizeWords_ > 1;
         if (info.dynIndex >= result.dynVarIsObj.size()) continue;
-        if (inlineMulti) {
+        if (boxed) {
+            result.dynVarIsObj[info.dynIndex] = 1;
+        } else if (inlineMulti) {
             // A multi-word inline dynvar embedding Obj* fields: the GC walks its
             // layout (gcScanPayload) rather than single-word marking.
             if (inlineHasObjPtr(t)) result.dynVarInlineType[info.dynIndex] = t;

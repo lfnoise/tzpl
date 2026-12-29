@@ -175,7 +175,7 @@ enum NodeKind {
 
 	-- A note parameter: column `col` (and following, for multichannel) of the
 	-- voicer's `notes` input row of the current voice.
-	noteParamK(ControlSpec, String, Int),  -- spec, name, column
+	noteParamK(ControlSpec, String, Int, Bool),  -- spec, name, column, init-only (fixed for each note)
 	inletK(String, Int, Option<InletSpec>), -- name, serial, spec (controls)
 	outletK(String, Int),                -- name, serial
 
@@ -197,16 +197,16 @@ enum NodeKind {
 	delayVarReadK(Int, Interpolation),   -- delay index, interpolation
 	delayWriteK(Int),                    -- delay index
 
-	bufFixReadK(Int, Int, Int, Int),         -- buf index, index, readChans, startChan
-	bufVarReadK(Int, Interpolation, Int, Int), -- buf index, interp, readChans, startChan
-	bufWriteK(Int, Int, Int),                -- buf index, writeChans, startChan
+	bufFixReadK(Int, Int, Shape, Int),         -- buf index, index, read channels, startChan
+	bufVarReadK(Int, Interpolation, Shape, Int), -- buf index, interp, read channels, startChan
+	bufWriteK(Int, Dim, Int),                -- buf index, writeChans, startChan
 	bufLengthK(Int),                         -- buf index
 
 	-- Sample banks: the lookup latches (pitch, velocity) per note-on and
 	-- resolves one sample; reads/accessors reference it via ins[0].
 	bankLookupK(Int),                        -- bank index
-	bankFixReadK(Int, Int, Int),             -- index, readChans, startChan
-	bankVarReadK(Interpolation, Int, Int),   -- interp, readChans, startChan (ins = [lookup, index])
+	bankFixReadK(Int, Shape, Int),             -- index, read channels, startChan
+	bankVarReadK(Interpolation, Shape, Int),   -- interp, read channels, startChan (ins = [lookup, index])
 	bankRootKeyK,
 	bankSampleRateK,
 	bankLengthK,
@@ -219,7 +219,7 @@ enum NodeKind {
 	ifK,                                 -- if_else: subs = [thenPhi, elsePhi]
 	switchK(Int),                        -- ncases; subs = [casePhi...]
 	forK,                                -- for_loop: subs = [bodyPhi]
-	voicerK(Int),                        -- maxVoices; subs = [bodyPhi] (M4)
+	voicerK(Dim),                        -- voices (a number, or a size that depends on an argument); subs = [bodyPhi] (M4)
 	spectralChainK(Int, Int),            -- fftSize, hopSize; subs = [bodyPhi] (M4.4)
 	spectralFrameK(Int),                 -- fftSize (packed split-complex frame source)
 	phiK(Int),                           -- target control-flow node (NONE until linked)
@@ -255,7 +255,7 @@ fn _vecStr(vop VecOp) String = match (vop) {
 	slicev(l, ax):    "vec_slice(*, %^%^)" fmt(l, _vecAx(ax));
 	reverse(ax):      ax == -1 ? "vec_reverse" : "vec_reverse(axis %^)" fmt(ax);
 	permute(p):       "vec_permute(%^)" fmt(p);
-	reshape(d):       "vec_reshape(%^)" fmt(d);
+	reshape(d):       "vec_reshape(%^)" fmt(dimsString(d));
 	rotate(ax):       ax == -1 ? "vec_rotate" : "vec_rotate(axis %^)" fmt(ax);
 	at(ax):           ax == -1 ? "vec_at" : "vec_at(axis %^)" fmt(ax);
 	put(ax):          ax == -1 ? "vec_put" : "vec_put(axis %^)" fmt(ax);
@@ -305,7 +305,7 @@ fn _vecGetsOwnLoop(vop VecOp) Bool = match (vop) { put(_): true; join(_, _): tru
 fn shouldHashCons(k NodeKind) Bool = match (k) {
 	inletK(_, _, _):        false;
 	outletK(_, _):          false;
-	noteParamK(_, _, _):    false;
+	noteParamK(_, _, _, _):    false;
 	debugK(_, _, _, _):     false;
 	voiceDoneK:             false;
 	phiK(_):                false;   -- PhiNodeExpr::should_hash_cons
@@ -383,7 +383,7 @@ struct DelayInfo {
 	serial Int,
 	typ NumType,
 	shape Shape,
-	chans Int,             -- shape chans
+	chans Dim,             -- shape chans
 	fixReaders [NIdx],
 	varReaders [NIdx],
 	initters [NIdx],
@@ -395,12 +395,20 @@ struct DelayInfo {
 	maxOverread Int,
 }
 
+-- Channel counts are Dims: a number, or a size that depends on the def's
+-- instantiation arguments (dims.x). `nchans` asks for the number, and fails
+-- for a symbolic count: code that has not been written for symbolic sizes
+-- reads its counts through it, and so refuses them.
+fn nchans(ctx Ctx, n NIdx) Int = ctx.chans[n] value;
+fn nchans(l Loop) Int = l.chans value;
+fn nchans(d DelayInfo) Int = d.chans value;
+
 fn newDelayInfo(serial Int) DelayInfo {
 	DelayInfo {
 		serial: serial,
 		typ: ANY_NUM,
 		shape: scalarShape(),
-		chans: 1,
+		chans: 1 asDim,
 		fixReaders: [NIdx](),
 		varReaders: [NIdx](),
 		initters: [NIdx](),
@@ -457,7 +465,7 @@ struct Tree {
 struct Loop {
 	trees [Int],              -- tree indices, sorted order
 	rate Rate,
-	chans Int,
+	chans Dim,
 	isControlFlow Bool,
 	antecedents [Int],        -- loop serials
 	graphOf Int,              -- graph index this loop runs in (0 = root)
@@ -492,7 +500,7 @@ struct Ctx {
 	nrate [Rate],
 	typ [NumType],
 	shape [Shape],
-	chans [Int],              -- shape chans, kept in step with `shape`
+	chans [Dim],              -- shape chans, kept in step with `shape`
 	graphOf [Int],            -- graph index each node belongs to (0 = root)
 	cut [GraphCut],
 	treeOf [Int],             -- tree index, NONE if none
@@ -540,6 +548,12 @@ struct Ctx {
 	nextSerial [Int],         -- single element: the expr serial counter at the
 	                          -- end of import (C++ exprSerialNos), for nodes
 	                          -- created during analysis
+	-- The def's instantiation arguments, and what its sizes recorded about
+	-- them (dims.x): the graph's lists, which the passes add to. Every pass
+	-- entry binds the dims.x dynamic variables to them.
+	dimArgs [DimArg],
+	dimDerived [DimDerived],
+	dimConds [DimCond],
 	errors [String],          -- import/pass errors (no exceptions in the
 	                          -- language; callers must check)
 }
@@ -555,7 +569,7 @@ fn newCtx(name String) Ctx {
 		nrate: [Rate](),
 		typ: [NumType](),
 		shape: [Shape](),
-		chans: [Int](),
+		chans: [Dim](),
 		graphOf: [Int](),
 		cut: [GraphCut](),
 		treeOf: [Int](),
@@ -591,6 +605,9 @@ fn newCtx(name String) Ctx {
 		cmpTyp: [NumType](),
 		widening: [false],
 		nextSerial: [0],
+		dimArgs: [DimArg](),
+		dimDerived: [DimDerived](),
+		dimConds: [DimCond](),
 		errors: [String](),
 	}
 }
@@ -626,7 +643,7 @@ fn spectralChainOfFrame(ctx Ctx, frame NIdx) Int {
 
 -- The shape of a spectral chain's frame for an input of `chans` channels:
 -- per channel, a row of real parts and a row of imaginary parts.
-fn spectralFrameShape(chans Int, fftSize Int) Shape =
+fn spectralFrameShape(chans Dim, fftSize Int) Shape =
 	chans == 1 ? matrix(2, fftSize // 2) : cuboid(chans, 2, fftSize // 2);
 
 -- True if the control-flow node `n` (if/switch/for/voicer/spectralChain)
@@ -661,7 +678,8 @@ fn _graphHasSideEffect(ctx Ctx, g Int) Bool {
 -- Number formatting (mirrors synthdef_str_util.cpp ftos)
 
 fn ftosI32(x Int) String = x toString;
-fn ftosI64(x Int) String = x toString $ "LL";
+-- (C++ has no literal for the least i64)
+fn ftosI64(x Int) String = x == 1 << 63 ? "(-9223372036854775807LL-1)" : x toString $ "LL";
 
 -- Format an f64 the way the C++ ftos() does:
 --   * 0.0 / -0.0 special-cased
@@ -723,8 +741,7 @@ fn _constElemStr(v ConstVal, i Int, typ NumType) String {
 -- Op spellings for the dump (mirror to_string(UnaryOp/BinaryOp/CompareOp))
 
 fn unopStr(op UnaryOp) String = match (op) {
-	neg: "-";  not: "!";  bitNot: "~";  abs: "abs";
-	sign: "unknown";          -- C++ has no Sign unary op; lowered elsewhere
+	neg: "-";  not: "!";  bitNot: "~";  abs: "abs";  sign: "sign";
 	floor: "floor";  ceil: "ceil";  trunc: "trunc";  round: "round";
 	sqrt: "sqrt";  cbrt: "cbrt";
 	log: "log";  log2: "log2";  log10: "log10";  log1p: "log1p";
@@ -734,22 +751,20 @@ fn unopStr(op UnaryOp) String = match (op) {
 	sinh: "sinh";  cosh: "cosh";  tanh: "tanh";
 	asinh: "asinh";  acosh: "acosh";  atanh: "atanh";
 	sinpi: "sinpi";  cospi: "cospi";  tanpi: "tanpi";
-	lgamma: "unknown";  tgamma: "unknown";
+	lgamma: "lgamma";  tgamma: "tgamma";
 	erf: "erf";  erfc: "erfc";
-	clz: "clz";  ctz: "ctz";  clo: "unknown";  cto: "unknown";
-	rotr: "unknown";  rotl: "unknown";
-	bitCeil: "unknown";  bitFloor: "unknown";
-	bitWidth: "numbits";  popCount: "popcount";  hasSingleBit: "unknown";
+	clz: "clz";  ctz: "ctz";  clo: "clo";  cto: "cto";
+	bitCeil: "bitceil";  bitFloor: "bitfloor";
+	bitWidth: "numbits";  popCount: "popcount";  hasSingleBit: "onebit";
 };
 
 fn binopStr(op BinaryOp) String = match (op) {
-	add: "+";  sub: "-";  mul: "*";  div: "/";  idiv: "unknown";
-	mod: "mod";  bend: "unknown";
-	lt: "unknown";  le: "unknown";  eq: "unknown";
-	ne: "unknown";  gt: "unknown";  ge: "unknown";
+	add: "+";  sub: "-";  mul: "*";  div: "/";  idiv: "//";
+	mod: "mod";  bend: "bend";
 	bitAnd: "&";  bitOr: "|";  bitXor: "^";
 	shiftLeft: "<<";  shiftRight: ">>";  unsignedShiftRight: ">>>";
-	gcd: "unknown";  lcm: "unknown";  cmp: "unknown";
+	rotl: "rotl";  rotr: "rotr";
+	gcd: "gcd";  lcm: "lcm";  cmp: "cmp";
 	min: "min";  max: "max";
 	pow: "pow";  atan2: "atan2";  hypot: "hypot";  copysign: "copysign";
 };
@@ -769,14 +784,15 @@ fn isFloatUnop(op UnaryOp) Bool = match (op) {
 	asin: true;  acos: true;  atan: true;
 	sinh: true;  cosh: true;  tanh: true;
 	asinh: true;  acosh: true;  atanh: true;
-	erf: true;  erfc: true;
+	erf: true;  erfc: true;  lgamma: true;  tgamma: true;
 	_: false;
 };
 
 -- Is the unary op integer-only? (mirrors is_integer_unary_op)
 fn isIntUnop(op UnaryOp) Bool = match (op) {
 	not: true;  bitNot: true;
-	clz: true;  ctz: true;  popCount: true;  bitWidth: true;
+	clz: true;  ctz: true;  clo: true;  cto: true;  popCount: true;  bitWidth: true;
+	bitCeil: true;  bitFloor: true;  hasSingleBit: true;
 	_: false;
 };
 
@@ -789,7 +805,8 @@ fn isFloatBinop(op BinaryOp) Bool = match (op) {
 -- (mirrors is_integer_binary_op)
 fn isIntBinop(op BinaryOp) Bool = match (op) {
 	bitAnd: true;  bitOr: true;  bitXor: true;
-	shiftLeft: true;  shiftRight: true;  unsignedShiftRight: true;
+	shiftLeft: true;  shiftRight: true;  unsignedShiftRight: true;  rotl: true;  rotr: true;
+	idiv: true;  gcd: true;  lcm: true;
 	_: false;
 };
 
@@ -802,7 +819,7 @@ fn nodeStr(ctx Ctx, n NIdx) String {
 		sampleRate:          "fs";
 		sampleDur:           "sd";
 		sharedInK(_, _):     "sharedin";
-		noteParamK(_, name, col): "noteParam(%^@%^)" fmt(name, col);
+		noteParamK(_, name, col, io): "%^(%^@%^)" fmt(io ? "initNoteParam" : "noteParam", name, col);
 		inletK(name, _, sp): match (sp) { some(_): "control(%^)" fmt(name); none: "inlet(%^)" fmt(name); };
 		outletK(_, _):       "outlet";
 		unopK(op):           op unopStr;
@@ -967,8 +984,17 @@ fn _printPorts(ctx Ctx, out [String]) Void {
 }
 
 fn dumpToString(ctx Ctx) String {
+	var `dimArgs [DimArg] = ctx.dimArgs;
+	var `dimDerived [DimDerived] = ctx.dimDerived;
+	var `dimConds [DimCond] = ctx.dimConds;
 	var out [String] = [];
 	out push!("SYNTH " $ ctx.name $ "\n");
+	-- instantiation arguments and the conditions on them (defs with any)
+	if (!(ctx.dimArgs isEmpty)) {
+		out push!("-- ARGS\n");
+		for (a : ctx.dimArgs) { out push!("ARG %^ default %^\n" fmt(a.name, a.init)); }
+		for (c : ctx.dimConds) { out push!("COND %^\n" fmt(c toString)); }
+	}
 	out push!("-- PORTS\n");
 	_printPorts(ctx, out);
 	out push!("-- SORTED EXPRS\n");

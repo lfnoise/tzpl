@@ -35,9 +35,16 @@ CodeGen::CodeGen(Compiler& compiler, TypeChecker& typeChecker)
     , maxReg_(0)
 {}
 
+// A freshly allocated register has no type until its producer records one.
+// Not every path that lowers nextReg_ goes through freeRegsTo, so a slot can
+// come back still carrying an earlier tenant's type; left in place, a
+// register that never gets a type of its own (the hidden length and index
+// of a for loop over an array) would be listed in stack maps under the old
+// one, and the collector would trace an Int as an object.
 u16 CodeGen::allocReg() {
     u16 r = nextReg_++;
     if (nextReg_ > maxReg_) maxReg_ = nextReg_;
+    if (r < regTypes_.size()) regTypes_[r] = nullptr;
     return r;
 }
 
@@ -45,6 +52,7 @@ u16 CodeGen::allocRegs(u16 count) {
     u16 base = nextReg_;
     nextReg_ += count;
     if (nextReg_ > maxReg_) maxReg_ = nextReg_;
+    for (size_t r = base; r < nextReg_ && r < regTypes_.size(); ++r) regTypes_[r] = nullptr;
     return base;
 }
 
@@ -1246,6 +1254,10 @@ void CodeGen::genFnDecl(FnDeclNode* decl) {
                 + (u16)typeSlotWords(funcInfo.paramTypes[i]);
         }
         u16 totalParamWords = paramOffsets[totalParams];
+        // A defaulted parameter's slot holds nothing until it is passed or its
+        // default is stored there: while the defaults before it are evaluated
+        // it must not be a GC root.
+        for (int i = minArity; i < totalParams; ++i) setRegType(paramOffsets[i], nullptr);
 
         for (int arity = minArity; arity <= totalParams; ++arity) {
             currentBlock_->defaultEntryOffsets.push_back((u32)currentBlock_->code.size());
@@ -1259,6 +1271,9 @@ void CodeGen::genFnDecl(FnDeclNode* decl) {
                 if (defReg != paramSlot) {
                     emitMoveN(paramSlot, defReg, typeSlotWords(pt));
                 }
+                // The move gave the slot the type of the default's register (none,
+                // for a number); from here on it holds the parameter.
+                setRegType(paramSlot, pt);
                 nextReg_ = savedNextReg2;
                 // Clear stale scratch reg types the default expr set (see the
                 // monomorphized preamble below for the rationale).
@@ -1389,6 +1404,10 @@ void CodeGen::genMonoInstance(FuncInfo& monoInfo) {
         sourceFilePath_ = monoInfo.sourceModule->sourceFilePath;
         sourceText_ = monoInfo.sourceModule->sourceText;
     }
+    // ...and its globals, which the body reads by name. A template defined in
+    // this module (no sourceModule) sees this module's globals already.
+    ModuleInfo const* savedMonoModule = monoSourceModule_;
+    monoSourceModule_ = monoInfo.sourceModule;
 
     // Re-type-check the body with the monomorphization bindings
     typeChecker_.recheckTemplateBody(decl, &monoInfo, monoInfo.monoBindings);
@@ -1472,6 +1491,10 @@ void CodeGen::genMonoInstance(FuncInfo& monoInfo) {
                 + (u16)typeSlotWords(monoInfo.paramTypes[i]);
         }
         u16 totalParamWords = paramOffsets[totalParams];
+        // A defaulted parameter's slot holds nothing until it is passed or its
+        // default is stored there: while the defaults before it are evaluated
+        // it must not be a GC root.
+        for (int i = minArity; i < totalParams; ++i) setRegType(paramOffsets[i], nullptr);
 
         for (int arity = minArity; arity <= totalParams; ++arity) {
             currentBlock_->defaultEntryOffsets.push_back((u32)currentBlock_->code.size());
@@ -1485,6 +1508,9 @@ void CodeGen::genMonoInstance(FuncInfo& monoInfo) {
                 if (defReg != paramSlot) {
                     emitMoveN(paramSlot, defReg, typeSlotWords(pt));
                 }
+                // The move gave the slot the type of the default's register (none,
+                // for a number); from here on it holds the parameter.
+                setRegType(paramSlot, pt);
                 nextReg_ = savedNextReg2;
                 // The default expr wrote scratch regs >= nextReg_ and set their
                 // regTypes_ (e.g. an object-typed default like a String " ").
@@ -1577,9 +1603,19 @@ void CodeGen::genMonoInstance(FuncInfo& monoInfo) {
     // Restore source context
     sourceFilePath_ = savedFilePath;
     sourceText_ = savedText;
+    monoSourceModule_ = savedMonoModule;
 
     // Store the CodeBlock in the VM's globals
     compiler_.global(monoInfo.globalIndex).p = fnBlock;
+}
+
+VarInfo const* CodeGen::findGlobalVar(std::string const& name) const {
+    if (monoSourceModule_) {
+        auto it = monoSourceModule_->allGlobalVars.find(name);
+        if (it != monoSourceModule_->allGlobalVars.end()) return &it->second;
+    }
+    auto it = typeChecker_.globalVars().find(name);
+    return it != typeChecker_.globalVars().end() ? &it->second : nullptr;
 }
 
 void CodeGen::genIfStmt(IfStmtNode* stmt) {
@@ -2195,10 +2231,13 @@ void CodeGen::genBreakStmt(BreakStmtNode* stmt) {
         error(stmt->loc, "'break' outside of loop");
         return;
     }
-    auto& loop = loopStack_.back();
-    if (enableRegReclaim) freeRegsTo(loop.savedReg);
+    // Leave the register state alone (here and in genContinueStmt): the code
+    // that follows `if (...) { break; }` still runs with every local of the
+    // loop body live. Freeing the body's registers here dropped their types,
+    // so later stack maps left those locals out and a collection could free
+    // an object they still held. The loop reclaims the registers at its end.
     u32 jumpPos = emitJump(op_jump);
-    loop.breakJumps.push_back(jumpPos);
+    loopStack_.back().breakJumps.push_back(jumpPos);
 }
 
 void CodeGen::genContinueStmt(ContinueStmtNode* stmt) {
@@ -2206,10 +2245,8 @@ void CodeGen::genContinueStmt(ContinueStmtNode* stmt) {
         error(stmt->loc, "'continue' outside of loop");
         return;
     }
-    auto& loop = loopStack_.back();
-    if (enableRegReclaim) freeRegsTo(loop.savedReg);
     u32 jumpPos = emitJump(op_jump);
-    loop.continueJumps.push_back(jumpPos);
+    loopStack_.back().continueJumps.push_back(jumpPos);
 }
 
 void CodeGen::genSwitchStmt(SwitchStmtNode* stmt) {
@@ -2863,9 +2900,9 @@ void CodeGen::genAssignStmt(AssignStmtNode* stmt) {
     }
 
     // Check global
-    auto it = typeChecker_.globalVars().find(stmt->target);
-    if (it != typeChecker_.globalVars().end()) {
-        emitGlobalStore(valReg, it->second.globalIndex, it->second.type, /*init=*/false);
+    auto const* itVar = findGlobalVar(stmt->target);
+    if (itVar) {
+        emitGlobalStore(valReg, itVar->globalIndex, itVar->type, /*init=*/false);
         return;
     }
 
@@ -3535,13 +3572,13 @@ u16 CodeGen::genIdentifier(IdentifierExpr* expr) {
                 compileTemplateLambdaBody(tmplType->astNode_, concreteLT);
             }
         } else {
-            auto gvIt = typeChecker_.globalVars().find(expr->name);
-            if (gvIt != typeChecker_.globalVars().end()) {
+            auto const* gvItVar = findGlobalVar(expr->name);
+            if (gvItVar) {
                 srcReg = allocReg();
                 emitOp(op_load_global);
                 emitRegs(srcReg);
-                emitInt(gvIt->second.globalIndex);
-                auto* tmplType = dynamic_cast<TemplateLambdaType*>(gvIt->second.type);
+                emitInt(gvItVar->globalIndex);
+                auto* tmplType = dynamic_cast<TemplateLambdaType*>(gvItVar->type);
                 if (tmplType && tmplType->astNode_) {
                     compileTemplateLambdaBody(tmplType->astNode_, concreteLT);
                 }
@@ -3575,9 +3612,9 @@ u16 CodeGen::genIdentifier(IdentifierExpr* expr) {
     }
 
     // Check global variable
-    auto it = typeChecker_.globalVars().find(expr->name);
-    if (it != typeChecker_.globalVars().end()) {
-        return emitGlobalLoad(it->second.globalIndex, it->second.type);
+    auto const* itVar = findGlobalVar(expr->name);
+    if (itVar) {
+        return emitGlobalLoad(itVar->globalIndex, itVar->type);
     }
 
     // Check function reference (set by type checker for function-as-value)
@@ -4550,13 +4587,13 @@ u16 CodeGen::genCall(CallExpr_* expr) {
             if (tmplType) tmplExpr = tmplType->astNode_;
         } else {
             // Global template lambda variable
-            auto gvIt = typeChecker_.globalVars().find(ident->name);
-            if (gvIt != typeChecker_.globalVars().end()) {
+            auto const* gvItVar = findGlobalVar(ident->name);
+            if (gvItVar) {
                 calleeReg = allocReg();
                 emitOp(op_load_global);
                 emitRegs(calleeReg);
-                emitInt(gvIt->second.globalIndex);
-                auto* tmplType = dynamic_cast<TemplateLambdaType*>(gvIt->second.type);
+                emitInt(gvItVar->globalIndex);
+                auto* tmplType = dynamic_cast<TemplateLambdaType*>(gvItVar->type);
                 if (tmplType) tmplExpr = tmplType->astNode_;
             } else {
                 error(expr->loc, "Cannot find template lambda '" + ident->name + "'");
@@ -4636,15 +4673,15 @@ u16 CodeGen::genCall(CallExpr_* expr) {
 
     // Check for global lambda variable
     {
-        auto gvIt = typeChecker_.globalVars().find(ident->name);
-        if (gvIt != typeChecker_.globalVars().end()) {
-            auto* funcType = dynamic_cast<FunctionType*>(gvIt->second.type);
+        auto const* gvItVar = findGlobalVar(ident->name);
+        if (gvItVar) {
+            auto* funcType = dynamic_cast<FunctionType*>(gvItVar->type);
             if (funcType) {
                 // Load global lambda into a register
                 u16 calleeReg = allocReg();
                 emitOp(op_load_global);
                 emitRegs(calleeReg);
-                emitInt(gvIt->second.globalIndex);
+                emitInt(gvItVar->globalIndex);
 
                 // Auto-mapped lambda call
                 if (!expr->autoMapArgs.empty()) {
@@ -9876,11 +9913,9 @@ u16 CodeGen::genFieldExpr(FieldExpr_* expr) {
             ModuleInfo* mod = modIt->second;
             auto expIt = mod->exports.find(expr->field);
             if (expIt != mod->exports.end()) {
-                u16 dst = allocReg();
-                emitOp(op_load_global);
-                emitRegs(dst);
-                emitInt(expIt->second.globalIndex);
-                return dst;
+                // As an unqualified global: a Fraction or Complex is boxed
+                // in its slot and unboxed here, an inline composite copied.
+                return emitGlobalLoad((u32)expIt->second.globalIndex, expr->resolvedType);
             }
             error(expr->loc, "Module '" + ident->name +
                   "' does not export '" + expr->field + "'");

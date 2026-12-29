@@ -92,6 +92,10 @@ struct ModuleInfo {
     std::unordered_map<std::string, EnumType*> allEnumTypes;
     std::unordered_map<std::string, Type*> allTypeAliases;
     std::unordered_map<std::string, TypeChecker::ConstraintInfo> allConstraints;
+    // All global variables in the module's scope (its own, private ones
+    // included, and those it imports): a template body instantiated in an
+    // importer reads them by name, in the type checker and in codegen.
+    std::unordered_map<std::string, VarInfo> allGlobalVars;
 
     // Canonical paths of modules this module directly imports. Used for cascade
     // invalidation: when a dependency is edited and re-compiled, every module

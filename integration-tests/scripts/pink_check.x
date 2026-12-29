@@ -28,10 +28,13 @@ async fn cc(f GraphFn, name String, both Bool) Void {
 }
 
 fn gPink() S = pink() * 0.5 |> outlet;
+-- two channels of five (which share one row of dice)
+fn gPink5() S { let p = pink(5) * 0.5; [p at(0), p at(4)] join outlet }
 fn gPinkf() S = pinkf() * 0.5 |> outlet;
 fn gPinkfe() S = pinkfe() * 0.5 |> outlet;
 
 cc(gPink, "pink_reg", true) await;
+cc(gPink5, "pink5_reg", false) await;
 cc(gPinkf, "pinkf_reg", false) await;
 cc(gPinkfe, "pinkfe_reg", false) await;
 
@@ -46,6 +49,7 @@ fn renderOne(defName String, path String) Void {
 
 if (*fails == 0) {
 	renderOne("pink_reg_x", "/tmp/tzpl_pink_reg.wav");
+	renderOne("pink5_reg_x", "/tmp/tzpl_pink5_reg.wav");
 	renderOne("pinkf_reg_x", "/tmp/tzpl_pinkf_reg.wav");
 	renderOne("pinkfe_reg_x", "/tmp/tzpl_pinkfe_reg.wav");
 	println("PINK COMPILE ALL PASS");

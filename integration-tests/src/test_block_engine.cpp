@@ -28,6 +28,7 @@
 #include "tzpl_client_interface.hpp"
 #include "tzpl_engine.hpp"
 #include "tzpl_node.hpp"
+#include "tzpl_subgraph.hpp"
 #include "tzpl_test_plugins.hpp"
 
 #include <cmath>
@@ -99,6 +100,8 @@ struct Rig {
         vtestResets.clear();
         createCounterNode(e);
         createVoicedTestNode(e);
+        createVoicedArgsTestNode(e);
+        createPassArgsNode(e);
     }
     ~Rig() { freeEngine(e); }
 
@@ -707,6 +710,339 @@ void testVoices() {
     }
 }
 
+// newNode with a voice count: a node limited to fewer voices than its def
+// was built for (devplans/DYNAMIC_SHAPE_STUDY.md, Tier 0).
+void testVoiceLimit() {
+    for (int limit : {1, 2, 4}) {
+        gCase = std::format("voice limit {}", limit);
+        Rig r(64, 100);
+        addRec(r, "rec", tzpl::shapeRow(4), 10);
+        i64 args[1] = {limit};
+        check(r.now([&] { newNode("vtest", 11, args); connect({11, 0}, {10, 0}); }) == tzpl_errNone,
+              "newNode with a voice count");
+        // Four notes, 10 samples apart, each still held when the next starts.
+        f32 p[1] = {100.f};
+        for (int k = 0; k < 4; ++k) r.at(20. + 10. * k, [&] { noteOn(11, k + 1, 1, p); });
+        r.renderTo(300);
+        check(vtestResets.size() == 4, std::format("four notes start, got {}", vtestResets.size()));
+        bool within = true;
+        for (auto const& v : vtestResets) within = within && v.voice < limit;
+        check(within, "every note lands on a voice below the limit (stealing when full)");
+        for (int v = 0; v < 4; ++v) {
+            bool sounded = false;
+            for (int k = 0; k < 300; ++k) sounded = sounded || rec("rec", v)[k] != 0.f;
+            check(sounded == (v < limit), std::format("voice {} {}", v, v < limit ? "sounds" : "stays silent"));
+        }
+        if (limit == 4) {
+            // the limit equal to the def's maximum is the default behaviour
+            bool distinct = vtestResets.size() == 4;
+            for (int a = 0; distinct && a < 4; ++a)
+                for (int b = a + 1; b < 4; ++b) distinct = distinct && vtestResets[a].voice != vtestResets[b].voice;
+            check(distinct, "four notes on four voices");
+        }
+    }
+    {
+        gCase = "voice limit errors";
+        Rig r(64, 64);
+        i64 zero[1] = {0}, five[1] = {5}, two[2] = {2, 2}, one[1] = {1};
+        check(r.now([&] { newNode("vtest", 11, five); }) == tzpl_errResourceLimit, "more voices than the def has");
+        check(r.now([&] { newNode("vtest", 11, zero); }) == tzpl_errResourceLimit, "zero voices");
+        check(r.now([&] { newNode("vtest", 11, two); }) == tzpl_errNotImplemented, "a second argument");
+        check(r.now([&] { newNode("counter", 11, one); }) == tzpl_errNotImplemented, "an argument for an unvoiced def");
+        check(r.e->silos_[0].nrt_getNode(11) == nullptr, "a refused bundle makes no node");
+        check(r.now([&] { newNode("vtest", 11, std::span<i64 const>{}); }) == tzpl_errNone, "no arguments is the plain form");
+    }
+}
+
+// Init-only note parameters: a voiced def that describes its note
+// parameters ("loadNoteParamDefs") marks some fixed for each note. noteOn
+// gives them their value; a bundle whose noteSetParams changes one is
+// refused whole, directly or through a voiced graph def.
+void testInitNoteParams() {
+    for (bool viaGraph : {false, true}) {
+        gCase = viaGraph ? "init-only note params, graph def" : "init-only note params";
+        Rig r(64, 100);
+        createVoicedInitTestNode(r.e);
+        addRec(r, "rec", tzpl::shapeRow(4), 10);
+        char const* def = "vtestInit";
+        if (viaGraph) {
+            GraphDefDesc d;
+            d.name = "vinit";
+            d.nodes = {"vtestInit"};
+            d.inlets = {{"notes", {{0, 0}}}};
+            d.outlets = {{"out", 0, 0}};
+            std::string msg;
+            check(defineGraph(r.e, d, &msg) == tzpl_errNone, "defineGraph vinit: " + msg);
+            def = "vinit";
+        }
+        DefDesc dd;
+        check(getDefDesc(r.e, def, dd), "getDefDesc");
+        bool described = dd.noteParams.size() == 3 && dd.noteParams[0].name == "gate"
+            && dd.noteParams[1].name == "value" && dd.noteParams[1].initOnly
+            && dd.noteParams[1].firstColumn == 1 && dd.noteParams[1].numColumns == 1
+            && dd.noteParams[2].name == "level" && !dd.noteParams[2].initOnly
+            && dd.noteParams[2].spec.init == 0.5;
+        check(described, "the note parameters are described, value init-only");
+
+        r.now([&] { newNode(def, 11); connect({11, 0}, {10, 0}); });
+        f32 p[2] = {10.f, 0.25f};
+        check(r.at(20., [&] { noteOn(11, 1, 2, p); }) == tzpl_errNone, "noteOn gives the init-only value");
+        check(r.at(40., [&] { tzpl_ParamPair pp{1, 0.75f}; noteSetParams(11, 1, 1, &pp); }) == tzpl_errNone,
+              "noteSetParams on a parameter that is not init-only");
+        check(r.at(60., [&] { tzpl_ParamPair pp{0, 50.f}; noteSetParams(11, 1, 1, &pp); })
+              == tzpl_errInitOnlyInput, "noteSetParams on the init-only parameter is refused");
+        check(r.at(70., [&] {
+                  tzpl_ParamPair lv{1, 0.f};
+                  noteSetParams(11, 1, 1, &lv);
+                  f32 both[2] = {50.f, 0.f};
+                  noteSetParamRange(11, 1, 0, 2, both);
+              }) == tzpl_errInitOnlyInput, "a range over it is refused, and the whole bundle with it");
+        r.renderTo(200);
+        checkSeries(rec("rec", 0), 0, 200, [](int k) {
+            return k < 20 ? 0. : k < 40 ? 10.25 : 10.75;
+        }, 1e-6, "the value holds for the note; the level changes");
+        if (!viaGraph) {
+            f32 one = 0.f;
+            check(rtNoteSetParams(&r.e->silos_[0], 11, 1, 0, 1, &one) == tzpl_errInitOnlyInput,
+                  "rtNoteSetParams refuses it too");
+            check(rtNoteSetParams(&r.e->silos_[0], 11, 1, 1, 1, &one) == tzpl_errNone,
+                  "rtNoteSetParams sets the other");
+        }
+    }
+    {
+        gCase = "undescribed note params";
+        Rig r(64, 100);
+        DefDesc dd;
+        check(getDefDesc(r.e, "vtest", dd) && dd.voiced && dd.noteParams.empty(),
+              "a voiced def without the description has none, and nothing is init-only");
+    }
+}
+
+// Instantiation arguments: a def whose port shapes and state are sized by
+// the integers given to newNode (devplans/DYNAMIC_SHAPE_ABI.md).
+void testNodeArgs() {
+    for (int chans : {1, 2, 5}) {
+        gCase = std::format("node args: passN {} chans", chans);
+        Rig r(64, 100);
+        addRec(r, "rec", tzpl::shapeRow(chans), 10);
+        int monoBefore = passNMonoInstances;
+        i64 args[1] = {chans};
+        check(r.now([&] { newNode("passN", 11, args); connect({11, 0}, {10, 0}); }) == tzpl_errNone,
+              "newNode with a channel count");
+        Node* n = r.e->silos_[0].nrt_getNode(11);
+        check(n && n->ins[0].chans_ == chans && n->outs[0].chans_ == chans, "the node's ports have that many channels");
+        check(n && tzpl::rank(n->outs[0].type_.shape) == 1, "a row");
+        check(n && n->args_.size() == 2 && n->args_[0] == chans && n->args_[1] == 1,
+              "the node records its arguments, defaults filled in");
+        check((passNMonoInstances - monoBefore) == (chans == 1 ? 1 : 0), "alloc picks the body");
+        std::vector<f64> v;
+        for (int c = 0; c < chans; ++c) v.push_back(c + 1.);
+        r.now([&] { setAll(11, 0, v); });
+        r.renderTo(200);
+        bool ok = true;
+        for (int c = 0; c < chans; ++c) ok = ok && rec("rec", c)[150] == (f32)(c + 1);
+        check(ok, "every channel passes through");
+    }
+    {
+        gCase = "node args: defaults and shapes";
+        Rig r(64, 64);
+        check(r.now([&] { newNode("passN", 11); }) == tzpl_errNone, "no arguments");
+        Node* n = r.e->silos_[0].nrt_getNode(11);
+        check(n && n->outs[0].chans_ == 2 && n->args_.size() == 2 && n->args_[0] == 2,
+              "a node made with no arguments has the defaults");
+        i64 m[2] = {3, 4};
+        check(r.now([&] { newNode("passN", 12, m); }) == tzpl_errNone, "two arguments");
+        n = r.e->silos_[0].nrt_getNode(12);
+        check(n && n->outs[0].chans_ == 12 && tzpl::rank(n->outs[0].type_.shape) == 2
+              && n->outs[0].type_.shape.dims[2] == 4 && n->outs[0].type_.shape.dims[3] == 3,
+              "a 4 x 3 matrix");
+        // connections use the node's own shapes
+        i64 three[1] = {3}, six[1] = {6};
+        check(r.now([&] { newNode("passN", 13, three); newNode("passN", 14, six);
+                          connect({13, 0}, {14, 0}); }) == tzpl_errNone, "3 channels broadcast into 6");
+        r.renderTo(64);
+        Node* a = r.e->silos_[0].nrt_getNode(13);
+        Node* b = r.e->silos_[0].nrt_getNode(14);
+        check(a && b && b->ins[0].chanPtrs_[4] == a->outs[0].bufs_[1], "by pointer, channel 4 from channel 1");
+
+        i64 big[2] = {9, 8}, zero[1] = {0}, extra[3] = {1, 1, 1};
+        check(r.now([&] { newNode("passN", 20, big); }) == tzpl_errResourceLimit, "the plugin refuses 9 x 8");
+        check(r.now([&] { newNode("passN", 20, zero); }) == tzpl_errResourceLimit, "an argument below 1");
+        check(r.now([&] { newNode("passN", 20, extra); }) == tzpl_errNotImplemented, "more arguments than the def takes");
+        check(r.e->silos_[0].nrt_getNode(20) == nullptr, "a refused bundle makes no node");
+
+        DefDesc d;
+        check(getDefDesc(r.e, "passN", d) && d.args.size() == 2 && d.args[0].name == "chans"
+              && d.args[0].init == 2 && d.args[1].name == "rows" && tzpl::chans(d.outs[0].type.shape) == 2,
+              "the def describes its arguments and its default ports");
+        check(getDefDesc(r.e, "passN", m, d) == tzpl_errNone && tzpl::chans(d.ins[0].type.shape) == 12,
+              "ports for given arguments");
+        check(getDefDesc(r.e, "passN", big, d) == tzpl_errResourceLimit, "refused arguments have no ports");
+        check(getDefDesc(r.e, "vtest", d) && d.args.size() == 1 && d.args[0].name == "voices" && d.args[0].init == 4,
+              "a fixed-size voiced def reports `voices`");
+        check(getDefDesc(r.e, "counter", d) && d.args.empty(), "an ordinary def has no arguments");
+
+        GraphDesc g;
+        check(getGraphDesc(r.e, 0, g), "graph view");
+        bool found = false;
+        for (LiveNodeDesc const& ln : g.nodes)
+            if (ln.nodeID == 12) found = ln.args.size() == 2 && ln.args[0] == 3 && ln.args[1] == 4;
+        check(found, "the graph view has the node's arguments");
+
+        // replaceNode compares the nodes' own shapes
+        check(r.now([&] { newNode("passN", 15, six); replaceNode(13, 15); }) == tzpl_errChanMismatch,
+              "replaceNode refuses a node of another size");
+        check(r.now([&] { newNode("passN", 15, three); replaceNode(13, 15); }) == tzpl_errNone,
+              "and accepts one of the same size");
+    }
+    for (int voices : {1, 4, 7}) {
+        gCase = std::format("node args: vtestN {} voices", voices);
+        Rig r(64, 100);
+        addRec(r, "rec", tzpl::shapeRow(voices), 10);
+        i64 args[1] = {voices};
+        check(r.now([&] { newNode("vtestN", 11, args); connect({11, 0}, {10, 0}); }) == tzpl_errNone,
+              "newNode with a voice count");
+        Node* n = r.e->silos_[0].nrt_getNode(11);
+        check(n && n->voicer_ && n->ins[0].chans_ == voices * 2, "notes has a row per voice");
+        f32 p[1] = {100.f};
+        for (int k = 0; k < voices; ++k) r.at(20. + 10. * k, [&] { noteOn(11, k + 1, 1, p); });
+        r.renderTo(300);
+        check((int)vtestResets.size() == voices, std::format("{} notes start", voices));
+        bool distinct = true;
+        for (size_t a = 0; a < vtestResets.size(); ++a)
+            for (size_t b = a + 1; b < vtestResets.size(); ++b)
+                distinct = distinct && vtestResets[a].voice != vtestResets[b].voice;
+        check(distinct, "each on its own voice (more than the def's default 4 when asked)");
+        bool all = true;
+        for (int v = 0; v < voices; ++v) all = all && rec("rec", v)[290] != 0.f;
+        check(all, "every voice sounds");
+    }
+    {
+        gCase = "node args: graph def";
+        Rig r(64, 100);
+        // pg(chans = 2): passN(chans) -> passN(6). Up to 6 broadcast into 6.
+        GraphDefDesc d;
+        d.name = "pg";
+        d.nodes = {"passN", "passN"};
+        d.links = {{0, 0, 1, 0}};
+        d.inlets = {{"in", {{0, 0}}}};
+        d.outlets = {{"out", 1, 0}};
+        d.args = {{"chans", 2}};
+        d.nodeArgs = {{0, {{true, 0}}}, {1, {{false, 6}}}};
+        std::string msg;
+        check(defineGraph(r.e, d, &msg) == tzpl_errNone, "define a graph def with an argument: " + msg);
+        DefDesc dd;
+        check(getDefDesc(r.e, "pg", dd) && dd.args.size() == 1 && dd.args[0].name == "chans" && dd.args[0].init == 2
+              && tzpl::chans(dd.ins[0].type.shape) == 2 && tzpl::chans(dd.outs[0].type.shape) == 6,
+              "the graph def has the argument; its ports are those of the defaults");
+        i64 three[1] = {3}, eight[1] = {8};
+        check(getDefDesc(r.e, "pg", three, dd) == tzpl_errNone && tzpl::chans(dd.ins[0].type.shape) == 3
+              && tzpl::chans(dd.outs[0].type.shape) == 6, "ports for [3]");
+        addRec(r, "rec", tzpl::shapeRow(6), 10);
+        check(r.now([&] { newNode("pg", 11, three); connect({11, 0}, {10, 0}); }) == tzpl_errNone, "a node with [3]");
+        Node* n = r.e->silos_[0].nrt_getNode(11);
+        Node* a = subgraphInner(n, 0);
+        Node* b = subgraphInner(n, 1);
+        check(n && n->ins[0].chans_ == 3 && n->outs[0].chans_ == 6, "the outer ports are 3 in, 6 out");
+        check(a && b && a->outs[0].chans_ == 3 && b->ins[0].chans_ == 6, "the inner nodes are sized");
+        check(a && b && b->ins[0].chanPtrs_[4] == a->outs[0].bufs_[1], "inner link broadcasts by pointer");
+        r.now([&] { setAll(11, 0, {1., 2., 3.}); });
+        r.renderTo(200);
+        bool ok = true;
+        for (int c = 0; c < 6; ++c) ok = ok && rec("rec", c)[150] == (f32)(c % 3 + 1);
+        check(ok, "3 channels come out as 6");
+        check(r.now([&] { newNode("pg", 12); }) == tzpl_errNone, "a node at the defaults");
+        n = r.e->silos_[0].nrt_getNode(12);
+        check(n && n->ins[0].chans_ == 2, "is 2 wide");
+        check(r.now([&] { newNode("pg", 13, eight); }) == tzpl_errChanMismatch, "[8] is refused: 8 does not broadcast to 6");
+        check(r.e->silos_[0].nrt_getNode(13) == nullptr, "and makes no node");
+
+        // constants only: a graph def with no arguments of its own
+        GraphDefDesc c;
+        c.name = "p5";
+        c.nodes = {"passN"};
+        c.inlets = {{"in", {{0, 0}}}};
+        c.outlets = {{"out", 0, 0}};
+        c.nodeArgs = {{0, {{false, 5}}}};
+        check(defineGraph(r.e, c, &msg) == tzpl_errNone, "an inner node with a constant argument: " + msg);
+        check(getDefDesc(r.e, "p5", dd) && dd.args.empty() && tzpl::chans(dd.outs[0].type.shape) == 5, "5 wide, no arguments");
+        check(r.now([&] { newNode("p5", 14); }) == tzpl_errNone, "a node of it");
+        n = r.e->silos_[0].nrt_getNode(14);
+        check(n && n->outs[0].chans_ == 5 && subgraphInner(n, 0)->ins[0].chans_ == 5, "is 5 wide inside and out");
+
+        // one inlet into a 2-wide and a 1-wide input, the wide one first:
+        // the inlet is 1 wide (the input the other broadcasts from)
+        GraphDefDesc w;
+        w.name = "w21";
+        w.nodes = {"passN", "passN"};
+        w.inlets = {{"in", {{0, 0}, {1, 0}}}};
+        w.outlets = {{"a", 0, 0}, {"b", 1, 0}};
+        w.nodeArgs = {{0, {{false, 2}}}, {1, {{false, 1}}}};
+        check(defineGraph(r.e, w, &msg) == tzpl_errNone, "an inlet into inputs 2 and 1 wide: " + msg);
+        check(getDefDesc(r.e, "w21", dd) && tzpl::chans(dd.ins[0].type.shape) == 1, "the inlet is 1 wide");
+        check(r.now([&] { newNode("w21", 16); }) == tzpl_errNone, "a node of it");
+        n = r.e->silos_[0].nrt_getNode(16);
+        a = subgraphInner(n, 0);
+        check(n && a && n->ins[0].chans_ == 1 && a->ins[0].chans_ == 2, "outer 1 wide, the first inner input 2");
+        GraphDefDesc w23 = w; w23.name = "bad"; w23.nodeArgs = {{0, {{false, 2}, {false, 3}}}, {1, {{false, 3}, {false, 2}}}};
+        check(defineGraph(r.e, w23, &msg) == tzpl_errChanMismatch, "inputs 2x3 and 3x2: neither broadcasts to the other");
+
+        // a voiced inner def sized by the graph def's argument
+        GraphDefDesc v;
+        v.name = "vg";
+        v.nodes = {"vtestN"};
+        v.inlets = {{"notes", {{0, 0}}}};
+        v.outlets = {{"out", 0, 0}};
+        v.args = {{"voices", 4}};
+        v.nodeArgs = {{0, {{true, 0}}}};
+        check(defineGraph(r.e, v, &msg) == tzpl_errNone, "a voiced graph def with a voice count: " + msg);
+        i64 seven[1] = {7};
+        check(r.now([&] { newNode("vg", 15, seven); connect({15, 0}, kOut); }) == tzpl_errNone, "seven voices");
+        n = r.e->silos_[0].nrt_getNode(15);
+        check(n && n->voicer_ && n->ins[0].chans_ == 14 && n->outs[0].chans_ == 7, "the outer voicer has seven rows");
+        f32 p[1] = {100.f};
+        vtestResets.clear();
+        for (int k = 0; k < 7; ++k) r.at(210. + k, [&] { noteOn(15, k + 1, 1, p); });
+        r.renderTo(300);
+        bool distinct = vtestResets.size() == 7;
+        for (size_t x = 0; x < vtestResets.size(); ++x)
+            for (size_t y = x + 1; y < vtestResets.size(); ++y) distinct = distinct && vtestResets[x].voice != vtestResets[y].voice;
+        check(distinct, "seven notes on seven voices");
+
+        // definition errors
+        GraphDefDesc e1 = d; e1.name = "bad"; e1.nodeArgs = {{0, {{true, 3}}}};
+        check(defineGraph(r.e, e1, &msg) != tzpl_errNone, "a reference to an argument the graph def lacks");
+        GraphDefDesc e2 = d; e2.name = "bad"; e2.nodeArgs = {{0, {{false, 8}}}, {1, {{false, 6}}}};
+        check(defineGraph(r.e, e2, &msg) == tzpl_errChanMismatch, "a link that does not broadcast at the defaults");
+        GraphDefDesc e3 = d; e3.name = "bad"; e3.nodeArgs = {{0, {{false, 9}, {false, 9}}}};
+        check(defineGraph(r.e, e3, &msg) == tzpl_errResourceLimit, "arguments the inner def refuses");
+        GraphDefDesc e4 = v; e4.name = "bad"; e4.nodes = {"vtest"};
+        check(defineGraph(r.e, e4, &msg) == tzpl_errNotImplemented, "a fixed-size voiced def cannot be limited inside a graph def");
+        check(!getDefDesc(r.e, "bad", dd), "nothing was registered");
+
+        // an NRT render's engine gets the same graph defs
+        EngineConfig cfg; cfg.blockSize = 64;
+        AudioStreamParameters asp{}; asp.deviceName = "nrt"; asp.channels = 2; asp.bufferFrames = 64; asp.sampleRate = 1000.;
+        Engine* e2n = newEngineNRT(cfg, asp);
+        copyNodeDefs(r.e, e2n);
+        check(getDefDesc(e2n, "pg", three, dd) == tzpl_errNone && tzpl::chans(dd.ins[0].type.shape) == 3,
+              "copyNodeDefs carries the arguments");
+        freeEngine(e2n);
+    }
+    {
+        gCase = "node args: churn";
+        Rig r(64, 64);
+        for (int k = 0; k < 200; ++k) {
+            i64 args[1] = {1 + k % 9};
+            r.now([&] { newNode(k % 2 ? "vtestN" : "passN", 100 + k, args); });
+        }
+        r.renderTo(128);
+        for (int k = 0; k < 200; ++k) r.now([&] { freeNode(100 + k); });
+        r.renderTo(256);
+        check(r.e->silos_[0].nrt_getNode(150) == nullptr, "200 sized nodes made and freed");
+    }
+}
+
 // A silo task scheduler stand-in: one task that plays a note at its wake time.
 struct FakeTasks {
     f64 wake;
@@ -804,6 +1140,407 @@ void testSilosTapsLimiter() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Subgraph nodes: a graph def instantiated as one node (tzpl_subgraph.hpp).
+
+// y = x * k + c over the stereo "*" and "+": inlets x, k (init 3), c;
+// run order "*", "+".
+GraphDefDesc scaleOffsetDef(char const* name, f64 kInit = 3.) {
+    GraphDefDesc d;
+    d.name = name;
+    d.nodes = {"+", "*"};                       // given out of run order
+    d.links = {{1, 0, 0, 0}};                   // * -> +.a
+    GraphDefDesc::Inlet k{"k", {{1, 1}}};
+    k.hasSpec = true;
+    k.spec.lo = 0.; k.spec.hi = 10.; k.spec.init = kInit;
+    d.inlets = {{"x", {{1, 0}}}, k, {"c", {{0, 1}}}};
+    d.outlets = {{"out", 0, 0}};
+    return d;
+}
+
+// A scenario run twice, with the same edits: once on a subgraph node (id 12)
+// and once on the same nodes patched flat ("*" 21 -> "+" 22). Returns what
+// the rec node heard.
+std::vector<f32> scaleOffsetRun(bool sub, int block, int dev,
+                                std::function<void(Rig&, PortAddr x, PortAddr k, PortAddr c, PortAddr out)> const& edits) {
+    Rig r(block, dev);
+    createAddOpNode(r.e);
+    createMulOpNode(r.e);
+    addRec(r, "y", tzpl::shapeRow(2), 10);
+    PortAddr x, k, c, out;
+    if (sub) {
+        check(defineGraph(r.e, scaleOffsetDef("so")) == tzpl_errNone, "defineGraph so");
+        r.now([&] { newNode("so", 12); connect({12, 0}, {10, 0}); });
+        x = {12, 0}; k = {12, 1}; c = {12, 2}; out = {12, 0};
+    } else {
+        r.now([&] {
+            newNode("*", 21);
+            newNode("+", 22);
+            connect({21, 0}, {22, 0});
+            connect({22, 0}, {10, 0});
+            setAll(21, 1, {3.});
+        });
+        x = {21, 0}; k = {21, 1}; c = {22, 1}; out = {22, 0};
+    }
+    edits(r, x, k, c, out);
+    r.renderTo(600);
+    return rec("y");
+}
+
+void checkSame(std::vector<f32> const& a, std::vector<f32> const& b, int n, char const* what) {
+    bool ok = (int)a.size() >= n && (int)b.size() >= n;
+    int firstBad = -1;
+    for (int i = 0; ok && i < n; ++i)
+        if (a[i] != b[i]) { ok = false; firstBad = i; }
+    check(ok, firstBad < 0 ? std::format("{}: too short ({} / {})", what, a.size(), b.size())
+                           : std::format("{}: subgraph {} flat {} at sample {}", what, a[firstBad], b[firstBad], firstBad));
+}
+
+void testSubgraphs() {
+    // The chain as a subgraph: same samples as the flat patch, under edits
+    // that split blocks.
+    for (int block : {64, 7}) {
+        for (int dev : {64, 37}) {
+            gCase = std::format("subgraph chain block {} device {}", block, dev);
+            auto edits = [](Rig& r, PortAddr x, PortAddr k, PortAddr c, PortAddr) {
+                r.now([&] { newNode("counter", 11); });
+                r.at(100.5, [&] { connect({11, 0}, x); });          // mid-block connect
+                r.at(150., [&] { setAll(c.nodeID, c.index, {5.}); });
+                r.at(203.25, [&] { setAll(k.nodeID, k.index, {7.}, 0.05); });   // a ramp on an inlet
+                r.at(330., [&] { newNode("counter", 14); connect({14, 0}, x); });   // fan-in onto the inlet
+                r.at(400.5, [&] { disconnectInput(x); });
+            };
+            auto s = scaleOffsetRun(true, block, dev, edits);
+            auto f = scaleOffsetRun(false, block, dev, edits);
+            checkSame(s, f, 590, "chain under edits");
+            // and it is the closed form where that is easy to state
+            checkSeries(s, 0, 101, [](int) { return 0.; }, 0., "before the connect: 0 * 3 + 0");
+            checkSeries(s, 101, 150, [](int k) { return 3. * (k - 101); }, 0., "x * k (k from its spec)");
+            checkSeries(s, 150, 203, [](int k) { return 3. * (k - 101) + 5.; }, 0., "x * k + c");
+            checkSeries(s, 410, 590, [](int) { return 5.; }, 0., "x disconnected: c alone");
+        }
+    }
+    {
+        // Neither edge copies samples: the inner "*" reads the counter's
+        // buffer, and the rec node reads the inner "+"'s buffers.
+        gCase = "subgraph zero copy";
+        Rig r(64, 64);
+        createAddOpNode(r.e);
+        createMulOpNode(r.e);
+        addRec(r, "y", tzpl::shapeRow(2), 10);
+        check(defineGraph(r.e, scaleOffsetDef("so")) == tzpl_errNone, "defineGraph");
+        r.now([&] {
+            newNode("counter", 11);
+            newNode("so", 12);
+            connect({11, 0}, {12, 0});
+            connect({12, 0}, {10, 0});
+        });
+        r.renderTo(128);
+        Silo& s = r.e->silos_[0];
+        Node* counter = s.nrt_getNode(11);
+        Node* sg = s.nrt_getNode(12);
+        Node* recNode = s.nrt_getNode(10);
+        Node* mul = subgraphInner(sg, 0);
+        Node* add = subgraphInner(sg, 1);
+        check(mul && add && !subgraphInner(sg, 2), "two inner nodes, sorted * then +");
+        if (mul && add) {
+            check(std::strcmp(mul->def->info_.name, "*") == 0 && std::strcmp(add->def->info_.name, "+") == 0,
+                  "run order worked out at definition");
+            for (int c = 0; c < 2; ++c) {
+                check(mul->ins[0].chanPtrs_[c] == counter->outs[0].bufs_[0],
+                      "inner input reads the outer source's buffer");
+                check(add->ins[0].chanPtrs_[c] == mul->outs[0].bufs_[c], "inner link is a pointer");
+                check(recNode->ins[0].chanPtrs_[c] == add->outs[0].bufs_[c],
+                      "outer destination reads the inner output's buffer");
+                check(sg->outs[0].bufs_[c] == add->outs[0].bufs_[c], "the outlet is the inner output");
+            }
+            check(mul->nodeID == -1 && !s.nrt_getNode(-1), "inner nodes are hidden, in no table");
+        }
+        checkSeries(rec("y"), 0, 128, [](int k) { return 3. * k; }, 0., "counter * 3");
+        // An unconnected inlet is a constant to the inner node.
+        check(mul->ins[1].isConst_[0] == 1, "unconnected inlet reaches the inner node as constant");
+        check(mul->ins[0].isConst_[0] == 0, "a connected one does not");
+    }
+    for (int block : {4, 64, 256}) {
+        // Start and free mid-block: the inner counter runs exactly the
+        // samples the subgraph node does.
+        gCase = std::format("subgraph start/free block {}", block);
+        Rig r(block, 100);
+        createMulOpNode(r.e);
+        addRec(r, "y", tzpl::shapeRow(2), 10);
+        GraphDefDesc d;
+        d.name = "cnt2";
+        d.nodes = {"counter", "*"};
+        d.links = {{0, 0, 1, 0}};
+        d.values = {{1, 1, {2.}}};
+        d.outlets = {{"out", 1, 0}};
+        check(defineGraph(r.e, d) == tzpl_errNone, "defineGraph cnt2");
+        r.at(17.3, [&] { newNode("cnt2", 11); connect({11, 0}, {10, 0}); });
+        r.at(150., [&] { freeNode(11); });
+        r.renderTo(400);
+        checkSeries(rec("y"), 0, 400, [](int k) {
+            return k < 18 || k >= 150 ? 0. : 2. * (k - 18);
+        }, 0., "inner counter * 2, start 17.3, free 150");
+    }
+    for (int mode = 0; mode < 2; ++mode) {
+        // A cycle inside the subgraph, both feedback modes.
+        gCase = mode ? "subgraph inner cycle, block mode" : "subgraph inner cycle, sample mode";
+        // (block mode: whole 64-sample blocks, so "a block late" is 64)
+        Rig r(64, mode ? 64 : 37);
+        if (mode) feedbackMode(r.e, 0, FeedbackMode::block);
+        createAddOpNode(r.e);
+        addRec(r, "y", tzpl::shapeRow(2), 10);
+        GraphDefDesc d;
+        d.name = "integ";
+        d.nodes = {"+"};
+        d.links = {{0, 0, 0, 1}};        // closes the cycle
+        d.inlets = {{"x", {{0, 0}}}};
+        d.outlets = {{"out", 0, 0}};
+        check(defineGraph(r.e, d) == tzpl_errNone, "a self-connection is accepted");
+        r.now([&] { newNode("counter", 11); newNode("integ", 12); connect({11, 0}, {12, 0}); connect({12, 0}, {10, 0}); });
+        r.renderTo(400);
+        if (mode) {
+            std::vector<f64> want(400);
+            for (int k = 0; k < 400; ++k) want[k] = k + (k >= 64 ? want[k - 64] : 0.);
+            checkSeries(rec("y"), 0, 384, [&](int k) { return want[k]; }, 0., "y = k + y[k-64]");
+        } else {
+            checkSeries(rec("y"), 0, 300, [](int k) { return 0.5 * k * (k + 1); }, 0., "y = k + y[k-1]");
+        }
+    }
+    {
+        gCase = "subgraph inner cycle through two nodes";
+        Rig r(64, 37);
+        createAddOpNode(r.e);
+        createPassNode(r.e, "p2", tzpl::shapeRow(2));
+        addRec(r, "y", tzpl::shapeRow(2), 10);
+        GraphDefDesc d;
+        d.name = "integ2";
+        d.nodes = {"+", "p2"};
+        d.links = {{0, 0, 1, 0}, {1, 0, 0, 1}};
+        d.inlets = {{"x", {{0, 0}}}};
+        d.outlets = {{"out", 1, 0}};
+        check(defineGraph(r.e, d) == tzpl_errNone, "a two-node cycle is accepted");
+        r.now([&] { newNode("counter", 11); newNode("integ2", 12); connect({11, 0}, {12, 0}); connect({12, 0}, {10, 0}); });
+        r.renderTo(400);
+        auto const& y = rec("y");
+        bool lagged = y.size() > 2 && y[1] == 0.f;
+        checkSeries(y, 0, 300, [&](int k) { return lagged ? 0.5 * k * (k - 1) : 0.5 * k * (k + 1); }, 0.,
+                    "integral through + and pass");
+    }
+    {
+        // An outer cycle through a subgraph node: the whole subgraph runs a
+        // sample at a time.
+        gCase = "outer cycle through a subgraph";
+        Rig r(64, 37);
+        createAddOpNode(r.e);
+        createPassNode(r.e, "p2", tzpl::shapeRow(2));
+        addRec(r, "y", tzpl::shapeRow(2), 10);
+        GraphDefDesc d;
+        d.name = "sum";
+        d.nodes = {"+", "p2"};
+        d.links = {{0, 0, 1, 0}};
+        d.inlets = {{"a", {{0, 0}}}, {"b", {{0, 1}}}};
+        d.outlets = {{"out", 1, 0}};
+        check(defineGraph(r.e, d) == tzpl_errNone, "defineGraph sum");
+        check(r.now([&] {
+            newNode("counter", 11);
+            newNode("sum", 12);
+            connect({11, 0}, {12, 0});
+            connect({12, 0}, {12, 1});
+            connect({12, 0}, {10, 0});
+        }) == tzpl_errNone, "outer self-connection on a subgraph node");
+        r.renderTo(400);
+        checkSeries(rec("y"), 0, 300, [](int k) { return 0.5 * k * (k + 1); }, 0., "y = k + y[k-1]");
+    }
+    {
+        // One inlet feeding two inner inputs, one of them by broadcasting;
+        // two outlets; setInput by inlet name.
+        gCase = "subgraph inlet fan-out, named inlets";
+        Rig r(64, 64);
+        createAddOpNode(r.e);
+        createPassNode(r.e, "p1", tzpl::shapeRow(1));
+        addRec(r, "y", tzpl::shapeRow(2), 10);
+        addRec(r, "z", tzpl::shapeRow(1), 9);
+        GraphDefDesc d;
+        d.name = "fan";
+        d.nodes = {"p1", "+"};
+        d.inlets = {{"v", {{0, 0}, {1, 0}, {1, 1}}}};   // mono, to p1 and (broadcast) both + inputs
+        d.outlets = {{"sum", 1, 0}, {"thru", 0, 0}};
+        check(defineGraph(r.e, d) == tzpl_errNone, "defineGraph fan");
+        DefDesc dd;
+        check(getDefDesc(r.e, "fan", dd) && dd.ins.size() == 1 && dd.outs.size() == 2
+              && dd.ins[0].name == "v" && dd.outs[1].name == "thru", "the graph def is described as a def");
+        r.now([&] { newNode("fan", 12); connect({12, 0}, {10, 0}); connect({12, 1}, {9, 0}); });
+        r.at(100., [&] {
+            f64 v[1] = {4.};
+            setInput(12, "v", Region::all(), std::span<f64 const>(v));
+        });
+        r.renderTo(300);
+        checkSeries(rec("y"), 0, 300, [](int k) { return k < 100 ? 0. : 8.; }, 0., "v + v");
+        checkSeries(rec("z"), 0, 300, [](int k) { return k < 100 ? 0. : 4.; }, 0., "v through");
+    }
+    {
+        // replaceNode between two subgraph nodes; redefinition leaves live
+        // instances alone; many instances come and go.
+        gCase = "subgraph replace, redefine, churn";
+        Rig r(64, 64);
+        createAddOpNode(r.e);
+        createMulOpNode(r.e);
+        addRec(r, "y", tzpl::shapeRow(2), 10);
+        check(defineGraph(r.e, scaleOffsetDef("so", 3.)) == tzpl_errNone, "define so (k 3)");
+        r.now([&] { newNode("counter", 11); newNode("so", 12); connect({11, 0}, {12, 0}); connect({12, 0}, {10, 0}); });
+        r.renderTo(128);
+        check(defineGraph(r.e, scaleOffsetDef("so", 10.)) == tzpl_errNone, "redefine so (k 10)");
+        r.renderTo(256);
+        checkSeries(rec("y"), 0, 256, [](int k) { return 3. * k; }, 0., "the live instance keeps its def");
+        check(r.at(300., [&] { newNode("so", 13); replaceNode(12, 13); freeNode(12); }) == tzpl_errNone,
+              "replace with an instance of the new def");
+        r.renderTo(448);
+        checkSeries(rec("y"), 300, 448, [](int k) { return 10. * k; }, 0., "replaced: k 10");
+        for (int i = 0; i < 200; ++i) {
+            r.now([&] { newNode("so", 1000 + i); connect({11, 0}, {1000 + i, 0}); connect({1000 + i, 0}, {10, 0}); });
+            if (i % 8 == 7) r.renderTo(r.rendered + 64);
+            if (i >= 4) r.now([&] { freeNode(1000 + i - 4); });
+        }
+        r.now([&] { for (int i = 196; i < 200; ++i) freeNode(1000 + i); });
+        i64 from = r.rendered + 64;
+        r.renderTo(from + 128);
+        checkSeries(rec("y"), (int)from, (int)from + 128, [](int k) { return 10. * k; }, 0., "after 200 instances came and went");
+    }
+    for (int block : {1, 64, 256}) {
+        // A voiced graph def: the engine's voicer drives the inner node.
+        gCase = std::format("subgraph voices block {}", block);
+        Rig r(block, 100);
+        addRec(r, "rec", tzpl::shapeRow(4), 10);
+        GraphDefDesc d;
+        d.name = "vsub";
+        d.nodes = {"vtest"};
+        d.inlets = {{"notes", {{0, 0}}}};
+        d.outlets = {{"out", 0, 0}};
+        check(defineGraph(r.e, d) == tzpl_errNone, "defineGraph vsub");
+        r.now([&] { newNode("vsub", 11); connect({11, 0}, {10, 0}); });
+        f32 p100[1] = {100.f}, p7[1] = {7.f};
+        check(r.at(20., [&] { noteOn(11, 1, 1, p100); }) == tzpl_errNone, "noteOn on a voiced subgraph");
+        r.at(25.5, [&] { noteOn(11, 2, 1, p7); });
+        r.at(50., [&] { noteOff(11, 1); });
+        r.renderTo(300);
+        checkSeries(rec("rec", 0), 0, 300, [](int k) {
+            return k < 20 || k >= 50 ? 0. : 100. + (k - 20);
+        }, 0., "voice 0");
+        checkSeries(rec("rec", 1), 0, 300, [](int k) { return k < 26 ? 0. : 7. + (k - 26); }, 0., "voice 1");
+        bool ok = vtestResets.size() == 2 && vtestResets[0].sample == 20 && vtestResets[0].voice == 0
+                  && vtestResets[1].sample == 26 && vtestResets[1].voice == 1;
+        check(ok, std::format("resetVoice forwarded at 20 (v0) and 26 (v1); got {} resets", vtestResets.size()));
+    }
+    {
+        // A voiced subgraph limited to two voices, like any voiced def.
+        gCase = "subgraph voice limit";
+        Rig r(64, 100);
+        addRec(r, "rec", tzpl::shapeRow(4), 10);
+        GraphDefDesc d;
+        d.name = "vsub";
+        d.nodes = {"vtest"};
+        d.inlets = {{"notes", {{0, 0}}}};
+        d.outlets = {{"out", 0, 0}};
+        check(defineGraph(r.e, d) == tzpl_errNone, "defineGraph vsub");
+        i64 two[1] = {2};
+        check(r.now([&] { newNode("vsub", 11, two); connect({11, 0}, {10, 0}); }) == tzpl_errNone,
+              "a voiced subgraph takes a voice count");
+        f32 p[1] = {1.f};
+        for (int k = 0; k < 4; ++k) r.at(20. + 10. * k, [&] { noteOn(11, k + 1, 1, p); });
+        r.renderTo(200);
+        bool upper = false;
+        for (int k = 0; k < 200; ++k) upper = upper || rec("rec", 2)[k] != 0.f || rec("rec", 3)[k] != 0.f;
+        check(!upper, "voices 2 and 3 never sound");
+    }
+    for (int block : {1, 64}) {
+        // A graph def's buffer bound into two inner nodes, its bank into
+        // one: replacing them through the subgraph node reaches each.
+        gCase = std::format("subgraph buffers and banks block {}", block);
+        Rig r(block, 64);
+        createAddOpNode(r.e);
+        createBufProbeNode(r.e);
+        addRec(r, "rec", tzpl::shapeRow(2), 10);   // + is stereo
+        GraphDefDesc d;
+        d.name = "bsub";
+        d.nodes = {"bufprobe", "bufprobe", "+"};
+        d.links = {{0, 0, 2, 0}, {1, 0, 2, 1}};
+        d.outlets = {{"out", 2, 0}};
+        d.buffers = {{"wave", {{0, 0}, {1, 0}}}};
+        d.banks = {{"samples", {{1, 0}}}};
+        check(defineGraph(r.e, d) == tzpl_errNone, "defineGraph bsub");
+        DefDesc dd;
+        check(getDefDesc(r.e, "bsub", dd) && dd.buffers.size() == 1 && dd.buffers[0].name == "wave"
+              && dd.buffers[0].bufID == 0 && dd.banks.size() == 1 && dd.banks[0].name == "samples",
+              "bsub has buffer 'wave' and bank 'samples'");
+        r.now([&] { newNode("bsub", 11); connect({11, 0}, {10, 0}); });
+        tzpl_Buffer* b = tzpl_createBuffer(1, 4);
+        b->data[0][0] = 0.25;
+        // (a swap takes effect at the start of the block it falls in: these
+        // are on block boundaries)
+        check(r.at(64., [&] { replaceBuffer(11, 0, b); }) == tzpl_errNone, "replaceBuffer on the subgraph node");
+        check(r.at(128., [&] { replaceSampleBank(11, 0, tzpl_createSampleBank(3)); }) == tzpl_errNone,
+              "replaceSampleBank on the subgraph node");
+        check(r.at(192., [&] { resizeBuffer(11, 0, 1, 8); }) == tzpl_errNone, "resizeBuffer on the subgraph node");
+        r.renderTo(256);
+        checkSeries(rec("rec"), 0, 256, [](int k) {
+            return k < 64 ? 0. : k < 128 ? 0.5 : k < 192 ? 3000.5 : 3000.;
+        }, 0., "both probes read the buffer; one the bank; a resize clears it");
+        // Freed once: the subgraph node's null swap empties every bound
+        // store before the inner nodes go (ASan reports a double free).
+        r.now([&] { freeNode(11); });
+        r.renderTo(320);
+    }
+    {
+        gCase = "subgraph definition errors";
+        Rig r(64, 64);
+        createAddOpNode(r.e);
+        createPassNode(r.e, "p3", tzpl::shapeRow(3));
+        createPassNode(r.e, "pd", tzpl::shapeRow(2), tzpl_kF64);
+        std::string msg;
+        auto base = [] {
+            GraphDefDesc d;
+            d.name = "bad";
+            d.nodes = {"+", "+"};
+            d.links = {{0, 0, 1, 0}};
+            d.inlets = {{"x", {{0, 0}}}};
+            d.outlets = {{"out", 1, 0}};
+            return d;
+        };
+        auto d = base(); d.nodes[1] = "nope";
+        check(defineGraph(r.e, d, &msg) == tzpl_errNodeDefNotFound && !msg.empty(), "unknown inner def");
+        d = base(); d.nodes[1] = "pd";
+        check(defineGraph(r.e, d) == tzpl_errTypeMismatch, "element type mismatch on a link");
+        d = base(); d.nodes = {"p3", "+"};
+        check(defineGraph(r.e, d) == tzpl_errChanMismatch, "a link that would need folding");
+        d = base(); d.links.push_back({0, 0, 1, 0});
+        check(defineGraph(r.e, d) == tzpl_errAlreadyAdded, "two sources into one inner input");
+        d = base(); d.inlets.push_back({"y", {{1, 0}}});
+        check(defineGraph(r.e, d) == tzpl_errAlreadyAdded, "an inlet onto a linked input");
+        d = base(); d.values = {{0, 0, {1.}}};
+        check(defineGraph(r.e, d) == tzpl_errAlreadyAdded, "a value on an inlet's input");
+        d = base(); d.links[0].dstPort = 5;
+        check(defineGraph(r.e, d) == tzpl_errInputOutOfRange, "no such inner input");
+        d = base(); d.outlets[0].port = 3;
+        check(defineGraph(r.e, d) == tzpl_errOutputOutOfRange, "no such inner output");
+        d = base(); d.outlets.clear();
+        check(defineGraph(r.e, d) == tzpl_errOutputOutOfRange, "no outlets");
+        d = base(); d.buffers = {{"wave", {{0, 0}}}};
+        check(defineGraph(r.e, d, &msg) == tzpl_errControlNotFound && msg.find("has no buffer 0") != std::string::npos,
+              "a buffer bound to a node with no such buffer: " + msg);
+        d = base(); d.banks = {{"samples", {{7, 0}}}};
+        check(defineGraph(r.e, d) == tzpl_errNodeNotFound, "a bank bound to no such node");
+        check(r.now([&] { newNode("bad", 12); }) == tzpl_errNodeDefNotFound, "a failed definition registers nothing");
+        check(defineGraph(r.e, base()) == tzpl_errNone, "the base def is fine");
+        d = base(); d.name = "outer"; d.nodes[0] = "bad";
+        check(defineGraph(r.e, d, &msg) == tzpl_errNotImplemented, "a graph def inside a graph def");
+        // The defs travel to an offline-render engine.
+        Rig r2(64, 64);
+        copyNodeDefs(r.e, r2.e);
+        check(r2.now([&] { newNode("bad", 12); }) == tzpl_errNone, "graph defs are copied to another engine");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -821,8 +1558,12 @@ int main(int argc, char** argv) {
     testCycles();
     testEditOrders();
     testVoices();
+    testVoiceLimit();
+    testInitNoteParams();
+    testNodeArgs();
     testTasks();
     testSilosTapsLimiter();
+    testSubgraphs();
 
     if (gFailures == 0) {
         std::println("test_block_engine: {} checks passed", gChecks);

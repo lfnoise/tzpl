@@ -55,12 +55,34 @@ void createPassNode(Engine* e, char const* name, tzpl_Shape shape, tzpl_ElemType
 // node started, stopped or was split.
 void createCounterNode(Engine* e);
 
+// bufprobe: no inputs; out {1} f32 = the first sample of buffer 0's channel
+// 0 (0 with no buffer) + 1000 x the number of samples in sample bank 0 (0
+// with no bank). For buffer and bank plumbing (graph defs).
+void createBufProbeNode(Engine* e);
+
 // vtest: a voiced probe. notes {4, 2} (gate, value); out {4} f32. Voice v
 // outputs gate * (value + age), where age counts samples since the voice's
 // last resetVoice. Records every resetVoice in vtestResets.
 void createVoicedTestNode(Engine* e);
 struct VTestReset { i64 sample; int voice; };
 extern std::vector<VTestReset> vtestResets;
+
+// vtestInit: a voiced probe that describes its note parameters (as
+// "loadNoteParamDefs" does). notes {4, 3}: gate, value (init-only: fixed
+// for each note), level (spec init 0.5); out {4} f32 = gate * (value +
+// level).
+void createVoicedInitTestNode(Engine* e);
+
+// vtestN: vtest whose voice count is an instantiation argument, `voices`
+// (default 4, at most 1000): notes {voices, 2}, out {voices}.
+void createVoicedArgsTestNode(Engine* e);
+
+// passN: out = in, f32, with two instantiation arguments: `chans` (default
+// 2) and `rows` (default 1). The port shape is a row of `chans`, or for
+// rows > 1 a rows x chans matrix. Refuses chans * rows > 64. A node with
+// chans = rows = 1 gets a different body (counted in passNMonoInstances).
+void createPassArgsNode(Engine* e);
+extern int passNMonoInstances;
 
 // rec: records every sample of its input (any shape, f32) into
 // recordings[name][channel], from its first processed block on; outputs a

@@ -24,6 +24,7 @@
 #include "tzpl_engine.hpp"
 #include "tzpl_client_interface.hpp"
 #include "tzpl_node.hpp"
+#include "tzpl_subgraph.hpp"
 #include "tzpl_audio_backend_rtaudio.hpp"
 #include "tzpl_hash.hpp"
 #include "tzpl_denormals.hpp"
@@ -75,11 +76,17 @@ Engine* newEngineNRT(EngineConfig const& config, AudioStreamParameters& asp) {
 }
 
 void copyNodeDefs(Engine* from, Engine* to) {
+    // Graph defs are re-defined on `to` once its plain defs are in: they
+    // hold references to their inner defs, which are per engine.
+    std::vector<GraphDefDesc> graphs;
+    {
     std::lock_guard<std::mutex> lck(from->nrt_lock_);
     for (u32 bin = 0; bin < kHashBins; ++bin) {
         NodeDef* def = from->defs_[bin];
         while (def) {
-            if (!def->superseded_
+            if (def->graph_) {
+                if (!def->superseded_) graphs.push_back(def->graph_->desc);
+            } else if (!def->superseded_
                 && strcmp(def->info_.name, "Audio Out") != 0
                 && strcmp(def->info_.name, "Audio In") != 0) {
                 // Retain the dylib by bumping its dlopen refcount so it
@@ -98,6 +105,8 @@ void copyNodeDefs(Engine* from, Engine* to) {
             def = def->next_;
         }
     }
+    }
+    for (GraphDefDesc const& g : graphs) defineGraph(to, g);
 }
 
 void freeEngine(Engine* e) {
@@ -554,9 +563,17 @@ void hexdump(const void *addr, i32 len)
     }
 }
 
-void addNodeDef(Engine* e, NodeDefInfo const& info, void* dlHandle) {
+// Caller holds nrt_lock_.
+static void destroyNodeDef(Engine* e, NodeDef* def) {
+    if (def->dlHandle_) dlclose(def->dlHandle_);
+    if (def->graph_) freeGraphDef(e, def->graph_);
+    delete def;
+}
+
+void addNodeDef(Engine* e, NodeDefInfo const& info, void* dlHandle, GraphDef* graph) {
     NodeDef* def = new NodeDef(info);
     def->dlHandle_ = dlHandle;
+    def->graph_ = graph;
     u32 bin = def->hash_ & kHashMask;
 
     std::lock_guard<std::mutex> lck(e->nrt_lock_);
@@ -575,8 +592,7 @@ void addNodeDef(Engine* e, NodeDefInfo const& info, void* dlHandle) {
             if (old->refCount_ == 0) {
                 // No live nodes -- remove from chain and clean up now.
                 prev->next_ = old->next_;
-                if (old->dlHandle_) dlclose(old->dlHandle_);
-                delete old;
+                destroyNodeDef(e, old);
             }
             break;
         }
@@ -602,8 +618,7 @@ void releaseNodeDef(Engine* e, NodeDef* def) {
             prev = cur;
             cur = cur->next_;
         }
-        if (def->dlHandle_) dlclose(def->dlHandle_);
-        delete def;
+        destroyNodeDef(e, def);
     }
 }
 
@@ -624,7 +639,9 @@ NodeDef* getNodeDef(Engine* e, const char* name) {
 void addSynthDef(Engine* e, tzpl_SynthDef const& def, void* dlHandle,
                  tzpl_BufferDefList const* bufs, tzpl_TagList const* tags,
                  tzpl_SampleBankDefList const* banks,
-                 tzpl_SwapSampleBankFun swapSampleBank) {
+                 tzpl_SwapSampleBankFun swapSampleBank,
+                 tzpl_ArgDefList const* argDefs,
+                 tzpl_NoteParamDefList const* noteParams) {
     // Optional shared-input symbol: repoint the plugin's all-zero fallback at
     // the process-global table so its graph reads live values. This is the
     // one choke point every plugin handle passes through (loadOneDef and the
@@ -682,10 +699,116 @@ void addSynthDef(Engine* e, tzpl_SynthDef const& def, void* dlHandle,
     }
     info.swapSampleBank = swapSampleBank;
 
+    // Optional instantiation arguments: given by the caller (a static or
+    // built-in plugin) or the dylib's "loadArgDefs" symbol. Like the shared
+    // input above, read here because every plugin handle passes through.
+    tzpl_ArgDefList fromDylib{0, nullptr, nullptr, nullptr};
+    if (!argDefs && dlHandle) {
+        if (void* adPtr = dlsym(dlHandle, "loadArgDefs")) {
+            fromDylib = (*(tzpl_LoadArgDefsFun)adPtr)();
+            argDefs = &fromDylib;
+        }
+    }
+    // Optional note parameter descriptions, the same way. Kept only for a
+    // voiced def, and only if every entry lies within its `notes` columns.
+    tzpl_NoteParamDefList npFromDylib{0, nullptr};
+    if (!noteParams && dlHandle) {
+        if (void* npPtr = dlsym(dlHandle, "loadNoteParamDefs")) {
+            npFromDylib = (*(tzpl_LoadNoteParamDefsFun)npPtr)();
+            noteParams = &npFromDylib;
+        }
+    }
+    if (info.voiced && noteParams && noteParams->num_params > 0) {
+        int cols = 0;
+        for (int i = 0; i < def.num_ins; ++i)
+            if (def.ins[i].name && strcmp(def.ins[i].name, "notes") == 0)
+                cols = (int)def.ins[i].type.shape.dims[3];
+        bool ok = noteParams->params != nullptr;
+        for (int i = 0; ok && i < noteParams->num_params; ++i) {
+            tzpl_NoteParamDef const& np = noteParams->params[i];
+            ok = np.name && np.firstColumn >= 0 && np.numColumns >= 1
+                 && np.firstColumn + np.numColumns <= cols;
+        }
+        if (ok) {
+            info.num_noteParams = noteParams->num_params;
+            info.noteParams = noteParams->params;
+        } else {
+            fprintf(stderr, "*** WARNING: def '%s' has malformed note parameter defs; "
+                    "they are ignored\n", def.name ? def.name : "?");
+        }
+    }
+
+    if (argDefs && argDefs->num_args > 0) {
+        bool ok = argDefs->args && argDefs->shapes && argDefs->alloc;
+        for (int i = 0; ok && i < argDefs->num_args; ++i)
+            ok = argDefs->args[i].name && argDefs->args[i].init >= 1;
+        if (ok) {
+            info.argDefs = *argDefs;
+        } else {
+            fprintf(stderr, "*** WARNING: def '%s' has malformed argument defs; it will "
+                    "take no arguments\n", def.name ? def.name : "?");
+        }
+    }
+
     addNodeDef(e, info, dlHandle);
     // Def registration changes the port/control metadata graph pollers join
     // by name (hot-reload), so force them to re-snapshot.
     e->graphGeneration_.fetch_add(1, std::memory_order_release);
+}
+
+// What a static plugin's entry points returned, kept for the process: the
+// lists are allocated by the plugin and every engine's NodeDefInfo points
+// into them.
+namespace {
+struct StaticPluginEntry {
+    tzpl_StaticPlugin const* plugin;
+    tzpl_SynthDef def;
+    tzpl_BufferDefList bufs{0, nullptr};
+    tzpl_TagList tags{0, nullptr};
+    tzpl_SampleBankDefList banks{0, nullptr};
+    tzpl_ArgDefList argDefs{0, nullptr, nullptr, nullptr};
+    tzpl_NoteParamDefList noteParams{0, nullptr};
+};
+std::mutex gStaticPluginMutex;
+std::vector<StaticPluginEntry> gStaticPlugins;
+}
+
+void setStaticPlugins(tzpl_StaticPlugin const* const* table, int count) {
+    std::lock_guard<std::mutex> lck(gStaticPluginMutex);
+    gStaticPlugins.clear();
+    for (int i = 0; i < count; ++i) {
+        tzpl_StaticPlugin const* p = table[i];
+        if (!p || !p->load) continue;
+        if (p->abiVersion > TZPL_PLUGIN_ABI_VERSION || p->abiVersion < TZPL_PLUGIN_ABI_MIN_VERSION) {
+            fprintf(stderr, "*** ERROR: static plugin %d has ABI version %lld; this engine "
+                    "supports %d to %d\n", i, (long long)p->abiVersion,
+                    TZPL_PLUGIN_ABI_MIN_VERSION, TZPL_PLUGIN_ABI_VERSION);
+            continue;
+        }
+        StaticPluginEntry entry{p, p->load()};
+        if (p->loadBufferDefs) entry.bufs = p->loadBufferDefs();
+        if (p->loadTags) entry.tags = p->loadTags();
+        if (p->loadSampleBankDefs) entry.banks = p->loadSampleBankDefs();
+        if (p->loadArgDefs) entry.argDefs = p->loadArgDefs();
+        if (p->loadNoteParamDefs) entry.noteParams = p->loadNoteParamDefs();
+        if (!validSynthDefArrays(entry.def, &entry.bufs, &entry.tags, &entry.banks)) {
+            fprintf(stderr, "*** ERROR: refusing malformed static plugin '%s'\n",
+                    entry.def.name ? entry.def.name : "?");
+            continue;
+        }
+        // The plugin's shared-input pointer: aim it at the engine's table
+        // (what dlsym("tzpl_sharedInput") does for a dylib).
+        if (p->sharedInput) *p->sharedInput = &gSharedInput;
+        gStaticPlugins.push_back(entry);
+    }
+}
+
+int registerStaticPlugins(Engine* e) {
+    std::lock_guard<std::mutex> lck(gStaticPluginMutex);
+    for (StaticPluginEntry const& s : gStaticPlugins)
+        addSynthDef(e, s.def, nullptr, &s.bufs, &s.tags, &s.banks, s.plugin->swapSampleBank,
+                    &s.argDefs, &s.noteParams);
+    return (int)gStaticPlugins.size();
 }
 
 void listNodeDefs(Engine* e, std::vector<std::string>& names) {
@@ -717,6 +840,18 @@ static void copyDefDesc(NodeDef const* def, DefDesc& out) {
     }
     out.voiced = info.voiced != 0;
     out.maxVoices = info.maxVoices;
+    out.noteParams.clear();
+    for (int i = 0; i < info.num_noteParams; ++i) {
+        tzpl_NoteParamDef const& np = info.noteParams[i];
+        out.noteParams.push_back({np.name, np.firstColumn, np.numColumns, np.spec, np.initOnly != 0});
+    }
+    out.args.clear();
+    for (int i = 0; i < info.argDefs.num_args; ++i)
+        out.args.push_back({info.argDefs.args[i].name, info.argDefs.args[i].init});
+    // A fixed-size voiced def takes its voice count (see newNode).
+    if (info.argDefs.num_args <= 0) {
+        if (int capacity = defVoiceCapacity(def)) out.args.push_back({"voices", capacity});
+    }
     for (int i = 0; i < info.num_buffers; ++i) {
         BufferInfo const& b = info.buffers[i];
         out.buffers.push_back({b.name ? b.name : "", b.type, b.bufID});
@@ -744,6 +879,41 @@ bool getDefDesc(Engine* e, const char* defName, DefDesc& out) {
     if (!def) return false;
     copyDefDesc(def, out);
     return true;
+}
+
+tzpl_SErr getDefDesc(Engine* e, const char* defName, std::span<i64 const> args, DefDesc& out) {
+    u64 hash = hash64(defName, kHashStart);
+    u32 bin = hash & kHashMask;
+
+    std::lock_guard<std::mutex> lck(e->nrt_lock_);
+    NodeDef* def = e->defs_[bin];
+    while (def) {
+        if (def->hash_ == hash && strcmp(def->info_.name, defName) == 0) break;
+        def = def->next_;
+    }
+    if (!def) return tzpl_errNodeDefNotFound;
+    NodeShape shape;
+    tzpl_SErr err = resolveNodeShape(def, args, shape);
+    if (err != tzpl_errNone) return err;
+    copyDefDesc(def, out);
+    for (size_t i = 0; i < out.ins.size(); ++i) out.ins[i].type.shape = shape.ins[i];
+    for (size_t i = 0; i < out.outs.size(); ++i) out.outs[i].type.shape = shape.outs[i];
+    return tzpl_errNone;
+}
+
+tzpl_SErr getNodeDefDesc(Engine* e, int silo, i64 nodeID, DefDesc& out) {
+    if (silo < 0 || silo >= (int)e->silos_.size()) return tzpl_errNodeNotFound;
+    std::string name;
+    std::vector<i64> args;
+    {
+        std::lock_guard<std::mutex> lck(e->shadowMtx_);
+        GraphShadow const& sh = e->silos_[silo].shadow_;
+        auto it = sh.nodes.find(nodeID);
+        if (it == sh.nodes.end()) return tzpl_errNodeNotFound;
+        name = it->second;
+        if (auto a = sh.nodeArgs.find(nodeID); a != sh.nodeArgs.end()) args = a->second;
+    }
+    return getDefDesc(e, name.c_str(), args, out);
 }
 
 void listDefDescs(Engine* e, std::vector<DefDesc>& out) {
@@ -785,8 +955,11 @@ bool getGraphDesc(Engine* e, int silo, GraphDesc& out) {
         // copied content (a commit bumps it under the same lock's edits).
         out.generation = e->graphGeneration_.load(std::memory_order_acquire);
         out.nodes.reserve(s.shadow_.nodes.size());
-        for (auto const& [nodeID, defName] : s.shadow_.nodes)
+        for (auto const& [nodeID, defName] : s.shadow_.nodes) {
             out.nodes.push_back({nodeID, defName});
+            if (auto it = s.shadow_.nodeArgs.find(nodeID); it != s.shadow_.nodeArgs.end())
+                out.nodes.back().args = it->second;
+        }
         out.conns.reserve(s.shadow_.conns.size());
         for (ShadowConn const& c : s.shadow_.conns)
             out.conns.push_back({c.srcNode, c.srcPort, c.dstNode, c.dstPort});
@@ -1007,6 +1180,7 @@ struct ShadowEdit {
     ShadowConn conn{};
     i64 nodeID = 0;
     std::string defName;
+    std::vector<i64> args;   // AddNode: the node's arguments (may be empty)
 };
 using ShadowEdits = std::vector<ShadowEdit>;
 
@@ -1018,9 +1192,12 @@ static void commitShadowEdits(GraphShadow& sh, ShadowEdits const& edits) {
         switch (ed.op) {
             case ShadowEdit::AddNode:
                 sh.nodes[ed.nodeID] = ed.defName;
+                if (ed.args.empty()) sh.nodeArgs.erase(ed.nodeID);
+                else sh.nodeArgs[ed.nodeID] = ed.args;
                 break;
             case ShadowEdit::RemoveNode:
                 sh.nodes.erase(ed.nodeID);
+                sh.nodeArgs.erase(ed.nodeID);
                 break;
             case ShadowEdit::AddConn:
                 // Mirror ConnectCmd::doRT: no-op if either node is gone by
@@ -1074,6 +1251,7 @@ static void commitShadowEdits(GraphShadow& sh, ShadowEdits const& edits) {
                 std::erase_if(sh.nodes, [](auto const& kv) {
                     return kv.first != 0 && kv.first != 1;
                 });
+                sh.nodeArgs.clear();
                 std::erase_if(sh.conns, [](ShadowConn const& c) {
                     return !((c.srcNode == 0 || c.srcNode == 1) &&
                              (c.dstNode == 0 || c.dstNode == 1));
@@ -1168,9 +1346,25 @@ void sendCmds(Engine* e, Silo* s, Command* cmd) noexcept {
 
 static tzpl_SErr applyNewNode(Engine* e, Silo* s, CommandList& out,
                               ShadowEdits& edits,
-                              char const* name, i64 nodeID) {
+                              char const* name, i64 nodeID,
+                              std::span<i64 const> args = {},
+                              std::span<InputValue const> values = {}) {
     NodeDef* def = getNodeDef(e, name); // getNodeDef has its own lock.
     if (!def) return tzpl_errNodeDefNotFound;
+
+    // Initial input values, by input name.
+    InputInits inits;
+    for (InputValue const& v : values) {
+        int k = def->inputIndex(v.port.c_str());
+        if (k < 0) return tzpl_errInputOutOfRange;
+        inits.push_back({k, v.values});
+    }
+
+    // Instantiation arguments (see newNode): the node's port shapes, and
+    // whether the def accepts them at all.
+    NodeShape shape;
+    tzpl_SErr shapeErr = resolveNodeShape(def, args, shape);
+    if (shapeErr != tzpl_errNone) return shapeErr;
 
     std::lock_guard<std::mutex> lck(e->nrt_lock_);
 
@@ -1179,14 +1373,14 @@ static tzpl_SErr applyNewNode(Engine* e, Silo* s, CommandList& out,
 
     Node* node = nullptr;
     try {
-        node = new Node(e, s, def, nodeID);
+        node = new Node(e, s, def, nodeID, &shape, inits.empty() ? nullptr : &inits);
     } catch (tzpl_SErr& err) {
         printf("newNode failed %d\n", err);
         return err;
     }
 
     out.add(new AddNodeCmd{node});
-    edits.push_back({ShadowEdit::AddNode, {}, nodeID, def->info_.name});
+    edits.push_back({ShadowEdit::AddNode, {}, nodeID, def->info_.name, shape.args});
     return tzpl_errNone;
 }
 
@@ -1202,6 +1396,8 @@ static tzpl_SErr applyConnect(Engine* e, Silo* s, CommandList& out,
     InPort* dstPort;
     err = s->nrt_getInPort(dst, dstPort);
     if (err != tzpl_errNone) return err;
+    // An init-only input takes its value when its node is made, only.
+    if (dstPort->type_.rate == tzpl_initRate) return tzpl_errInitOnlyInput;
 
     // Element types must match; shapes broadcast, or fold through a hidden
     // adapter (see tzpl_chanadapt.hpp).
@@ -1434,6 +1630,8 @@ static tzpl_SErr applySetInput(Engine* e, Silo* s, CommandList& out,
     InPort* port;
     tzpl_SErr err = s->nrt_getInPort(dst, port);
     if (err != tzpl_errNone) return err;
+    // An init-only input takes its value when its node is made, only.
+    if (port->type_.rate == tzpl_initRate) return tzpl_errInitOnlyInput;
     if (values.empty()) return tzpl_errNone;
 
     std::vector<int> chans;
@@ -1591,6 +1789,30 @@ struct NodeCheckedCmdOp : BundleOp
     }
 };
 
+// noteSetParams: node-existence check, and no parameter index (column
+// index + 1) may be an init-only note parameter of the node's def: it takes
+// its value at note-on only.
+struct NoteParamsCheckedCmdOp : BundleOp
+{
+    i64 nodeID_;
+    std::vector<int> indices_;
+    Command* cmd_;
+
+    NoteParamsCheckedCmdOp(i64 nodeID, std::vector<int> indices, Command* cmd)
+        : nodeID_(nodeID), indices_(std::move(indices)), cmd_(cmd) {}
+    ~NoteParamsCheckedCmdOp() override { delete cmd_; } // owned until applied
+
+    tzpl_SErr apply(Engine*, Silo* s, CommandList& out, ShadowEdits&) override {
+        Node* node = s->nrt_getNode(nodeID_);
+        if (!node) return tzpl_errNodeNotFound;
+        for (int i : indices_)
+            if (node->def->info_.noteColumnInitOnly(i + 1)) return tzpl_errInitOnlyInput;
+        out.add(cmd_);
+        cmd_ = nullptr;
+        return tzpl_errNone;
+    }
+};
+
 // freeNode: node-existence check + shadow edits (purge the node and every
 // wire touching it, mirroring Silo::removeNode -> disconnectNode).
 struct FreeNodeOp : BundleOp
@@ -1649,11 +1871,16 @@ struct NewNodeOp : BundleOp
 {
     std::string defName_;
     i64 nodeID_;
+    std::vector<i64> args_;
+    std::vector<InputValue> values_;
 
-    NewNodeOp(char const* defName, i64 nodeID) : defName_(defName), nodeID_(nodeID) {}
+    NewNodeOp(char const* defName, i64 nodeID, std::span<i64 const> args = {},
+              std::span<InputValue const> values = {})
+        : defName_(defName), nodeID_(nodeID), args_(args.begin(), args.end()),
+          values_(values.begin(), values.end()) {}
 
     tzpl_SErr apply(Engine* e, Silo* s, CommandList& out, ShadowEdits& edits) override {
-        return applyNewNode(e, s, out, edits, defName_.c_str(), nodeID_);
+        return applyNewNode(e, s, out, edits, defName_.c_str(), nodeID_, args_, values_);
     }
 };
 
@@ -1960,6 +2187,19 @@ bool clockQuery(Engine* e, int clock, f64 targetBeat,
 tzpl_SErr newNode(const char* name, i64 nodeID) {
     if (!tBundle.engine) return tzpl_errNoActiveBundle;
     tBundle.add(new NewNodeOp(name, nodeID));
+    return tzpl_errNone;
+}
+
+tzpl_SErr newNode(const char* name, i64 nodeID, std::span<i64 const> args) {
+    if (!tBundle.engine) return tzpl_errNoActiveBundle;
+    tBundle.add(new NewNodeOp(name, nodeID, args));
+    return tzpl_errNone;
+}
+
+tzpl_SErr newNode(const char* name, i64 nodeID, std::span<i64 const> args,
+                  std::span<InputValue const> values) {
+    if (!tBundle.engine) return tzpl_errNoActiveBundle;
+    tBundle.add(new NewNodeOp(name, nodeID, args, values));
     return tzpl_errNone;
 }
 
@@ -2405,7 +2645,9 @@ tzpl_SErr noteSetParams(i64 nodeID, int noteID, int n, tzpl_ParamPair const* par
                         f64 rampTime) {
     if (!tBundle.engine) return tzpl_errNoActiveBundle;
     std::vector<tzpl_ParamPair> v(params, params + std::max(0, n));
-    tBundle.add(new NodeCheckedCmdOp(nodeID,
+    std::vector<int> indices;
+    for (tzpl_ParamPair const& p : v) indices.push_back(p.index);
+    tBundle.add(new NoteParamsCheckedCmdOp(nodeID, std::move(indices),
         new NoteSetParamsCmd(nodeID, noteID, std::move(v), rampSamples(rampTime))));
     return tzpl_errNone;
 }
@@ -2414,8 +2656,12 @@ tzpl_SErr noteSetParamRange(i64 nodeID, int noteID, int first, int length,
                             f32 const* values, f64 rampTime) {
     if (!tBundle.engine) return tzpl_errNoActiveBundle;
     std::vector<tzpl_ParamPair> v;
-    for (int i = 0; i < length; ++i) v.push_back({first + i, values[i]});
-    tBundle.add(new NodeCheckedCmdOp(nodeID,
+    std::vector<int> indices;
+    for (int i = 0; i < length; ++i) {
+        v.push_back({first + i, values[i]});
+        indices.push_back(first + i);
+    }
+    tBundle.add(new NoteParamsCheckedCmdOp(nodeID, std::move(indices),
         new NoteSetParamsCmd(nodeID, noteID, std::move(v), rampSamples(rampTime))));
     return tzpl_errNone;
 }
@@ -2438,6 +2684,9 @@ tzpl_SErr rtNoteSetParams(Silo* s, i64 nodeID, int noteID, int first, int length
     if (!node) return tzpl_errNodeNotFound;
     i64 ramp = rampTime > 0.
         ? std::max((i64)1, (i64)(rampTime * s->engine_->streamParams_.sampleRate)) : 0;
+    // an init-only note parameter is fixed for the note: change nothing
+    for (int i = 0; i < length; ++i)
+        if (node->def->info_.noteColumnInitOnly(first + i + 1)) return tzpl_errInitOnlyInput;
     for (int i = 0; i < length; ++i) {
         tzpl_SErr err = s->rt_noteSetParam(node, noteID, first + i, values[i], ramp);
         if (err != tzpl_errNone) return err;

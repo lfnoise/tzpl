@@ -38,6 +38,10 @@ const kInputImpulse = 2;         -- one sample, then back
 
 enum EngineCmd {
 	newNode(String, Int),                              -- defName, nodeID
+	newNodeArgs(String, Int, [Int]),                   -- defName, nodeID, args
+	-- defName, nodeID, args, then initial input values: names, how many
+	-- values each has, and the values end to end (flat, as for input)
+	newNodeValues(String, Int, [Int], [String], [Int], [Float]),
 	freeNode Int,                                      -- nodeID
 	freeAllNodes,
 	channelOffset Int,                                 -- offset
@@ -90,6 +94,42 @@ fn copy(b Bundle) Bundle { Bundle { cmds: b.cmds copy } }
 
 fn newNode(b Bundle, defName String, nodeID Int) Bundle {
 	b add(EngineCmd.newNode(defName, nodeID))
+}
+
+-- With instantiation arguments (a voice count, a channel count: see
+-- defArgs), by position or by name.
+fn newNode(b Bundle, defName String, nodeID Int, args [Int]) Bundle {
+	b add(EngineCmd.newNodeArgs(defName, nodeID, args))
+}
+
+-- With initial input values (a [Float] is cyclic over the input's
+-- channels): the only way to give an init-only input (initControl) a
+-- value. args may be empty ([Int]()) for every default.
+fn newNode(b Bundle, defName String, nodeID Int, args [Int], values [String: [Float]]) Bundle {
+	var names [String] = [];
+	var counts [Int] = [];
+	var flat [Float] = [];
+	for (k : values keys) {
+		let v = values[k] unwrap;
+		names push!(k);
+		counts push!(v length);
+		flat append!(v);
+	}
+	b add(EngineCmd.newNodeValues(defName, nodeID, args, names, counts, flat))
+}
+
+fn newNode(b Bundle, defName String, nodeID Int, args [Int], values [String: Float]) Bundle {
+	var m [String: [Float]] = [:];
+	for (k : values keys) { m[k] = [values[k] unwrap]; }
+	b newNode(defName, nodeID, args, m)
+}
+
+fn newNode(b Bundle, defName String, nodeID Int, named [String: Int]) Bundle {
+	match (positionalArgs(defName, named)) {
+		some(args): b add(EngineCmd.newNodeArgs(defName, nodeID, args));
+		-- No def accepts a 0: the bundle fails when issued.
+		none: b add(EngineCmd.newNodeArgs(defName, nodeID, [0]));
+	}
 }
 
 fn freeNode(b Bundle, nodeID Int) Bundle {
@@ -230,6 +270,8 @@ fn noteSetParams(b Bundle, node Int, noteID Int, firstParam Int, params [Float],
 fn _issue(c EngineCmd) Int {
 	match (c) {
 		newNode(def, id)                  : newNode(def, id);
+		newNodeArgs(def, id, args)        : newNode(def, id, args);
+		newNodeValues(def, id, args, nms, cts, vs) : newNodeValues(def, id, args, nms, cts, vs);
 		freeNode(id)                      : freeNode(id);
 		freeAllNodes                      : freeAllNodes();
 		channelOffset(off)                : channelOffset(off);
@@ -308,9 +350,25 @@ fn _fmtFloats(a [Float]) String {
 	"[" $ (a @ toString) _joined(", ") $ "]"
 }
 
+-- ["name": [v, ...], ...] from the flat form newNodeValues carries.
+fn _fmtValues(names [String], counts [Int], flat [Float]) String {
+	var parts [String] = [];
+	var at = 0;
+	var i = 0;
+	while (i < names length) {
+		parts push!("\"" $ names[i] $ "\": " $ _fmtFloats(flat drop(at) take(counts[i])));
+		at = at + counts[i];
+		i = i + 1;
+	}
+	"[" $ parts _joined(", ") $ "]"
+}
+
 fn toString(c EngineCmd) String {
 	match (c) {
 		newNode(def, id)                  : "newNode(\"%^\", %^)" fmt(def, id);
+		newNodeArgs(def, id, args)        : "newNode(\"%^\", %^, %^)" fmt(def, id, args toString);
+		newNodeValues(def, id, args, nms, cts, vs) :
+			"newNode(\"%^\", %^, %^, %^)" fmt(def, id, args toString, _fmtValues(nms, cts, vs));
 		freeNode(id)                      : "freeNode(%^)" fmt(id);
 		freeAllNodes                      : "freeAllNodes()";
 		channelOffset(off)                : "channelOffset(%^)" fmt(off);

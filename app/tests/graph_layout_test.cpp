@@ -77,7 +77,7 @@ static GraphViewModel build(engine::GraphDesc const& g, DefTable const& t,
                             int silo = 0) {
     GraphViewModel vm;
     buildViewModel(g, silo,
-        [&](std::string const& n, engine::DefDesc& d) { return t.lookup(n, d); },
+        [&](engine::LiveNodeDesc const& n, engine::DefDesc& d) { return t.lookup(n.defName, d); },
         vm);
     // Give every node a nominal size (the view normally measures these).
     for (auto& n : vm.nodes) { n.w = 100; n.h = 40; }
@@ -113,6 +113,31 @@ static void test_view_model() {
           "defMissing pins synthesized up to referenced index");
     // conns: 10->0 ok, 11->0 ok, 99->0 dropped (dangling), 11.3->0 ok (synth pin)
     check(vm.edges.size() == 3, "dangling-endpoint conn dropped");
+}
+
+// A node made with instantiation arguments: the lookup gets them, and the
+// title shows them.
+static void test_view_model_args() {
+    std::print("Test: view model, node arguments\n");
+    DefTable t;
+    t.def("gainN", 1, 1);
+    engine::GraphDesc g;
+    g.nodes.push_back({5, "gainN", {4}});
+    g.nodes.push_back({6, "gainN", {}});
+    GraphViewModel vm;
+    int sized = 0;
+    buildViewModel(g, 0,
+        [&](engine::LiveNodeDesc const& n, engine::DefDesc& d) {
+            if (!t.lookup(n.defName, d)) return false;
+            // (the engine's getDefDesc(name, args) gives the sized shapes)
+            if (!n.args.empty()) { ++sized; d.outs[0].type.shape = tzpl::shapeRow((int)n.args[0]); }
+            return true;
+        },
+        vm);
+    check(sized == 1, "the lookup receives a node's arguments");
+    check(node(vm, 5) && node(vm, 5)->title() == "gainN(4)" && node(vm, 5)->outs[0].chans == 4,
+          "a sized node shows its arguments and its own width");
+    check(node(vm, 6) && node(vm, 6)->title() == "gainN", "a plain node shows the def name");
 }
 
 static void test_chain_layout() {
@@ -639,6 +664,7 @@ int main() {
     test_store_overrides();
     test_edit_helpers();
     test_edit_submitters_live();
+    test_view_model_args();
     test_node_controls_materialize();
     test_graph_meters();
     test_buffer_helpers();

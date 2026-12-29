@@ -154,10 +154,25 @@ static void handleIsAudioRunning(const char*, const char*, int, const char* repl
     }
 }
 
+// True if the whole token parses as a number (integer or float). Input
+// names never do, so a name ends the run of values before it.
+static bool isNumberToken(std::string const& s) {
+    if (s.empty()) return false;
+    char* end = nullptr;
+    std::strtod(s.c_str(), &end);
+    return end == s.c_str() + s.size();
+}
+
 // ---------------------------------------------------------------------------
 // Graph command handlers
 // ---------------------------------------------------------------------------
 
+// engine.newNode "defName nodeID [arg...] [name value... ...]"
+// After the node ID: integers are instantiation arguments, by position (a
+// voice count, a channel count), up to the first name. Each name after that
+// is an input, and the numbers that follow it are its initial values
+// (cyclic over its channels), the only way to give an init-only input a
+// value: 'comb 100 2 maxDelayTime 2.0'
 static void handleNewNode(const char*, const char* data, int len, const char*,
                            NatsDispatcher& d) {
     auto args = splitArgs(data, len);
@@ -165,8 +180,21 @@ static void handleNewNode(const char*, const char* data, int len, const char*,
     const char* defName = argStr(args, 0);
     auto nodeID = static_cast<engine::i64>(argInt(args, 1));
 
+    size_t i = 2;
+    std::vector<engine::i64> instArgs;
+    for (; i < args.size() && isNumberToken(args[i]); ++i) {
+        instArgs.push_back(std::atoll(args[i].c_str()));
+    }
+    std::vector<engine::InputValue> values;
+    for (; i < args.size(); ++i) {
+        if (!isNumberToken(args[i])) values.push_back({args[i], {}});
+        else values.back().values.push_back(std::strtod(args[i].c_str(), nullptr));
+    }
+
     engine::begin(d.engine());
-    engine::newNode(defName, nodeID);
+    if (!values.empty()) engine::newNode(defName, nodeID, instArgs, values);
+    else if (!instArgs.empty()) engine::newNode(defName, nodeID, instArgs);
+    else engine::newNode(defName, nodeID);
     engine::go(0);
 }
 

@@ -18,6 +18,11 @@
 --             a sample at a time; a node here is one pair
 --   cycleblk  the same with feedbackMode block
 --   chain     the same pair without the loop (the shaper reads a constant)
+--   ctlpair   a node pair: a control times 1.5 (a library-style node) feeding
+--             the frequency control of a resonant lowpass on noise; a node is
+--             one pair. With TZPL_FORMS=noconstout the first node does not
+--             report its output constant, so the filter computes its
+--             coefficients every sample
 --
 -- Notes are scheduled up front on clock slot 0 (60 BPM: a beat is a second).
 
@@ -63,6 +68,16 @@ if (which == "pluck") { ksPluck(12) defSynth("b") await; }
 fn shaper() S = (inlet(FLOAT32, 1, "in") * 0.97 + sinosc(3.0) * 0.2) tanh outlet;
 fn smooth() S = (inlet(FLOAT32, 1, "in") onepole(0.9) * 0.01) outlet;
 let pairs = which == "cycle" || which == "cycleblk" || which == "chain";
+fn ctlScale() S = control("f", ControlSpec { lo: 50.0, hi: 10000.0, init: 800.0, warp: ControlWarp.exponential }) * 1.5 |> outlet;
+fn ctlFilter() S {
+	let freq = control("freq", ControlSpec { lo: 50.0, hi: 20000.0, init: 1000.0, warp: ControlWarp.exponential });
+	let rq = control("rq", ControlSpec { lo: 0.05, hi: 1.0, init: 0.2, warp: ControlWarp.linear });
+	(white(1) rlpf(freq, rq) * 0.001) outlet
+}
+if (which == "ctlpair") {
+	ctlScale defSynth("cpA") await;
+	ctlFilter defSynth("cpB") await;
+}
 if (pairs) {
 	shaper defSynth("mfA") await;
 	smooth defSynth("mfB") await;
@@ -79,7 +94,11 @@ let ratios = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 1.125, 1.875];
 var k = 0;
 while (k < count) {
 	let node = 100 + k;
-	if (pairs) {
+	if (which == "ctlpair") {
+		let a = 1000 + 2 * k;
+		begin(); newNode("cpA", a); newNode("cpB", a + 1); sched(0);
+		begin(); connect(a, 0, a + 1, 0); connect(a + 1, 0, 0, 0); sched(0);
+	} else if (pairs) {
 		let a = 1000 + 2 * k;
 		begin(); newNode("mfA", a); newNode("mfB", a + 1); sched(0);
 		begin(); connect(a, 0, a + 1, 0); connect(a + 1, 0, 0, 0); sched(0);

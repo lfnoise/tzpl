@@ -127,11 +127,20 @@ typedef enum tzpl_SErr {
 
     /* A region (offset/extent box) does not fit the port's shape. */
     tzpl_errRegionOutOfRange,
+
+    /* A bundle sets or connects an init-only input (one whose type.rate is
+       tzpl_initRate): it takes a value only when its node is made. Also a
+       noteSetParams that changes an init-only note parameter (see
+       tzpl_NoteParamDef): it takes a value only at note-on. */
+    tzpl_errInitOnlyInput,
 } tzpl_SErr;
 
-/* Signal rate. Informational on ports: every input is audio rate at the ABI
- * (any input can be patched). const/init/reset remain internal rates of the
- * synth compiler. */
+/* Signal rate. On an output, informational. On an input, tzpl_initRate means
+ * init-only: the plugin reads it once, in init, so its value is the one the
+ * node was made with (newNode's initial values, else spec.init), and the
+ * engine refuses to set or connect it afterwards. Any other rate on an input
+ * is informational: it can be set or patched. const/reset remain internal
+ * rates of the synth compiler. */
 typedef enum tzpl_Rate {
     tzpl_constRate = 0,  /* literal */
     tzpl_initRate,       /* computed once at init */
@@ -492,6 +501,97 @@ enum {
 typedef struct tzpl_SharedInput {
     volatile float vals[TZPL_SHARED_INPUT_SLOTS];
 } tzpl_SharedInput;
+
+/* ---------------------------------------------------------------------------
+ * Instantiation arguments (optional): a def whose port shapes and state are
+ * sized by integers given when a node is made (newNode(def, id, args)): a
+ * voice count, a channel count. Delivered via the OPTIONAL plugin symbol
+ * "loadArgDefs" (the additive pattern of "loadBufferDefs"); a def without it
+ * takes no arguments.
+ *
+ * load() and tzpl_SynthFuns.alloc describe the def AT ITS DEFAULT ARGUMENTS,
+ * which is all a host that does not know this symbol sees. Only port SHAPES
+ * may depend on the arguments: the number of ports, their names, element
+ * types and specs are fixed per def. */
+
+/* One argument: a dimension (>= 1). There is no range: what is acceptable is
+ * whatever `shapes` accepts. */
+typedef struct tzpl_ArgDef {
+    const char* name;      /* "voices", "chans", ... */
+    int64_t init;          /* the value when not given */
+} tzpl_ArgDef;
+
+typedef struct tzpl_ArgDefList {
+    int num_args;
+    const tzpl_ArgDef* args;
+
+    /* The port shapes of an instance made with `args` (num_args of them,
+     * defaulted by the host, each >= 1). `ins` and `outs` arrive holding the
+     * def's static shapes, one per port in port order; overwrite those that
+     * depend on the arguments. Also the validator: return an error for
+     * arguments the def does not accept (a limit, a power of two, a relation
+     * between arguments, a value no body was compiled for). Pure: no
+     * allocation, callable any number of times, from any non-RT thread. */
+    tzpl_SErr (*shapes)(const int64_t* args, tzpl_Shape* ins, tzpl_Shape* outs);
+
+    /* Make an instance for `args` (which `shapes` accepted), in place of
+     * tzpl_SynthFuns.alloc. The plugin sets the instance's `funs` itself, so
+     * it may choose among compiled bodies. NULL on failure. */
+    struct tzpl_SynthData* (*alloc)(int32_t maxBlock, const int64_t* args);
+} tzpl_ArgDefList;
+
+/* Optional plugin symbol "loadArgDefs" */
+typedef tzpl_ArgDefList (*tzpl_LoadArgDefsFun)(void);
+
+/* ---------------------------------------------------------------------------
+ * Note parameters (optional): what each column of a voiced def's "notes"
+ * input is. Delivered via the OPTIONAL plugin symbol "loadNoteParamDefs"
+ * (the additive pattern of "loadBufferDefs"); a voiced def without it still
+ * plays notes by column, but hosts cannot name its parameters, and nothing
+ * is init-only.
+ *
+ * One entry per parameter, the gate first (column 0), then the others in
+ * column order. A parameter of several channels covers numColumns adjacent
+ * columns. An init-only parameter (synthdef's initNoteParam) is read once,
+ * when a voice starts a note (resetVoice), and holds for the note: the
+ * engine refuses a bundle that changes it on a sounding note
+ * (noteSetParams, tzpl_errInitOnlyInput). noteOn gives it its value. */
+typedef struct tzpl_NoteParamDef {
+    const char* name;
+    int32_t firstColumn;   /* in the "notes" input; the gate is column 0 */
+    int32_t numColumns;
+    tzpl_ControlSpec spec;
+    int32_t initOnly;      /* 1: fixed for each note */
+} tzpl_NoteParamDef;
+
+typedef struct tzpl_NoteParamDefList {
+    int num_params;
+    const tzpl_NoteParamDef* params;
+} tzpl_NoteParamDefList;
+
+/* Optional plugin symbol "loadNoteParamDefs" */
+typedef tzpl_NoteParamDefList (*tzpl_LoadNoteParamDefsFun)(void);
+
+/* ---------------------------------------------------------------------------
+ * Static plugins: a def linked into the host instead of loaded from a dylib,
+ * for platforms with no C++ compiler or no dlopen. A dylib exports its entry
+ * points under fixed symbol names; a static plugin exports ONE symbol, a
+ * tzpl_StaticPlugin named tzplp_<defName>, holding the same entry points.
+ * synthc emits it in static mode (compileToCpp, staticPlugin = true). The
+ * host collects the plugins it links in a table of pointers and registers
+ * them with the engine (registerStaticPlugins). Optional entries are null. */
+typedef struct tzpl_StaticPlugin {
+    int64_t abiVersion;                           /* TZPL_PLUGIN_ABI_VERSION it was built with */
+    tzpl_LoadSynthDefFun load;
+    tzpl_LoadBufferDefsFun loadBufferDefs;         /* optional */
+    tzpl_LoadSampleBankDefsFun loadSampleBankDefs; /* optional */
+    tzpl_LoadTagsFun loadTags;                     /* optional */
+    tzpl_SwapSampleBankFun swapSampleBank;         /* optional */
+    const tzpl_SharedInput** sharedInput;          /* optional: the plugin's pointer, for
+                                                     the host to aim at its table */
+    tzpl_LoadArgDefsFun loadArgDefs;               /* optional */
+    tzpl_LoadNoteParamDefsFun loadNoteParamDefs;   /* optional */
+} tzpl_StaticPlugin;
 
 #ifdef __cplusplus
 }

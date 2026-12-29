@@ -344,6 +344,56 @@ builds name their libraries `<name>_synth_rN.dylib`, a new revision for each bui
 bridge loads them by path. `getPluginFileDesc` reads a library's def without registering it
 (the app's plugin browser).
 
+### Static Plugins
+
+Where plugins cannot be compiled or `dlopen`ed at run time (iOS, the web), defs are linked into
+the host. A dylib exports its entry points under fixed names, which is why it holds one def; a
+static plugin exports one symbol instead, a `tzpl_StaticPlugin` named `tzplp_<def>` (plugin ABI
+header) that points at the same entry points. synthc emits this form in static mode.
+
+The host hands the engine a table of them once (`setStaticPlugins(table, count)`), and
+`registerStaticPlugins(e)` registers them on an engine. They pass the same ABI-version and array
+checks as a dylib, and a plugin's shared-input pointer is aimed at the engine's table. The app
+generates its table from `-DTZPL_STATIC_PLUGINS_DIR=<dir>` (`app/CMakeLists.txt`); the sources in
+that directory come from running any def-defining script with `TZPL_STATIC_PLUGIN_OUT=<dir>`.
+`integration-tests/static_plugins_e2e.sh` exercises the whole path.
+
+### Instantiation Arguments
+
+A def may take integer arguments when a node is made: `newNode(def, id, args)`. Each is a
+dimension (a voice count, a channel count) that sizes the node's ports and the plugin's state.
+
+A plugin that takes them exports the optional symbol `loadArgDefs` (a `tzpl_ArgDefList` in the
+plugin ABI; `tzpl_StaticPlugin` has the same entry). It gives each argument's name and default
+and two functions:
+
+- `shapes(args, ins, outs)`: the port shapes for those arguments. It is also the validator, so
+  there are no ranges in the ABI: it returns an error for arguments the def does not accept.
+- `alloc(maxBlock, args)`: makes the instance, in place of `tzpl_SynthFuns.alloc`. The plugin
+  sets the instance's function table itself, so it may pick among compiled bodies.
+
+`load()` and `funs.alloc` describe the def at its default arguments, which is all an engine
+without this symbol sees. Only port shapes may depend on the arguments.
+
+In `applyNewNode`, `resolveNodeShape` fills in defaults, calls `shapes` and checks the result
+as a loaded def's ports are checked. `Node::setupSynth` then builds the ports from those shapes
+(the one place shapes are read from a def), allocates through the plugin's `alloc`, and takes
+the node's function table from the instance. Everything after that (connect, broadcasting, the
+sort, `replaceNode`, the voicer) reads the node's own ports, so it needs no change. The node
+keeps its arguments (`Node::args_`), the topology shadow records them (`LiveNodeDesc::args`),
+and `getDefDesc(e, name, args, out)` gives the ports for any arguments.
+
+A graph def may take arguments too, and give its inner nodes theirs: each inner argument is a
+constant, one of the graph def's own, or an expression of them in postfix order, such as
+twice an argument (`GraphDefDesc::args`, `nodeArgs`, `ArgOp`). An expression that does not
+come to a whole number of at least 1 for a node's arguments refuses the node. `graphShapes` works
+out the inner and outer shapes; links are checked at the defaults at definition and again for
+each node made. The run order does not depend on the arguments.
+
+synthc builds such a def as a set of variants (`defSynthArgs`): the graph function is run once
+per argument tuple and each result compiled as an ordinary def, all into one plugin whose
+`shapes` and `alloc` look the tuple up. See `devplans/DYNAMIC_SHAPE_ABI.md`.
+
 ### Signal Types and Type Checking
 
 Connections require type compatibility:
@@ -544,6 +594,61 @@ re-routing a source, **connect the new link before breaking the old one**, or an
 in that source's path will retire out from under the rewire.
 
 
+## 6b. Graph Defs and Subgraph Nodes (`tzpl_subgraph.hpp/cpp`)
+
+A **graph def** is a graph of nodes defined ahead of time (`defineGraph(e, GraphDefDesc)`) and
+instantiated, all at once, as **one** node by `newNode(name, id)`. It exists so a patch can be
+built from a library of precompiled plugins -- unit generators included -- where no C++ compiler
+is available. See `devplans/SUBGRAPH_PLAN.md`.
+
+A `GraphDefDesc` lists the inner nodes (def names), the links between them, fixed values for
+inner inputs, the **inlets** (each feeding one or more inner inputs) and the **outlets** (each
+an inner output). One level only: an inner node cannot itself be a graph def.
+
+**Definition (NRT).** `defineGraph` resolves and retains the inner defs (a later redefinition of
+one does not change the graph def), type-checks every link (same element type; the source's
+shape must broadcast to the input's; one source per input), and sorts the inner nodes: the same
+depth-first walk and strongly connected components as `Silo::sortNodes`, starting from the
+outlets. Run order, cycle groups and the links that close a cycle are stored in the `GraphDef`.
+Inner nodes that reach no outlet are dropped. An inlet's type is that of the input it feeds
+that every other one broadcasts from (the narrowest), so one control can feed a mono input and
+a stereo one; inputs where no such one exists are refused. The result is registered as an ordinary `NodeDef`
+(`NodeDef::graph_`) whose ports are the inlets and outlets, so `getDefDesc`, the plugin browser
+and the topology shadow see one def and one node.
+
+**Instantiation (NRT).** `Node`'s constructor calls `buildSubgraph`, a linear pass: build each
+inner node (hidden, `nodeID == -1`, in no silo table and not in the silo's sorted list), set
+the inner links' channel pointers once, apply the fixed values, and wire the two edges:
+
+- **Inlet -> inner input.** The inner `InPort` has `outerIn_` set. When it renders it copies the
+  inlet's channel *pointers* and const/version flags (through `srcMap_`, so a narrow inlet can
+  broadcast). The inner synth therefore reads whatever the inlet reads -- an outer source's
+  buffers, a mixer's or crossfader's, or the inlet's own value stages -- with no sample copy.
+- **Inner output -> outlet.** The outer `OutPort`'s arrays *are* the inner output's
+  (`OutPort::borrowed_`), so an outer destination's channel pointers land on the inner synth's
+  output buffers.
+
+**Running (RT).** The subgraph node's `process(off, n)` calls `Silo::runList` on its inner list
+-- the same loop the silo runs its own sorted list with, cycle groups through `runCycle`. Since
+the outer node is an ordinary node, start/free/reset splits, mid-block graph edits, fan-in,
+crossfades, `replaceNode`, taps on its outlets and outer feedback cycles all work on it
+unchanged. An outer cycle through a subgraph node runs the whole subgraph a sample at a time in
+`sample` feedback mode.
+
+**Voices.** An inlet named `notes` that feeds the `notes` input of a voiced inner def makes the
+graph def voiced: the engine voicer lives on the subgraph node and `resetVoice` is forwarded.
+
+**Buffers and banks.** `GraphDefDesc::buffers` / `banks` give the graph def stores of its own,
+numbered 0, 1, ... like a plugin's, each bound to inner stores (a node and that node's buffer
+or bank ID). The synthesized def lists them (`num_buffers` / `num_banks`, so the plugin browser
+and `getDefDesc` see them) and its `swapBuffer` / `swapSampleBank` put what they are given into
+every bound inner store, handing back the one the first held: several inner nodes share one
+buffer, and it is freed once (the node's null swaps in `~Node` empty every bound store before
+`Subgraph_free` deletes the inner nodes). An inner store bound to none is unreachable.
+
+Not supported (yet): addressing or rewiring inner nodes, fan-in inside a graph def (use an
+explicit sum node), links that need a fold adapter.
+
 ## 7. Polyphonic Voice Management (`tzpl_note_voicer.hpp`)
 
 Voices are allocated by the engine, not the plugin. A voiced def has an input named
@@ -556,7 +661,9 @@ as input-stage steps at the command's sample:
   parameters to the note's values. Parameters the note does not give take the def's
   `noteDefaults`.
 - **`noteOff`**: Step the voice's gate to 0.
-- **`noteSetParams`**: Step or ramp parameter columns of the note's row.
+- **`noteSetParams`**: Step or ramp parameter columns of the note's row. A bundle that
+  changes an init-only note parameter (below) is refused with `tzpl_errInitOnlyInput`;
+  `rtNoteSetParams` returns it and changes nothing.
 - **Voice stealing**: Take the voice released longest ago, else steal the one started
   longest ago, scanning from a rotating start so voices freed at the same time are handed
   out in turn (policy shared with `shared/tzpl_voicer.hpp`).
@@ -564,6 +671,23 @@ as input-stage steps at the command's sample:
 Silo tasks reach the same operations without a bundle (`rtNoteOn`, `rtNoteOff`,
 `rtNoteSetParams`), at the task's wake time.
 
+**Note parameter descriptions.** A voiced plugin may export the optional symbol
+`loadNoteParamDefs` (a `tzpl_NoteParamDefList`; a static plugin's entry of the same name):
+one `tzpl_NoteParamDef` per parameter, the gate first, each with its columns, its spec, and
+whether it is init-only (synthdef's `initNoteParam`: read at `resetVoice` and fixed for the
+note). `addSynthDef` keeps the list only for a voiced def whose entries fit its `notes`
+columns; a voiced graph def takes its voiced inner def's. `DefDesc::noteParams` reports it
+(the bridge's `defNoteParams`), and `NodeDefInfo::noteColumnInitOnly` is what the
+`noteSetParams` check asks. A def without the symbol plays notes by column as before, with
+nothing init-only.
+
+**Per-node voice limit.** `newNode(def, id, args)` with `args[0] = voices` gives a node that
+uses only that many of the def's voices (1 .. its maximum). The allocator is built with the
+smaller count, so the upper rows of `notes` are never written and the plugin skips those
+voices as idle. A plugin is compiled for a maximum; this picks a count per node without
+another plugin. This is what a voiced def *without* `loadArgDefs` does with its one argument,
+`voices`; a def with it sizes its voices itself (Instantiation Arguments, §4), and
+`newNode(def, id, [4])` means four voices either way.
 
 ## 8. Threading Model
 
@@ -641,9 +765,11 @@ The bridge also registers native `_wireN` / `_gainN` defs (and shaped forms such
 ### Plugins and Introspection
 - `loadDefs(e, dirPath)` / `loadDef(e, dirPath, defName)` / `loadOneDef(e, path)`
 - `addSynthDef(e, def, dlHandle, ...)` — register a def directly (built-in and synthc defs).
-- `copyNodeDefs(from, to)` — give a new engine (an NRT render) the same defs.
+- `defineGraph(e, GraphDefDesc, errMsg)` — register a graph def; its nodes are subgraph nodes (§6b).
+- `copyNodeDefs(from, to)` — give a new engine (an NRT render) the same defs (graph defs are re-defined there).
 - `listNodeDefs` / `getDefDesc` / `listDefDescs` — `DefDesc` lists inputs (with shape and
-  spec), outputs, buffers, sample banks, `voiced` and `maxVoices`.
+  spec), outputs, buffers, sample banks, `voiced`, `maxVoices` and the instantiation arguments.
+  `getDefDesc(e, name, args, out)` gives the ports of a node made with `args`.
 - `listPluginFiles` / `getPluginFileDesc` — find and describe plugin files without loading them.
 - `graphGeneration(e)` / `getGraphDesc(e, silo, out)` — the topology shadow (graph view).
 

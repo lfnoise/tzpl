@@ -49,6 +49,16 @@ struct PortVM {
 struct NodeVM {
     long long nodeID = 0;
     std::string defName;
+    // The arguments the node was made with (empty: none); its pins have the
+    // shapes they give.
+    std::vector<long long> args;
+    // "gainN" or, with arguments, "gainN(4)".
+    std::string title() const {
+        if (args.empty()) return defName;
+        std::string t = defName + "(";
+        for (size_t i = 0; i < args.size(); ++i) t += (i ? ", " : "") + std::to_string(args[i]);
+        return t + ")";
+    }
     std::vector<PortVM> ins;
     std::vector<PortVM> outs;
     // Def lookup failed (e.g. superseded without replacement). The node is
@@ -100,16 +110,17 @@ private:
     engine::Engine* engine_;
     unsigned long long lastGen_ = 0;
     int lastSilo_ = -1;
-    // defName -> DefDesc, cleared whenever the generation moves (defs may
+    // def name and arguments -> DefDesc, cleared whenever the generation moves (defs may
     // have been hot-reloaded). Negative results cached as defMissing.
     std::unordered_map<std::string, engine::DefDesc> defCache_;
     std::unordered_map<std::string, bool> defKnown_;
 };
 
-// Build a view-model from an already-fetched GraphDesc + a def lookup.
+// Build a view-model from an already-fetched GraphDesc + a def lookup (the
+// def's metadata for a node, with the port shapes its arguments give).
 // Split out of GraphPoller for headless testing.
 void buildViewModel(engine::GraphDesc const& g, int silo,
-                    std::function<bool(std::string const&, engine::DefDesc&)> lookupDef,
+                    std::function<bool(engine::LiveNodeDesc const&, engine::DefDesc&)> lookupDef,
                     GraphViewModel& vm);
 
 } // namespace graph

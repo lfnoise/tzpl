@@ -170,7 +170,106 @@ void addSynthDef(Engine* e, tzpl_SynthDef const& def, void* dlHandle = nullptr,
                  tzpl_BufferDefList const* bufs = nullptr,
                  tzpl_TagList const* tags = nullptr,
                  tzpl_SampleBankDefList const* banks = nullptr,
-                 tzpl_SwapSampleBankFun swapSampleBank = nullptr);
+                 tzpl_SwapSampleBankFun swapSampleBank = nullptr,
+                 // Instantiation arguments ("loadArgDefs"). nullptr: read the
+                 // symbol from dlHandle, if there is one.
+                 tzpl_ArgDefList const* argDefs = nullptr,
+                 // Note parameters ("loadNoteParamDefs"), the same way.
+                 tzpl_NoteParamDefList const* noteParams = nullptr);
+
+// Static plugins (tzpl_StaticPlugin in the plugin ABI): defs linked into the
+// host, for platforms with no compiler or no dlopen. setStaticPlugins names
+// the host's table once, at startup (the table must outlive the process's
+// engines); registerStaticPlugins then registers every plugin in it on an
+// engine, through the same ABI and array checks a dylib passes, and returns
+// how many it registered. Without a table it registers nothing.
+void setStaticPlugins(tzpl_StaticPlugin const* const* table, int count);
+int registerStaticPlugins(Engine* e);
+
+// A graph def: a graph of nodes defined ahead of time and instantiated, all at
+// once, as ONE node -- a subgraph node -- by newNode(name, id). In the outer
+// graph it is an ordinary node (connect, setInput by inlet name, crossfades,
+// replaceNode, taps on its outlets). Its inner nodes are fixed: they cannot be
+// addressed or rewired, and their run order is worked out here, at
+// definition, never on the audio thread. Patching into or out of a subgraph
+// node costs nothing extra: an inner node reads the outer source's buffers
+// directly, and an outer destination reads the inner node's output buffers
+// directly. One level only: an inner node cannot itself be a graph def.
+struct GraphDefDesc {
+    std::string name;
+    // The inner nodes, by def name; everything below refers to them by index.
+    std::vector<std::string> nodes;
+    // An inner connection. An input takes one source (sum with an explicit
+    // node); the source's shape must broadcast to the input's. Links may
+    // form cycles, run under the silo's feedbackMode like outer ones.
+    struct Link { int srcNode, srcPort, dstNode, dstPort; };
+    std::vector<Link> links;
+    // A fixed value for an inner input that nothing feeds (values repeat
+    // cyclically over its channels). Unlisted inputs hold their spec's init.
+    struct Value { int node, port; std::vector<f64> values; };
+    std::vector<Value> values;
+    // An input of the subgraph node, feeding one or more inner inputs. Its
+    // type is that of the first one (it must broadcast to the others); its
+    // spec is `spec` when hasSpec, else the first one's. An inlet named
+    // "notes" feeding the `notes` input of a voiced inner def makes the
+    // graph def voiced.
+    struct Dst { int node, port; };
+    struct Inlet {
+        std::string name;
+        std::vector<Dst> dsts;
+        bool hasSpec = false;
+        tzpl_ControlSpec spec{};
+    };
+    std::vector<Inlet> inlets;
+    // An output of the subgraph node: an inner node's output. Inner nodes
+    // that reach no outlet are dropped.
+    struct Outlet { std::string name; int node, port; };
+    std::vector<Outlet> outlets;
+    std::vector<std::string> tags;
+
+    // Instantiation arguments (see newNode). `args` are the graph def's own:
+    // newNode(name, id, args) takes them like any def's. `nodeArgs` gives an
+    // inner node the arguments ITS def takes, each a constant, one of the
+    // graph def's arguments (by index), or an expression of them (`expr`);
+    // inner nodes not listed are made with their defaults. Arguments change shapes, never the patch: the run
+    // order is still fixed here. Links are checked at the default arguments
+    // now, and again for the arguments of each node made (newNode fails
+    // with errChanMismatch if a shape no longer broadcasts).
+    struct Arg { std::string name; i64 init = 1; };
+    std::vector<Arg> args;
+    // An expression of the graph def's arguments, in postfix order: a size
+    // such as twice an argument, or half of one. It must come to an integer
+    // of at least 1 for the arguments a node is made with (a division that
+    // leaves a remainder refuses the node; CeilDiv rounds up instead).
+    struct ArgOp {
+        enum { Const, Arg, Add, Mul, Div, Lcm, CeilDiv };
+        int op = Const;
+        i64 v = 0;            // Const: the value; Arg: the index in `args`
+    };
+    // value: the constant, or the index in `args`; `expr`, when not empty,
+    // is used in place of both.
+    struct ArgRef { bool isRef = false; i64 value = 1; std::vector<ArgOp> expr; };
+    struct NodeArgs { int node; std::vector<ArgRef> args; };
+    std::vector<NodeArgs> nodeArgs;
+
+    // Buffers and sample banks of the subgraph node: buffer k (bufID k, as
+    // a plugin's are numbered) is the inner buffers `binds` lists -- inner
+    // node `node`'s buffer `id`. Loading, resizing or replacing buffer k of
+    // the subgraph node puts the same tzpl_Buffer in each of them (several
+    // oscillators can read one table), and it is freed once. The binds of
+    // one buffer must agree on its signal type. An inner buffer bound to
+    // none stays as the plugin leaves it. Banks likewise.
+    struct Bind { int node; i64 id; };
+    struct Store { std::string name; std::vector<Bind> binds; };
+    std::vector<Store> buffers;
+    std::vector<Store> banks;
+};
+
+// Register a graph def under desc.name (NRT; superseding an older def of
+// that name like any redefinition). Inner def names are resolved now, so a
+// later redefinition of one does not change this graph def. On failure
+// nothing is registered and `errMsg`, if given, says what was wrong.
+tzpl_SErr defineGraph(Engine* e, GraphDefDesc const& desc, std::string* errMsg = nullptr);
 
 // Collect the names of all registered node defs.
 void listNodeDefs(Engine* e, std::vector<std::string>& names);
@@ -194,6 +293,24 @@ struct SampleBankDesc {
     i64 bankID = 0;
 };
 
+// One note parameter of a voiced def: columns [firstColumn, firstColumn +
+// numColumns) of its `notes` input (the gate is column 0). An init-only one
+// is fixed for each note: noteOn gives it its value, and a noteSetParams
+// that changes it is refused (tzpl_errInitOnlyInput).
+struct NoteParamDesc {
+    std::string name;
+    int firstColumn = 0;
+    int numColumns = 1;
+    tzpl_ControlSpec spec{};
+    bool initOnly = false;
+};
+
+// One instantiation argument of a def: a dimension, and its default.
+struct ArgDesc {
+    std::string name;
+    i64 init = 1;
+};
+
 struct DefDesc {
     std::string name;
     std::vector<PortDesc> ins;
@@ -203,10 +320,24 @@ struct DefDesc {
     std::vector<std::string> tags;  // embedded category tags (may be empty)
     bool voiced = false;            // has a "notes" input driven by the voicer
     int maxVoices = 0;
+    // Voiced: its note parameters, gate first (empty when the plugin does
+    // not describe them: "loadNoteParamDefs").
+    std::vector<NoteParamDesc> noteParams;
+    // The arguments newNode takes for this def (see newNode). The ports
+    // above are those of a node made with every argument at its default.
+    std::vector<ArgDesc> args;
 };
 
 // Copy the full metadata of def `defName`. Returns false if no such def.
 bool getDefDesc(Engine* e, const char* defName, DefDesc& out);
+// The same for a node made with `args`: its ports have the shapes those
+// arguments give. Fails as newNode would for arguments the def refuses.
+tzpl_SErr getDefDesc(Engine* e, const char* defName, std::span<i64 const> args, DefDesc& out);
+
+// The same for live node `nodeID` of `silo`: its def's metadata, with the
+// port shapes its arguments gave it. Reads the topology shadow (so it sees
+// the node once its bundle has executed). errNodeNotFound if there is none.
+tzpl_SErr getNodeDefDesc(Engine* e, int silo, i64 nodeID, DefDesc& out);
 
 // Copy metadata for all non-superseded defs, sorted by name.
 void listDefDescs(Engine* e, std::vector<DefDesc>& out);
@@ -219,6 +350,9 @@ void listDefDescs(Engine* e, std::vector<DefDesc>& out);
 struct LiveNodeDesc {
     i64 nodeID = 0;
     std::string defName;
+    // The arguments the node was made with (empty: none). Its ports are
+    // getDefDesc(e, defName, args, ...).
+    std::vector<i64> args;
 };
 
 struct ConnDesc {
@@ -323,6 +457,33 @@ void sendCommand(Command* cmd);
 // until either go() or sched() are called.
 // create or free nodes.
 tzpl_SErr newNode(const char* defName, i64 nodeID);
+// With instantiation arguments: integers that size this node -- a voice
+// count, a channel count (the plugin symbol "loadArgDefs"; DefDesc::args
+// lists what a def takes). Missing trailing arguments take their defaults,
+// so newNode(def, id) is every default. The node's ports have the shapes the
+// arguments give (getDefDesc with args). The bundle is refused with
+// tzpl_errNotImplemented for more arguments than the def takes, with
+// tzpl_errResourceLimit for one below 1, and with whatever the plugin
+// answers for arguments it does not accept.
+//
+// A voiced def WITHOUT "loadArgDefs" takes one argument all the same,
+// `voices`, 1 .. the def's maximum: the plugin was built for a maximum, and
+// a node limited to fewer never plays the rest (the plugin skips idle
+// voices). So newNode(def, id, [4]) means four voices either way.
+// See devplans/DYNAMIC_SHAPE_ABI.md.
+tzpl_SErr newNode(const char* defName, i64 nodeID, std::span<i64 const> args);
+// With initial input values: each named input starts at `values` (repeated
+// cyclically over its channels) instead of its spec's init, from before the
+// node's plugin init runs. This is the only way to give an init-only input
+// (type.rate tzpl_initRate, synthdef's initControl) a value: a bundle that
+// sets or connects one later is refused with tzpl_errInitOnlyInput. A name
+// the def has no input for refuses the bundle with tzpl_errInputOutOfRange.
+struct InputValue {
+    std::string port;
+    std::vector<f64> values;
+};
+tzpl_SErr newNode(const char* defName, i64 nodeID, std::span<i64 const> args,
+                  std::span<InputValue const> values);
 tzpl_SErr freeNode(i64 nodeID);
 tzpl_SErr freeAllNodes();
 
@@ -533,7 +694,10 @@ tzpl_SErr clearSched();
 // splits the node at the onset (resetVoice) and writes the voice's row of
 // `notes`: gate (column 0) and parameters (columns 1..), as steps at the
 // bundle's sample. noteSetParams/Range change a sounding note's parameters,
-// optionally ramping over rampTime seconds.
+// optionally ramping over rampTime seconds; parameter index i is column
+// i + 1. A bundle whose noteSetParams changes an init-only note parameter
+// (NoteParamDesc::initOnly) is refused with tzpl_errInitOnlyInput, and
+// rtNoteSetParams returns it without changing anything.
 tzpl_SErr noteOn(i64 nodeID, int noteID, int length, f32 const* paramValues);
 tzpl_SErr noteOff(i64 nodeID, int noteID);
 tzpl_SErr noteSetParams(i64 nodeID, int noteID, int n, tzpl_ParamPair const* params,

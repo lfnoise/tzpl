@@ -283,6 +283,12 @@ inline T tzpl_delay_sinc_z(T const* buf, uint64_t wrpos, uint64_t mask, T delay)
 // at least one frame per channel).
 // ===========================================================================
 
+// The channel of a buffer of `chans` channels that channel i of a read or
+// write uses: a buffer with fewer channels than are asked for repeats them.
+inline int64_t tzpl_buf_chan(int64_t i, int64_t chans) {
+    return i < chans ? i : (chans > 0 ? i % chans : 0);
+}
+
 // Wrap an integer tap index into [0, length). After the base index has been
 // wrapped, neighboring taps are at most the interpolation span out of range,
 // so the single add/sub path covers any buffer longer than that span; the

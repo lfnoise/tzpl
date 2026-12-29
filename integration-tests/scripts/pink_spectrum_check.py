@@ -1,5 +1,5 @@
 # Spectral regression checks for the pink noise family (needs numpy).
-# Usage: python3 pink_spectrum_check.py <pink.wav> <pinkf.wav> <pinkfe.wav>
+# Usage: python3 pink_spectrum_check.py <pink.wav> <pinkf.wav> <pinkfe.wav> <pink5.wav>
 #
 # Reads float32 WAVs rendered by pink_check.x (30 s, fs 48k, limiter off),
 # fits the power slope against 1/f, and bounds the deviation at spot
@@ -13,7 +13,7 @@ import sys
 import numpy as np
 
 
-def read_wav(path):
+def read_wav(path, chan=0):
     data = open(path, 'rb').read()
     pos = 12
     fs = ch = None
@@ -26,13 +26,13 @@ def read_wav(path):
         elif cid == b'data':
             audio = data[pos + 8:pos + 8 + size]
         pos += 8 + size + (size & 1)
-    x = np.frombuffer(audio, dtype=np.float32).astype(np.float64).reshape(-1, ch)[:, 0]
+    x = np.frombuffer(audio, dtype=np.float32).astype(np.float64).reshape(-1, ch)[:, chan]
     return fs, x
 
 
-def deviation_bins(path):
+def deviation_bins(path, chan=0):
     """1/6-octave deviations (dB) from ideal 1/f, anchored to 100 Hz-1 kHz."""
-    fs, x = read_wav(path)
+    fs, x = read_wav(path, chan)
     if np.isnan(x).any():
         return None, None, 'NaN in render'
     rms = float(np.sqrt((x ** 2).mean()))
@@ -68,9 +68,9 @@ def at(fc, dev, freq):
     return dev[np.argmin(np.abs(fc - freq))]
 
 
-def check(name, path, spots):
+def check(name, path, spots, chan=0):
     """spots: list of (freq, lo_dB, hi_dB) deviation bounds."""
-    fc, dev, err = deviation_bins(path)
+    fc, dev, err = deviation_bins(path, chan)
     if err is not None:
         print(f'FAIL {name}: {err}')
         return False
@@ -80,7 +80,7 @@ def check(name, path, spots):
     # Always print the numbers behind the verdict, so a CI failure can be
     # read without re-rendering: the render length, and the deviation at
     # each spot frequency (plus the octave below the lowest spot).
-    fs, x = read_wav(path)
+    fs, x = read_wav(path, chan)
     table = ' '.join(f'{freq}Hz:{at(fc, dev, freq):+.2f}'
                      for freq in [spots[0][0] // 2] + [s[0] for s in spots])
     print(f'INFO {name}: {len(x) / fs:.1f} s @ {fs} Hz, dev vs 1/f: {table}')
@@ -113,5 +113,19 @@ ok &= check('pinkf', sys.argv[2], [
 ok &= check('pinkfe', sys.argv[3], [
     (100, -1.2, 1.2), (1000, -1.2, 1.2), (10000, -1.5, 1.5),
 ])
+
+# pink(5): each channel is pink, centered on 0 and independent of the others
+for c in (0, 1):
+    ok &= check(f'pink(5) channel {4 * c}', sys.argv[4], [
+        (100, -0.8, 0.8), (1000, -0.6, 0.6), (5000, -0.6, 0.6),
+        (8000, -0.6, 0.6), (12000, -0.6, 0.6), (16000, -0.6, 0.6),
+    ], c)
+a, b = (read_wav(sys.argv[4], c)[1] for c in (0, 1))
+corr = float(np.corrcoef(a, b)[0, 1])
+if max(abs(a.mean()), abs(b.mean())) > 0.05 or abs(corr) > 0.2:
+    print(f'FAIL pink(5): means {a.mean():+.3f} {b.mean():+.3f}, correlation {corr:+.3f}')
+    ok = False
+else:
+    print(f'PASS pink(5): means {a.mean():+.3f} {b.mean():+.3f}, correlation {corr:+.3f}')
 
 sys.exit(0 if ok else 1)

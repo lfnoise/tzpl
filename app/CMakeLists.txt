@@ -469,3 +469,72 @@ if(TZPL_BUILD_APP_JUCE)
         )
     endif()
 endif() # TZPL_BUILD_APP_JUCE
+
+# ============================================================================
+# Static plugins: defs linked into the apps (no compiler, no dlopen)
+# ============================================================================
+# TZPL_STATIC_PLUGINS_DIR holds synthc static-mode sources, one def each,
+# named <def>_static.cpp. Produce them by running any script that defines
+# defs with TZPL_STATIC_PLUGIN_OUT=<dir> in the environment, e.g.
+#
+#   TZPL_STATIC_PLUGIN_OUT=/path/to/dir \
+#       build/app/tzpl_app --nogui -I lang/modules -I bridge/modules \
+#       examples/effect_synthdefs.x
+#
+# (that run needs a host tzpl_app, so this is a second configure). Each file
+# exports one symbol, tzpl_StaticPlugin tzplp_<def>; the table of them is
+# generated here and registered on every engine at startup (main.cpp).
+#
+# The ugen library's sources are checked in (app/ugenlib, written by
+# tools/ugenlib/gen_cpp.sh), so with TZPL_BUILD_UGENLIB (on by default) every
+# build links the library in, in one configure.
+set(TZPL_STATIC_PLUGIN_SOURCES "")
+if(TZPL_BUILD_UGENLIB)
+    file(GLOB _ugenlib_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ugenlib/*_static.cpp")
+    list(APPEND TZPL_STATIC_PLUGIN_SOURCES ${_ugenlib_sources})
+endif()
+if(TZPL_STATIC_PLUGINS_DIR)
+    file(GLOB _dir_sources CONFIGURE_DEPENDS "${TZPL_STATIC_PLUGINS_DIR}/*_static.cpp")
+    list(APPEND TZPL_STATIC_PLUGIN_SOURCES ${_dir_sources})
+endif()
+if(TZPL_STATIC_PLUGIN_SOURCES)
+    list(SORT TZPL_STATIC_PLUGIN_SOURCES)
+    set(_decls "")
+    set(_rows "")
+    foreach(_src IN LISTS TZPL_STATIC_PLUGIN_SOURCES)
+        get_filename_component(_file "${_src}" NAME)
+        string(REGEX REPLACE "_static\\.cpp$" "" _def "${_file}")
+        string(APPEND _decls "extern \"C\" const tzpl_StaticPlugin tzplp_${_def};\n")
+        string(APPEND _rows "    &tzplp_${_def},\n")
+    endforeach()
+    list(LENGTH TZPL_STATIC_PLUGIN_SOURCES _count)
+    set(_table "${CMAKE_CURRENT_BINARY_DIR}/tzpl_static_plugins.cpp")
+    file(CONFIGURE OUTPUT "${_table}" CONTENT
+"// Generated from app/ugenlib and TZPL_STATIC_PLUGINS_DIR by app/CMakeLists.txt.
+#include \"tzpl_plugin_abi.h\"
+${_decls}
+extern \"C\" const tzpl_StaticPlugin* const tzpl_staticPlugins[] = {
+${_rows}    nullptr
+};
+extern \"C\" const int tzpl_numStaticPlugins = ${_count};
+" @ONLY)
+
+    add_library(tzpl_static_plugins STATIC ${TZPL_STATIC_PLUGIN_SOURCES} "${_table}")
+    target_link_libraries(tzpl_static_plugins PUBLIC shared)
+    # The flags a runtime plugin compile uses (compileFlags() in
+    # bridge/src/tzpl_synth_build.cpp), whatever the build type.
+    target_compile_options(tzpl_static_plugins PRIVATE -O3 -ffast-math -fno-finite-math-only)
+    target_compile_definitions(tzpl_static_plugins INTERFACE TZPL_STATIC_PLUGINS=1)
+    if(APPLE)
+        target_link_libraries(tzpl_static_plugins PUBLIC "-framework Accelerate")
+    endif()
+    message(STATUS "Static plugins: ${_count} def(s) (ugen library: ${TZPL_BUILD_UGENLIB}; dir: '${TZPL_STATIC_PLUGINS_DIR}')")
+
+    # Either app may be left out (a JUCE-only build has no tzpl_app).
+    if(TARGET tzpl_app)
+        target_link_libraries(tzpl_app PRIVATE tzpl_static_plugins)
+    endif()
+    if(TARGET tzpl_app_juce)
+        target_link_libraries(tzpl_app_juce PRIVATE tzpl_static_plugins)
+    endif()
+endif()

@@ -101,14 +101,17 @@ static bool inputsForNode(AppContext* ctx, i64 nodeID,
                           std::vector<engine::PortDesc>& out) {
     if (!ctx || !ctx->engine) return false;
     std::string defName;
+    std::vector<engine::i64> args;
     {
         std::lock_guard<std::mutex> lock(ctx->nodeDefNamesMtx);
         auto it = ctx->nodeDefNames.find(nodeID);
         if (it == ctx->nodeDefNames.end()) return false;
         defName = it->second;
+        if (auto a = ctx->nodeDefArgs.find(nodeID); a != ctx->nodeDefArgs.end())
+            args.assign(a->second.begin(), a->second.end());
     }
     engine::DefDesc def;
-    if (!engine::getDefDesc(ctx->engine, defName.c_str(), def)) return false;
+    if (engine::getDefDesc(ctx->engine, defName.c_str(), args, def) != tzpl_errNone) return false;
     out = std::move(def.ins);
     return true;
 }

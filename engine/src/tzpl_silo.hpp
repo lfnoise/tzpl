@@ -78,6 +78,7 @@ struct ShadowConn {
 
 struct GraphShadow {
     std::unordered_map<i64, std::string> nodes; // nodeID -> defName
+    std::unordered_map<i64, std::vector<i64>> nodeArgs; // nodes made with arguments
     std::vector<ShadowConn> conns;   // duplicates allowed (fan-in summed twice)
 };
 
@@ -273,7 +274,10 @@ struct Silo
     // Run samples [ranTo_, hi) of the block: sort if the graph changed, run
     // the nodes, the taps and this silo's share of the output.
     void runTo(int hi);
-    void runNodes(int lo, int hi);
+    void runNodes(int lo, int hi) { runList(rt_sortedNodeList_, lo, hi); }
+    // Run samples [lo, hi) of a sorted list (the silo's, or a subgraph's
+    // inner nodes), cycle groups through runCycle.
+    void runList(Node* head, int lo, int hi);
     void writeOutput(int lo, int hi);
     void finishBlock();
     void mixDown(int numFrames, f32* out);

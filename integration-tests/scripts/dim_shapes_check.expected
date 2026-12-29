@@ -1,0 +1,43 @@
+== lpfN
+args: chans = 2
+  inlet in: chans
+  inlet freq: chans
+compiled
+== pairs
+args: chans = 2
+  inlet in: chans/2 x 2
+  inlet gain: chans/2 x 1
+  cond: 2 divides chans
+compiled
+== matrixMix
+args: ins = 2, outs = 2
+  inlet m: outs x ins
+  random: ins
+compiled
+== noiseN
+args: chans = 2
+  random: chans
+compiled
+== stereoPairs
+args: chans = 2
+  inlet gain: lcm(2, chans)
+  inlet in: chans
+compiled
+== evenPairs
+args: chans = 2
+  inlet in: chans
+  cond: 2 divides chans
+compiled
+== either
+args: a = 2, b = 2
+  inlet in: lcm(a, b)
+compiled
+== fixed
+args: 
+  random: 3
+compiled
+== folded
+args: 
+  random: 4
+  inlet in: 2x2
+compiled

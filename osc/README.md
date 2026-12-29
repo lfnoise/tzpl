@@ -164,7 +164,7 @@ These commands modify the audio graph. When sent individually (not inside an OSC
 
 | Address | Arguments | Description |
 |---|---|---|
-| `/engine/newNode` | `string defName, int nodeID` | Create a new node from a definition |
+| `/engine/newNode` | `string defName, int nodeID [, int arg...] [, string name, float value...]...` | Create a new node from a definition. Integers after the ID are instantiation arguments, by position (a voice count, a channel count); each string after them names an input, and the numbers that follow it are its initial values (cyclic over its channels), the only way to give an init-only input a value |
 | `/engine/freeNode` | `int nodeID` | Destroy a node |
 | `/engine/freeAllNodes` | -- | Destroy all nodes |
 | `/engine/replaceNode` | `int oldID, int newID, float xfade, int curve` | Replace a node with crossfade |

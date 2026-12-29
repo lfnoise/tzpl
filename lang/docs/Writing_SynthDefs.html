@@ -580,13 +580,14 @@ c &lt;- (c1 + t) i32 % n;</code></pre>
             channels are the port's channels, in that order.</p>
 
             <p>A shape is written as a <code>Shape</code> value or, anywhere a shape is expected, as
-            its dimensions, outermost first. The constraint <code>AsShape</code>
-            (<code>Shape | [Int]</code>) accepts both, and <code>asShape</code> converts:</p>
+            its dimensions, outermost first, or as a number of channels. The constraint
+            <code>AsShape</code> (<code>Shape | [Int] | [Dim] | Dim | Int</code>) accepts all of
+            them, and <code>asShape</code> converts:</p>
 
             <table>
                 <tr><th>Written</th><th>Means</th><th>Rank</th><th>Channels</th></tr>
-                <tr><td><code>scalarShape()</code></td><td>one value</td><td>0</td><td>1</td></tr>
-                <tr><td><code>[4]</code>, <code>row(4)</code></td><td>a row of 4</td><td>1</td><td>4</td></tr>
+                <tr><td><code>scalarShape()</code>, <code>1</code></td><td>one value</td><td>0</td><td>1</td></tr>
+                <tr><td><code>[4]</code>, <code>row(4)</code>, <code>4</code></td><td>a row of 4</td><td>1</td><td>4</td></tr>
                 <tr><td><code>[2, 3]</code>, <code>matrix(2, 3)</code></td><td>2 rows of 3</td><td>2</td><td>6</td></tr>
                 <tr><td><code>[2, 3, 4]</code>, <code>cuboid(2, 3, 4)</code></td><td>2 planes, each 3 rows of 4</td><td>3</td><td>24</td></tr>
                 <tr><td><code>[2, 2, 3, 4]</code>, <code>shape([2, 2, 3, 4])</code></td><td>rank 4, the most</td><td>4</td><td>48</td></tr>
@@ -599,8 +600,8 @@ c &lt;- (c1 + t) i32 % n;</code></pre>
 
             <p>Functions that make signals take an <code>AsShape</code>: <code>tensor</code>,
             <code>fill</code>, <code>inlet</code>, <code>control</code>, <code>urand</code>,
-            <code>birand</code>, <code>rand64</code>, and <code>reshape</code>. Those that took a
-            channel count still do, and a count is a row (a count of 1 is a scalar):</p>
+            <code>birand</code>, <code>rand64</code>, and <code>reshape</code>. A number is a count
+            of channels: a row, and a count of 1 is a scalar:</p>
 
 <pre><code><span class="hl-kw">fn</span> gainsAndNoise() S {
     <span class="hl-kw">let</span> spec = ControlSpec { lo: <span class="hl-num">0.0</span>, hi: <span class="hl-num">1.0</span>, init: <span class="hl-num">0.25</span>, warp: ControlWarp.linear };
@@ -722,9 +723,9 @@ broadcasts defSynth(<span class="hl-str">"broadcasts"</span>) <span class="hl-kw
                     <td>Scalars or arrays of them (arrays become multichannel constants)</td></tr>
                 <tr><td><code>AsSignal</code></td><td><code>SignalExpr | AsConstantSignal</code></td>
                     <td>Anything usable as a signal input</td></tr>
-                <tr><td><code>AsShape</code></td><td><code>Shape | [Int]</code></td>
-                    <td>A shape, or its dimensions outermost first (<a href="#chans">&sect;2.3</a>);
-                    <code>asShape</code> converts</td></tr>
+                <tr><td><code>AsShape</code></td><td><code>Shape | [Int] | [Dim] | Dim | Int</code></td>
+                    <td>A shape, its dimensions outermost first, or a number of channels
+                    (<a href="#chans">&sect;2.3</a>); <code>asShape</code> converts</td></tr>
             </table>
 
             <p>All the operators in <a href="#operators">&sect;4</a> have overloads accepting
@@ -739,7 +740,7 @@ broadcasts defSynth(<span class="hl-str">"broadcasts"</span>) <span class="hl-kw
                 <tr><td><code>asSignal(x)</code></td><td>Convert a scalar, array, or signal to <code>S</code>. Identity on signals.</td></tr>
                 <tr><td><code>scalar(x)</code></td><td>1-channel constant from a <code>Bool</code>/<code>Int</code>/<code>Fraction</code>/<code>Float</code>.</td></tr>
                 <tr><td><code>vec(v)</code></td><td>A row constant from an array; width = <code>v length</code>. A plain array used as a signal is the same.</td></tr>
-                <tr><td><code>fill(chans, x)</code><br><code>fill(shape, x)</code></td><td>Constant with <code>x</code> in every channel of a row of <code>chans</code>, or of any shape (an <code>AsShape</code>: <code>fill([2, 3], 0.5)</code>).</td></tr>
+                <tr><td><code>fill(shape, x)</code></td><td>Constant with <code>x</code> in every channel of a shape (an <code>AsShape</code>: <code>fill(4, 0.5)</code> is a row of 4, <code>fill([2, 3], 0.5)</code> 2 rows of 3).</td></tr>
                 <tr><td><code>tensor(shape, values)</code></td><td>A constant of any shape, the values in row-major order (the last dimension fastest), repeating to fill: <code>tensor([2, 3], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])</code>; <code>tensor([4, 4], [1.0, 0.0])</code> alternates 1 and 0.</td></tr>
                 <tr><td><code>tensor(nested)</code></td><td>A constant written as nested arrays, whose nesting is the shape: <code>tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])</code> is 2&times;3, as is <code>tensor([1.0, 2.0, 3.0; 4.0, 5.0, 6.0])</code> (a run of n semicolons in an array literal closes n levels). Up to 4 levels; every row at a level must have the same length.</td></tr>
             </table>
@@ -777,15 +778,18 @@ broadcasts defSynth(<span class="hl-str">"broadcasts"</span>) <span class="hl-kw
                 <tr><td>&pi;-scaled trig</td><td><code>sinpi</code>, <code>cospi</code>, <code>tanpi</code> &mdash; <code>sinpi(x) = sin(&pi;x)</code>; cheaper and exact at integer arguments</td></tr>
                 <tr><td>Special</td><td><code>lgamma</code>, <code>tgamma</code>, <code>erf</code>, <code>erfc</code></td></tr>
                 <tr><td>Bit counting</td><td><code>clz</code>, <code>ctz</code>, <code>clo</code>, <code>cto</code>, <code>popCount</code>, <code>bitWidth</code>, <code>hasSingleBit</code></td></tr>
-                <tr><td>Bit shaping</td><td><code>rotr</code>, <code>rtol</code> (rotate left), <code>bitCeil</code>, <code>bitFloor</code></td></tr>
+                <tr><td>Bit shaping</td><td><code>bitCeil</code>, <code>bitFloor</code> &mdash; the nearest power of two at or above, at or below</td></tr>
             </table>
 
             <h3>Binary operators</h3>
             <table>
                 <tr><th>Group</th><th>Operations</th></tr>
                 <tr><td>Arithmetic</td><td><code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>//</code> (integer divide) <code>%</code> (mod)</td></tr>
-                <tr><td>Bitwise</td><td><code>&amp;</code> <code>|</code> <code>^</code> <code>&lt;&lt;</code> <code>&gt;&gt;</code> <code>&gt;&gt;&gt;</code> (unsigned shift right)</td></tr>
-                <tr><td>Named math</td><td><code>min</code>, <code>max</code>, <code>pow</code>, <code>atan2</code>, <code>hypot</code>, <code>copysign</code></td></tr>
+                <tr><td>Bitwise</td><td><code>&amp;</code> <code>|</code> <code>^</code> <code>&lt;&lt;</code> <code>&gt;&gt;</code> <code>&gt;&gt;&gt;</code> (unsigned shift right), <code>rotl</code>, <code>rotr</code> &mdash; <code>a rotl(b)</code> rotates the bits of <code>a</code> by <code>b</code> places</td></tr>
+                <tr><td>Integer</td><td><code>gcd</code>, <code>lcm</code></td></tr>
+                <tr><td>Named math</td><td><code>min</code>, <code>max</code>, <code>pow</code>, <code>atan2</code>, <code>hypot</code>, <code>copysign</code>,
+                    <code>bend</code> (<code>x bend(b)</code> bounces <code>x</code> back and forth between 0 and <code>b</code>),
+                    <code>cmp</code> (&minus;1, 0 or 1 as the first is less than, equal to or greater than the second)</td></tr>
                 <tr><td>Pipeline aliases</td><td><code>add</code>, <code>sub</code>, <code>mul</code>, <code>div</code>, <code>mod</code> &mdash; the arithmetic operators as named
                     functions, for space-pipeline style: <code>x mul(<span class="hl-num">0.5</span>) add(<span class="hl-num">1</span>)</code></td></tr>
             </table>
@@ -848,7 +852,7 @@ urand() &lt; prob          <span class="cmt">-- Bernoulli trigger (see coin)</sp
                 <tr><td><code>transpose(a, perm)</code></td><td>The axes permuted: axis <code>k</code> of the result is axis <code>perm[k]</code> of <code>a</code>.</td></tr>
                 <tr><td><code>reshape(a, dims)</code></td><td>The same channels in a new shape; one dimension may be &minus;1 (whatever is left). <code>reshape(a, shape)</code> takes a <code>Shape</code>.</td></tr>
                 <tr><td><code>join([a, b, ...], axis = -1)</code></td><td>Concatenation along an axis; the other dimensions must agree.</td></tr>
-                <tr><td><code>stack([a, b, ...], axis = 0)</code></td><td>Signals of one shape along a new axis: <code>[l, r] stack</code> of two n-channel signals is a 2&times;n matrix.</td></tr>
+                <tr><td><code>stack([a, b, ...], axis = 0)</code></td><td>Signals along a new axis: <code>[l, r] stack</code> of two n-channel signals is a 2&times;n matrix. Signals of different shapes are broadcast against each other first, as the operands of <code>+</code> are: a one-channel signal fills its row, and a row stacked with a matrix is repeated for each of the matrix's rows.</td></tr>
                 <tr><td><code>at(a, i, axis = -1)</code></td><td>Elements along the axis at the integer index <code>i</code> (a signal or constant; cyclic). A scalar <code>i</code> picks one slice and the axis goes away (<code>m at(1, 0)</code> is row 1 of a matrix); a row of k indices makes the axis k long.</td></tr>
                 <tr><td><code>put(a, i, v, axis = -1)</code></td><td><code>a</code> with the elements along the axis at <code>i</code> replaced by <code>v</code> (shaped like <code>at(a, i, axis)</code>; it cycles if smaller).</td></tr>
                 <tr><td><code>reduce(a, op)</code> / <code>reduce(a, op, axis)</code></td><td>Combine with a <code>BinaryOp</code>: every channel into one, or along an axis, which goes away (a 3&times;4 matrix reduced along axis 0 is a row of 4).</td></tr>
@@ -891,9 +895,10 @@ x reshape([<span class="hl-num">6</span>, -<span class="hl-num">1</span>])  <spa
                 <tr><th>Function</th><th>Description</th></tr>
                 <tr><td><code>fs()</code></td><td>The sample rate, as an init-rate signal. Never hard-code 44100/48000 &mdash; graphs are compiled independent of the device rate.</td></tr>
                 <tr><td><code>T()</code></td><td>The sample duration, <code>1/fs()</code>. The natural increment for phase accumulators: <code>freq * T()</code> is cycles per sample.</td></tr>
-                <tr><td><code>inlet(typ, chans = 1, name = "in")</code><br><code>inlet(typ, shape, name)</code></td><td>Declare an input port. <code>typ</code> is a <code>NumType</code> (usually <code>FLOAT32</code>). A synthdef with inlets is an effect: the engine patches other nodes' outputs into it with <code>connect</code>. Unconnected, it holds 0, or a value set on it with <code>setInput</code> (<a href="#controls">&sect;7</a>).</td></tr>
+                <tr><td><code>inlet(typ, shape = 1, name = "in")</code></td><td>Declare an input port. <code>typ</code> is a <code>NumType</code> (usually <code>FLOAT32</code>). A synthdef with inlets is an effect: the engine patches other nodes' outputs into it with <code>connect</code>. Unconnected, it holds 0, or a value set on it with <code>setInput</code> (<a href="#controls">&sect;7</a>).</td></tr>
                 <tr><td><code>outlet(a, name = "out")</code></td><td>Declare an output port carrying <code>a</code>. Every synthdef needs at least one; multiple named outlets are allowed. The outlet's channel count is the signal's.</td></tr>
                 <tr><td><code>debug(input, label = "debug", period = 4096, consecutive = 1)</code></td><td>Periodically dump the signal's value(s) to stderr: every <code>period</code> samples, print the next <code>consecutive</code> samples of all channels with the absolute sample time and <code>label</code>. Returns its input unchanged, so it drops into a pipeline: <code>x debug(<span class="hl-str">"x"</span>, <span class="hl-num">1024</span>, <span class="hl-num">4</span>)</code>.</td></tr>
+                <tr><td><code>atMost(input, rate, what)</code></td><td>Refuse the def unless <code>input</code> changes no faster than <code>rate</code>; the error names it as <code>what</code>. For an argument a ugen reads as fixed: <code>delayn</code> passes its delay time through <code>atMost(Rate.init, <span class="hl-str">"the delay time of delayn"</span>)</code>. Returns its input unchanged.</td></tr>
             </table>
 
 <pre><code><span class="cmt">-- A stereo effect: soft-clip whatever is patched in</span>
@@ -975,19 +980,58 @@ n stop;</code></pre>
             also take specs, but they are columns of a voicer's <code>notes</code> input.</p>
             <table>
                 <tr><th>Function</th><th>Kind</th><th>Description</th></tr>
-                <tr><td><code>control(name, spec, chans = 1)</code><br><code>control(name, spec, shape)</code></td><td>continuous</td>
+                <tr><td><code>control(name, spec, shape = 1)</code></td><td>continuous</td>
                     <td>Ranged value; UIs render a slider.</td></tr>
-                <tr><td><code>trigger(name, chans = 1)</code><br><code>trigger(name, shape)</code></td><td>trigger</td>
+                <tr><td><code>initControl(name, spec, shape = 1)</code></td><td>continuous</td>
+                    <td>Init-only: read once, when the node is made, and constant after that (below).</td></tr>
+                <tr><td><code>trigger(name, shape = 1)</code></td><td>trigger</td>
                     <td>Momentary input (0..1, init 0). Fire it with <code>impulseInput</code>: the value lasts one sample, then the input returns to 0 &mdash; retrigger an envelope, reset a phase. UIs render a button.</td></tr>
-                <tr><td><code>toggle(name, init = 0.0, chans = 1)</code><br><code>toggle(name, init, shape)</code></td><td>boolean</td>
+                <tr><td><code>toggle(name, init = 0.0, shape = 1)</code></td><td>boolean</td>
                     <td>Latched 0/1 state. UIs render a toggle.</td></tr>
-                <tr><td><code>choice(name, numChoices, init = 0, chans = 1)</code><br><code>choice(name, numChoices, init, shape)</code></td><td>select</td>
+                <tr><td><code>choice(name, numChoices, init = 0, shape = 1)</code></td><td>select</td>
                     <td>Integer choice 0 .. numChoices-1 in unit steps. UIs render a number box. Pairs naturally with <code>switch</code> (<a href="#controlflow">&sect;11</a>).</td></tr>
-                <tr><td><code>noteParam(name, spec, chans = 1)</code><br><code>noteParam(name, spec, shape)</code></td><td>&mdash;</td>
-                    <td>Per-note parameter inside a voicer body: <code>chans</code> columns of the synth's <code>notes</code> input (with a shape, as many columns as it has channels, read as that shape), not an input of its own (<a href="#voicer">&sect;12</a>).</td></tr>
+                <tr><td><code>noteParam(name, spec, shape = 1)</code></td><td>&mdash;</td>
+                    <td>Per-note parameter inside a voicer body: as many columns of the synth's <code>notes</code> input as <code>shape</code> has channels, read as that shape, not an input of its own (<a href="#voicer">&sect;12</a>).</td></tr>
+                <tr><td><code>initNoteParam(name, spec, shape = 1)</code></td><td>&mdash;</td>
+                    <td>Init-only note parameter: read once, when a voice starts a note, and fixed for that note (<a href="#voicer">&sect;12</a>).</td></tr>
                 <tr><td><code>gate()</code></td><td>&mdash;</td>
                     <td>The per-note gate: column 0 of <code>notes</code>, set by the engine &mdash; 1 while the note is held, 0 after note-off.</td></tr>
             </table>
+
+            <h3>Init-only controls</h3>
+            <p>Some parameters are fixed for a node's life: the longest delay a delay line must
+            hold, an oscillator's starting phase. <code>initControl</code> makes an input that the
+            synth reads once, when the node is made. Its value is the one <code>newNode</code>
+            gives it, or else its spec's init. Because it is known then, it can size things that
+            are allocated when the node is made, which a <code>delayVar</code>'s maximum must
+            be.</p>
+
+<pre><code><span class="hl-kw">fn</span> echo() S {
+    <span class="hl-kw">let</span> maxT = initControl(<span class="hl-str">"maxDelayTime"</span>, lspec(<span class="hl-num">0.0</span>, <span class="hl-num">10.0</span>, <span class="hl-num">1.0</span>));
+    <span class="hl-kw">let</span> d = delayVar(maxT * fs());
+    <span class="hl-kw">let</span> x = inlet(FLOAT32, <span class="hl-num">1</span>, <span class="hl-str">"in"</span>);
+    <span class="hl-kw">let</span> tap = d vread((control(<span class="hl-str">"time"</span>, lspec(<span class="hl-num">0.0</span>, <span class="hl-num">10.0</span>, <span class="hl-num">0.3</span>)) * fs()) clip(<span class="hl-num">2.0</span>, maxT * fs()));
+    d &lt;- x + <span class="hl-num">0.5</span> * tap;
+    x + tap |&gt; outlet
+}
+defSynth(echo, <span class="hl-str">"echo"</span>) <span class="hl-kw">await</span>;
+
+begin();
+newNode(<span class="hl-str">"echo"</span>, <span class="hl-num">100</span>, [Int](), [<span class="hl-str">"maxDelayTime"</span>: <span class="hl-num">4.0</span>]);   <span class="cmt">-- a 4 second line</span>
+setInput(<span class="hl-num">100</span>, <span class="hl-str">"time"</span>, <span class="hl-num">2.5</span>);
+sched(<span class="hl-num">0</span>);</code></pre>
+
+            <p><code>newNode(def, id, args, values)</code> gives any input a starting value
+            (a <code>Float</code>, or a <code>[Float]</code> repeated over its channels); it is
+            the only way to set an init-only one. Whatever the synth computes when the node is
+            made (a <code>delayVar</code>'s <code>init</code> value, for one) sees these
+            values; an input with none given reads its spec's init. A connection in the same
+            bundle comes after that, so at that moment a connected input also reads its starting
+            value, not its source. A bundle that later sets or connects an
+            init-only input is refused with <code>errInitOnlyInput</code>, and
+            <code>defInputs</code> marks such inputs <code>initOnly</code>. In a graph def, an
+            init-only input of an inner node can be fed by a constant or by an inlet, which is
+            then init-only itself, but not by another node's output.</p>
 
             <h3>ControlSpec and warps</h3>
 
@@ -1074,12 +1118,12 @@ n stop;</code></pre>
 
             <table>
                 <tr><th>Function</th><th>Description</th></tr>
-                <tr><td><code>frand(lo, hi, chans = 1, rate = Rate.audio)</code></td><td>Uniform floats in [lo, hi).</td></tr>
-                <tr><td><code>irand(lo, hi, chans = 1, rate = Rate.audio)</code></td><td>Uniform integers in [lo, hi].</td></tr>
-                <tr><td><code>urand(chans = 1, rate = Rate.audio)</code></td><td>Uniform unipolar floats in [0, 1).</td></tr>
-                <tr><td><code>birand(chans = 1, rate = Rate.audio)</code></td><td>Uniform bipolar floats in [-1, 1) &mdash; this is white noise at audio rate (see <code>white</code>).</td></tr>
-                <tr><td><code>rand64(chans = 1, rate = Rate.audio)</code></td><td>Raw random 64-bit integers.</td></tr>
-                <tr><td><code>exprand(a, b, chans = 1, rate = Rate.audio)</code></td><td>(common_ugens) Exponentially distributed between <code>a</code> and <code>b</code> &mdash; the right distribution for frequencies.</td></tr>
+                <tr><td><code>frand(lo, hi, shape = 1, rate = Rate.audio)</code></td><td>Uniform floats in [lo, hi).</td></tr>
+                <tr><td><code>irand(lo, hi, shape = 1, rate = Rate.audio)</code></td><td>Uniform integers in [lo, hi].</td></tr>
+                <tr><td><code>urand(shape = 1, rate = Rate.audio)</code></td><td>Uniform unipolar floats in [0, 1).</td></tr>
+                <tr><td><code>birand(shape = 1, rate = Rate.audio)</code></td><td>Uniform bipolar floats in [-1, 1) &mdash; this is white noise at audio rate (see <code>white</code>).</td></tr>
+                <tr><td><code>rand64(shape = 1, rate = Rate.audio)</code></td><td>Raw random 64-bit integers.</td></tr>
+                <tr><td><code>exprand(a, b, shape = 1, rate = Rate.audio)</code></td><td>(common_ugens) Exponentially distributed between <code>a</code> and <code>b</code> &mdash; the right distribution for frequencies.</td></tr>
             </table>
 
 <pre><code><span class="cmt">-- Eight oscillators at random frequencies, fixed per instance,</span>
@@ -1108,7 +1152,7 @@ freqs fsinosc * (amps reshape([<span class="hl-num">4</span>, <span class="hl-nu
             <table>
                 <tr><th>Function</th><th>Description</th></tr>
                 <tr><td><code>delayVar()</code></td><td>Declare a delay line. Its length is inferred from the largest fixed read index.</td></tr>
-                <tr><td><code>delayVar(maxDelay)</code></td><td>Declare a delay line sized for variable reads: <code>maxDelay</code> is the maximum delay <em>in samples</em> (an <code>AsSignal</code>; usually <code>maxSeconds * fs()</code>).</td></tr>
+                <tr><td><code>delayVar(maxDelay)</code></td><td>Declare a delay line sized for variable reads: <code>maxDelay</code> is the maximum delay <em>in samples</em> (an <code>AsSignal</code>; usually <code>maxSeconds * fs()</code>). The line is sized once, when the node is made, so <code>maxDelay</code> must be a constant or known then (an init-rate signal, such as an expression of <code>fs()</code>). A maximum that depends on a control or an input is refused: give an explicit bound.</td></tr>
                 <tr><td><code>d &lt;- x</code> &nbsp;/&nbsp; <code>x -&gt; d</code> &nbsp;/&nbsp; <code>d write(x)</code></td><td>Write <code>x</code> into the line (once per sample). Returns <code>x</code>, so a write can sit inside an expression. Each delay has exactly one writer.</td></tr>
                 <tr><td><code>d read(n)</code> &nbsp;/&nbsp; <code>d at(n)</code> &nbsp;/&nbsp; <code>d(n)</code></td><td>Read the value written <code>n</code> samples ago (fixed integer <code>n</code>). <code>d(1)</code> is the previous sample's write &mdash; a unit delay. <code>d(0)</code> (or <code>d()</code>) reads the value written <em>this</em> sample.</td></tr>
                 <tr><td><code>d vread(index, interp = Interpolation.cubic)</code> &nbsp;/&nbsp; <code>d(indexSignal)</code></td><td>Variable (modulated) read at a signal-valued delay in samples, with interpolation. Requires <code>delayVar(maxDelay)</code>.</td></tr>
@@ -1249,9 +1293,9 @@ n stop;</code></pre>
             <table>
                 <tr><th>Function</th><th>Description</th></tr>
                 <tr><td><code>bufferVar()</code></td><td>Declare a buffer slot. Slots are numbered in declaration order: the first <code>bufferVar()</code> is <code>bufID</code> 0, the next is 1, &hellip;</td></tr>
-                <tr><td><code>b read(index, chans = 1, startChan = 0)</code></td><td>Read <code>chans</code> channels starting at channel <code>startChan</code>, at fixed integer frame <code>index</code>.</td></tr>
-                <tr><td><code>b vread(index, interp = Interpolation.cubic, chans = 1, startChan = 0)</code></td><td>Interpolated read at a signal-valued frame index &mdash; the basis of sample playback and wavetable oscillators.</td></tr>
-                <tr><td><code>b write(value, index, chans = 0, startChan = 0)</code> &nbsp;/&nbsp; <code>value write(b, index, ...)</code></td><td>Write <code>value</code> at frame <code>index</code> (for recording / live-buffer effects).</td></tr>
+                <tr><td><code>b read(index, shape = 1, startChan = 0)</code></td><td>Read the buffer channels starting at <code>startChan</code>, at fixed integer frame <code>index</code>. <code>shape</code> is their shape, as with <code>vread</code>.</td></tr>
+                <tr><td><code>b vread(index, interp = Interpolation.cubic, shape = 1, startChan = 0)</code></td><td>Interpolated read at a signal-valued frame index &mdash; the basis of sample playback and wavetable oscillators. Each channel of <code>index</code> is a read position of its own. <code>shape</code> (an <code>AsShape</code>) is the shape of the buffer channels read: <code>startChan</code>, <code>startChan + 1</code>, &hellip; in row-major order. It broadcasts against the index as any operand does. A count <code>c</code> is a row: one position reads <code>c</code> channels, <code>c</code> positions read one channel each, and an <code>[n, 1]</code> index gives <code>[n, c]</code>. Channels of shape <code>[m, 1]</code> lie on the first axis instead: a row of <code>n</code> positions gives <code>[m, n]</code>, each row a buffer channel. Its sizes may be <code>arg</code>s.</td></tr>
+                <tr><td><code>b write(value, index, chans = 0, startChan = 0)</code> &nbsp;/&nbsp; <code>value write(b, index, ...)</code></td><td>Write <code>value</code> at frame <code>index</code> (for recording / live-buffer effects). The result is the value written, as it is for a delay write.</td></tr>
                 <tr><td><code>b length</code></td><td>The buffer's content length in frames, as an init-rate signal.</td></tr>
             </table>
 
@@ -1300,16 +1344,19 @@ loadBuffer(<span class="hl-num">100</span>, <span class="hl-num">0</span>, <span
             <p>In the graph, <code>bank lookup(pitch, velocity)</code> resolves one sample of the
             bank. The lookup runs at <code>Rate.reset</code> &mdash; once per note-on inside a
             voicer (once at init in a non-voicer graph). Its inputs are <em>latched</em> at that
-            moment, so they must be note params, controls, constants, or init-rate values. The
+            moment, so they must be computed then: from note params, controls, constants and
+            init-rate values, by arithmetic, comparisons, casts, selections and shape operations
+            (<code>lookup(pitch + [<span class="hl-num">0</span>, <span class="hl-num">12</span>], vel)</code> looks up the note and the octave above, a channel each).
+            Audio signals, random numbers and anything with state are refused. The
             result is a <code>BankSample</code>: read it with <code>read</code>/<code>vread</code>
             exactly like a buffer, and use its metadata accessors to compute the playback rate.</p>
 
             <table>
                 <tr><th>Function</th><th>Description</th></tr>
                 <tr><td><code>sampleBankVar()</code></td><td>Declare a bank slot. Slots are numbered in declaration order (<code>bankID</code> 0, 1, &hellip;).</td></tr>
-                <tr><td><code>bank lookup(pitch, velocity)</code></td><td>Resolve (pitch, velocity) to one sample, once per note-on. Returns a <code>BankSample</code>.</td></tr>
-                <tr><td><code>h read(index, chans = 1, startChan = 0)</code></td><td>Fixed-index read of the resolved sample.</td></tr>
-                <tr><td><code>h vread(index, interp = Interpolation.cubic, chans = 1, startChan = 0)</code></td><td>Interpolated read of the resolved sample &mdash; the sample-playback primitive.</td></tr>
+                <tr><td><code>bank lookup(pitch, velocity)</code></td><td>Resolve (pitch, velocity) to one sample, once per note-on. Returns a <code>BankSample</code>. With several channels of pitch or velocity each channel is a lookup of its own, and what is read from the result has a channel for each.</td></tr>
+                <tr><td><code>h read(index, shape = 1, startChan = 0)</code></td><td>Fixed-index read of the resolved sample; <code>shape</code> as for a buffer.</td></tr>
+                <tr><td><code>h vread(index, interp = Interpolation.cubic, shape = 1, startChan = 0)</code></td><td>Interpolated read of the resolved sample &mdash; the sample-playback primitive; <code>shape</code> as for a buffer.</td></tr>
                 <tr><td><code>h rootKey</code></td><td>The resolved sample's root key (MIDI note of unshifted playback).</td></tr>
                 <tr><td><code>h sampleRate</code></td><td>The resolved sample's source-file sample rate.</td></tr>
                 <tr><td><code>h length</code></td><td>The resolved sample's length in frames.</td></tr>
@@ -1438,9 +1485,19 @@ loadSampleBank(<span class="hl-num">100</span>, <span class="hl-num">0</span>, [
                 <li><strong><code>noteParam(name, spec)</code></strong> declares a per-note parameter
                 inside the voice body. The compiled synth gets one input named <code>notes</code>, a
                 matrix with a row per voice; each note parameter is a column of it (a parameter
-                declared with <code>chans</code> &gt; 1 takes that many columns). When a note starts,
+                declared with a shape of more than one channel takes a column per channel). When a note starts,
                 the engine writes the note's parameter values into its voice's row; parameters the note
                 does not give take their spec's <code>init</code>.</li>
+                <li><strong><code>initNoteParam(name, spec)</code></strong> declares a note parameter
+                that is fixed for each note, as <code>initControl</code> is fixed for each node. The
+                voice reads it once, when it starts a note, and what the voice computes from it alone
+                (with constants and controls) is computed then, once per note, not again while the
+                note sounds: an initial phase, a sample start, a per-note choice of waveform. Its value
+                comes with the note-on; a bundle whose <code>noteSetParams</code> changes it on a
+                sounding note is refused with <code>errInitOnlyInput</code>. Unlike
+                <code>initControl</code> it cannot size anything, since a voice's memory is allocated
+                when the node is made, before any note. <code>defNoteParams(def)</code> lists a voiced
+                def's note parameters and marks these <code>initOnly</code>.</li>
                 <li><strong><code>gate()</code></strong> reads the per-note gate (column 0 of
                 <code>notes</code>, written by the engine): 1 while the
                 note is held, 0 after note-off. Drive an <code>asr</code>/<code>adsr</code> release from
@@ -1798,6 +1855,85 @@ spectralLowpass defSynth(<span class="hl-str">"spectralLowpass"</span>) <span cl
             The generated source is the string the future holds, and is also written to
             <code>~/tzpl-build/cpp/</code>, which helps when a synth does not sound as expected.</p>
 
+            <h3>One def, several sizes</h3>
+
+            <p>A def can take integer arguments when a node is made: a channel count, a voice
+            count. <code>defSynthArgs</code> passes them to the synth function as plain
+            <code>Int</code>s, to use wherever a dimension goes:</p>
+
+<pre><code><span class="hl-kw">let</span> gainN = <span class="hl-kw">fn</span>(a [Int]) S {
+    control(<span class="hl-str">"in"</span>, lspec(-1.0, 1.0, 0.0), a[0]) * control(<span class="hl-str">"gain"</span>, lspec(0.0, 4.0, 1.0)) |&gt; outlet
+};
+defSynthArgs(gainN, <span class="hl-str">"gainN"</span>, [(<span class="hl-str">"chans"</span>, 2)], [[1], [2], [4]]) <span class="hl-kw">await</span>;
+
+newNode(<span class="hl-str">"gainN"</span>, 100);                  <span class="cmt">-- the default: 2 channels</span>
+newNode(<span class="hl-str">"gainN"</span>, 101, [4]);             <span class="cmt">-- 4 channels</span>
+newNode(<span class="hl-str">"gainN"</span>, 102, [<span class="hl-str">"chans"</span>: 1]);    <span class="cmt">-- by name</span></code></pre>
+
+            <p>The third argument names each argument and gives its default. The fourth lists the
+            sizes the def is built for (the default is added if you leave it out). Each one is
+            compiled as an ordinary def with those numbers written in, so it is as fast as a def
+            written for that size; they all go into one plugin, and <code>newNode</code> picks.
+            A size that is not in the list is refused when the bundle is submitted.</p>
+
+            <p>The sizes may change the <em>shapes</em> of the def's inputs and outputs and
+            nothing else: every size must have the same ports, with the same names, element
+            types and specs. <code>defArgs(name)</code> lists a def's arguments, and
+            <code>defInputs(name, [4])</code> / <code>defOutputs(name, [4])</code> give its
+            ports at a size. <code>play(<span class="hl-str">"gainN"</span>, [4])</code> and
+            <code>play(<span class="hl-str">"gainN"</span>, [<span class="hl-str">"chans"</span>: 4])</code>
+            play a node of a given size.</p>
+
+            <h3>A voice count per node</h3>
+
+            <p>With <code>defSynth</code>, the count given to <code>voicer</code> is the most
+            voices a node can have, and every node holds state for all of them. A node can ask
+            for fewer (<code>newNode(<span class="hl-str">"ksPluck"</span>, 100, [4])</code>),
+            never more. <code>defSynthVoices</code> builds the def so that each node has the
+            voices it asks for:</p>
+
+<pre><code>ksPluck() defSynthVoices(<span class="hl-str">"ksPluck"</span>) <span class="hl-kw">await</span>;
+
+newNode(<span class="hl-str">"ksPluck"</span>, 100);                    <span class="cmt">-- the count in the graph</span>
+newNode(<span class="hl-str">"ksPluck"</span>, 101, [64]);              <span class="cmt">-- 64 voices</span>
+newNode(<span class="hl-str">"ksPluck"</span>, 102, [<span class="hl-str">"voices"</span>: 3]);   <span class="cmt">-- 3 voices, and the memory for 3</span></code></pre>
+
+            <p>A node made with the count in the graph runs the same code
+            <code>defSynth</code> makes. Any other count runs a general form of the def, which
+            is somewhat slower per voice (measured at 1.04 to 1.36 times on the library
+            instruments) and allocates its voice state for that count.</p>
+
+            <p>The voicer's output is then a signal of <em>voices</em> channels (by the voice's
+            own channels), where <em>voices</em> is not known until a node is made. Summing
+            over the voices (<code>sum</code>, <code>sum(0)</code>) is what an instrument
+            normally does, but anything else that works at any count is allowed too: a level
+            per voice, a filter on the voices, <code>max</code>, <code>reverse</code>. A graph
+            that puts a condition on the count, for example <code>reshape([-1, 2])</code> to
+            pair the voices up, is built, and a node is refused if its count breaks the
+            condition (an odd number of voices).</p>
+
+            <p>Writing the count as an argument in the graph does the same with plain
+            <code>defSynth</code>, and lets it sit beside other arguments, such as a channel
+            count per voice:</p>
+
+<pre><code><span class="hl-kw">fn</span> poly() S {
+    <span class="hl-kw">let</span> c = arg(<span class="hl-str">"chans"</span>, 2);
+    voicer(arg(<span class="hl-str">"voices"</span>, 8), <span class="hl-kw">fn</span>() S {
+        sinosc(noteParam(<span class="hl-str">"freq"</span>, espec(20.0, 20000.0, 440.0)) * control(<span class="hl-str">"ratio"</span>, lspec(0.5, 2.0, 1.0), c)) * gate()
+    }) sum(0) outlet
+}
+poly defSynth(<span class="hl-str">"poly"</span>) <span class="hl-kw">await</span>;
+newNode(<span class="hl-str">"poly"</span>, 100, [<span class="hl-str">"voices"</span>: 32, <span class="hl-str">"chans"</span>: 5]);</code></pre>
+
+            <p>Every count then runs the general form. Control flow (<code>if_</code>,
+            <code>switch</code>, <code>for_</code>, <code>pause</code>) and
+            <code>spectralChain</code> work over such counts too, in a voice or outside
+            one.</p>
+
+            <p>When defs are exported as static plugins for a platform with no compiler,
+            every voiced def that allows it is built this way, <code>defSynth</code> ones
+            included, since there no other count can be compiled later.</p>
+
             <h3>Tags</h3>
 
             <p>Tags are free-form category strings attached to a def
@@ -1851,7 +1987,6 @@ spectralLowpass defSynth(<span class="hl-str">"spectralLowpass"</span>) <span cl
             <table>
                 <tr><th>Function</th><th>Description</th></tr>
                 <tr><td><code>divz(numer, denom, otherwise)</code></td><td>Safe division: <code>otherwise</code> where <code>denom == 0</code>.</td></tr>
-                <tr><td><code>sign(x)</code> / <code>cmp(a, b)</code></td><td>-1/0/+1 sign of <code>x</code>; sign of <code>a - b</code>.</td></tr>
                 <tr><td><code>ustep(x)</code></td><td>Unit step: 1 where <code>x &gt; 0</code>, else 0.</td></tr>
                 <tr><td><code>cmpl(x)</code></td><td>Complement, <code>1 - x</code>.</td></tr>
                 <tr><td><code>frac(x)</code></td><td>Fractional part, <code>x - floor(x)</code> &mdash; also the unipolar wrap.</td></tr>
@@ -1970,28 +2105,28 @@ spectralLowpass defSynth(<span class="hl-str">"spectralLowpass"</span>) <span cl
             </table>
 
             <h3 id="ug-noise">15.8 Noise generators</h3>
-            <p>Every generator here except <code>pandust</code> also takes a shape in place of
-            <code>chans</code>, with independent noise in each channel: <code>pink([2, 3])</code>,
+            <p>Each generator takes a <code>shape</code>: a count of channels, or any shape,
+            with independent noise in each channel: <code>pink([2, 3])</code>,
             <code>dust(10, [4, 2])</code>.</p>
             <table>
                 <tr><th>Function</th><th>Description</th></tr>
-                <tr><td><code>white(chans = 1)</code></td><td>White noise (= <code>birand(chans)</code>).</td></tr>
-                <tr><td><code>pink(chans = 1)</code></td><td>Pink noise: the SuperCollider PinkNoise algorithm (Voss-McCartney, 16 dice rerolled by the trailing zeros of a random integer), plus an auxiliary 3/4-probability die and per-die weights that flatten the ladder. Channels are independent generators. Measured: 1/f within &plusmn;0.16&nbsp;dB over 20&nbsp;Hz&ndash;20&nbsp;kHz at 48&nbsp;kHz, holding to below 10&nbsp;Hz (slowest die corner ~0.2&nbsp;Hz). The residual shape scales with the sample rate: predicted &plusmn;0.25&nbsp;dB at 44.1&nbsp;kHz, &plusmn;0.07&nbsp;dB at 96&nbsp;kHz.</td></tr>
-                <tr><td><code>pinkf(chans = 1)</code></td><td>Pink noise via the Paul Kellett 7-stage filter. Measured: 1/f within &plusmn;0.05&nbsp;dB from 100&nbsp;Hz to Nyquist at 48&nbsp;kHz (&plusmn;0.2&nbsp;dB from 20&nbsp;Hz); flattens to white below ~10&nbsp;Hz.</td></tr>
-                <tr><td><code>pinkfe(chans = 1)</code></td><td>Pink noise via the Paul Kellett 3-stage economy filter. Measured: 1/f within &plusmn;0.6&nbsp;dB over 20&nbsp;Hz&ndash;20&nbsp;kHz at 48&nbsp;kHz; flattens to white below ~20&nbsp;Hz.</td></tr>
-                <tr><td><code>violet(chans = 1)</code></td><td>Violet noise (differentiated white, +6 dB/8ve).</td></tr>
-                <tr><td><code>blue(chans = 1)</code></td><td>Blue noise (differentiated pink, +3 dB/8ve).</td></tr>
-                <tr><td><code>red(chans = 1, a = 0.05)</code></td><td>Red/brown noise: a folded random walk with step size <code>a</code>.</td></tr>
-                <tr><td><code>gray(chans = 1)</code></td><td>Gray noise: random single-bit flips of a 64-bit word.</td></tr>
-                <tr><td><code>coin(prob, chans = 1)</code></td><td>1 with probability <code>prob</code> each sample, else 0.</td></tr>
-                <tr><td><code>velvet(density, chans = 1)</code></td><td>Velvet noise: on average <code>density</code> ones per second, else zero.</td></tr>
-                <tr><td><code>dust(density, chans = 1)</code> / <code>dust2(density, chans = 1)</code></td><td>Random-amplitude impulses at <code>density</code> per second; unipolar / bipolar amplitudes.</td></tr>
-                <tr><td><code>pandust(density, chans = 1)</code></td><td><code>chans</code> dust generators, each randomly panned to a stereo pair. Output is a 2&times;<code>chans</code> matrix, row 0 left and row 1 right &mdash; <code>sum(cols)</code> mixes it to stereo (see the example in <a href="#vecops">&sect;5</a>).</td></tr>
-                <tr><td><code>dustep(freq, chans = 1)</code></td><td>Stepped noise: white noise sampled-and-held at velvet-noise times, <code>freq</code> steps per second on average.</td></tr>
-                <tr><td><code>lfnoise0(freq, chans)</code></td><td>Step noise: a new bipolar random value <code>freq</code> times per second, held between (SC's LFNoise0).</td></tr>
-                <tr><td><code>lfnoise1(freq, chans)</code></td><td>Ramp noise: straight lines between random values reached <code>freq</code> times per second (SC's LFNoise1).</td></tr>
-                <tr><td><code>lfnoise3(freq, chans)</code></td><td>Smooth noise: a cubic (Catmull-Rom) curve through random values <code>freq</code> times per second, one period behind. Use it where SC code has LFNoise2.</td></tr>
-                <tr><td><code>exprand(a, b, chans = 1, rate = Rate.audio)</code></td><td>Exponentially distributed random values in [a, b] (see <a href="#random">&sect;8</a>).</td></tr>
+                <tr><td><code>white(shape = 1)</code></td><td>White noise (= <code>birand(shape)</code>).</td></tr>
+                <tr><td><code>pink(shape = 1)</code></td><td>Pink noise: the SuperCollider PinkNoise algorithm (Voss-McCartney, 16 dice rerolled by the trailing zeros of a random integer), plus an auxiliary 3/4-probability die and per-die weights that flatten the ladder. Channels are independent generators. Measured: 1/f within &plusmn;0.16&nbsp;dB over 20&nbsp;Hz&ndash;20&nbsp;kHz at 48&nbsp;kHz, holding to below 10&nbsp;Hz (slowest die corner ~0.2&nbsp;Hz). The residual shape scales with the sample rate: predicted &plusmn;0.25&nbsp;dB at 44.1&nbsp;kHz, &plusmn;0.07&nbsp;dB at 96&nbsp;kHz.</td></tr>
+                <tr><td><code>pinkf(shape = 1)</code></td><td>Pink noise via the Paul Kellett 7-stage filter. Measured: 1/f within &plusmn;0.05&nbsp;dB from 100&nbsp;Hz to Nyquist at 48&nbsp;kHz (&plusmn;0.2&nbsp;dB from 20&nbsp;Hz); flattens to white below ~10&nbsp;Hz.</td></tr>
+                <tr><td><code>pinkfe(shape = 1)</code></td><td>Pink noise via the Paul Kellett 3-stage economy filter. Measured: 1/f within &plusmn;0.6&nbsp;dB over 20&nbsp;Hz&ndash;20&nbsp;kHz at 48&nbsp;kHz; flattens to white below ~20&nbsp;Hz.</td></tr>
+                <tr><td><code>violet(shape = 1)</code></td><td>Violet noise (differentiated white, +6 dB/8ve).</td></tr>
+                <tr><td><code>blue(shape = 1)</code></td><td>Blue noise (differentiated pink, +3 dB/8ve).</td></tr>
+                <tr><td><code>red(shape = 1, a = 0.05)</code></td><td>Red/brown noise: a folded random walk with step size <code>a</code>.</td></tr>
+                <tr><td><code>gray(shape = 1)</code></td><td>Gray noise: random single-bit flips of a 64-bit word.</td></tr>
+                <tr><td><code>coin(prob, shape = 1)</code></td><td>1 with probability <code>prob</code> each sample, else 0.</td></tr>
+                <tr><td><code>velvet(density, shape = 1)</code></td><td>Velvet noise: on average <code>density</code> ones per second, else zero.</td></tr>
+                <tr><td><code>dust(density, shape = 1)</code> / <code>dust2(density, shape = 1)</code></td><td>Random-amplitude impulses at <code>density</code> per second; unipolar / bipolar amplitudes.</td></tr>
+                <tr><td><code>pandust(density, shape = 1)</code></td><td>A dust generator per channel of <code>shape</code>, each randomly panned to a stereo pair. Output is a 2&times;<code>shape</code> matrix, row 0 left and row 1 right &mdash; <code>sum(cols)</code> mixes it to stereo (see the example in <a href="#vecops">&sect;5</a>).</td></tr>
+                <tr><td><code>dustep(freq, shape = 1)</code></td><td>Stepped noise: white noise sampled-and-held at velvet-noise times, <code>freq</code> steps per second on average.</td></tr>
+                <tr><td><code>lfnoise0(freq, shape)</code></td><td>Step noise: a new bipolar random value <code>freq</code> times per second, held between (SC's LFNoise0).</td></tr>
+                <tr><td><code>lfnoise1(freq, shape)</code></td><td>Ramp noise: straight lines between random values reached <code>freq</code> times per second (SC's LFNoise1).</td></tr>
+                <tr><td><code>lfnoise3(freq, shape)</code></td><td>Smooth noise: a cubic (Catmull-Rom) curve through random values <code>freq</code> times per second, one period behind. Use it where SC code has LFNoise2.</td></tr>
+                <tr><td><code>exprand(a, b, shape = 1, rate = Rate.audio)</code></td><td>Exponentially distributed random values in [a, b] (see <a href="#random">&sect;8</a>).</td></tr>
             </table>
 
             <h3 id="ug-trig">15.9 Triggers, logic, and sequencing</h3>
@@ -2175,10 +2310,12 @@ fillBuffer(<span class="hl-num">100</span>, <span class="hl-num">0</span>, <span
             <table>
                 <tr><th>Function</th><th>Description</th></tr>
                 <tr><td><code>comb(x, delayTime, maxDelayTime, decayTime, interp = lagrange)</code></td><td>Feedback comb filter &mdash; echoes / Karplus-Strong-style resonance.</td></tr>
-                <tr><td><code>combn(x, delayTime, decayTime)</code></td><td>Non-interpolated comb (fixed delay).</td></tr>
+                <tr><td><code>combn(x, delayTime, decayTime)</code></td><td>Non-interpolated comb with a fixed delay: <code>delayTime</code> must be a constant or a value known when the node is made (<code>Rate.init</code>), and is also the maximum. Anything else is refused.</td></tr>
                 <tr><td><code>combl</code> / <code>combc(x, delayTime, maxDelayTime, decayTime)</code></td><td>Linear / cubic interpolated combs (modulatable delay).</td></tr>
                 <tr><td><code>alpas(x, delayTime, maxDelayTime, decayTime, interp = lagrange)</code></td><td>Schroeder allpass delay &mdash; flat magnitude response, dense echoes; the reverb building block.</td></tr>
-                <tr><td><code>alpasn(x, delayTime, decayTime)</code>, <code>alpasl</code>, <code>alpasc(...)</code></td><td>Interpolation variants, as with comb.</td></tr>
+                <tr><td><code>alpasn(x, delayTime, decayTime)</code>, <code>alpasl</code>, <code>alpasc(...)</code></td><td>Interpolation variants, as with comb; <code>alpasn</code>'s delay time is fixed, as <code>combn</code>'s.</td></tr>
+                <tr><td><code>delayn(x, delayTime, maxDelayTime)</code></td><td>Plain delay line without interpolation. <code>delayTime</code> is fixed, as <code>combn</code>'s.</td></tr>
+                <tr><td><code>delayc(x, delayTime, maxDelayTime)</code></td><td>Plain delay line with cubic interpolation; the delay time may change.</td></tr>
                 <tr><td><code>apverb(x, delayTime, decayTime, n = 6)</code></td><td>A quick random reverb: <code>n</code> chained allpass delays with random times up to <code>delayTime</code>.</td></tr>
             </table>
 

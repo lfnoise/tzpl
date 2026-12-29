@@ -146,15 +146,38 @@ static void handleIsAudioRunning(const char*, const void*, int,
 // Graph command handlers (auto-bundled)
 // ---------------------------------------------------------------------------
 
+// /engine/newNode defName nodeID [arg...] [name value... ...]
+// After the node ID: integers are instantiation arguments, by position (a
+// voice count, a channel count), up to the first string. Each string after
+// that names an input, and the numbers that follow it are its initial
+// values (cyclic over its channels), the only way to give an init-only
+// input a value: /engine/newNode "comb" 100 2 "maxDelayTime" 2.0
 static void handleNewNode(const char*, const void* data, int size,
                            const SenderInfo&, OscDispatcher& d) {
     ::osc::ReceivedMessage msg(::osc::ReceivedPacket(static_cast<const char*>(data), size));
     auto arg = msg.ArgumentsBegin();
+    auto end = msg.ArgumentsEnd();
     const char* defName = arg->AsString(); ++arg;
-    auto nodeID = static_cast<engine::i64>(arg->AsInt32());
+    auto nodeID = static_cast<engine::i64>(arg->AsInt32()); ++arg;
+
+    std::vector<engine::i64> args;
+    for (; arg != end && !arg->IsString(); ++arg) {
+        args.push_back(arg->IsInt32() ? arg->AsInt32()
+                                      : static_cast<engine::i64>(arg->AsFloat()));
+    }
+    std::vector<engine::InputValue> values;
+    for (; arg != end; ++arg) {
+        if (arg->IsString()) {
+            values.push_back({arg->AsString(), {}});
+        } else if (!values.empty()) {
+            values.back().values.push_back(arg->IsInt32() ? arg->AsInt32() : arg->AsFloat());
+        }
+    }
 
     autoBegin(d.engine());
-    engine::newNode(defName, nodeID);
+    if (!values.empty()) engine::newNode(defName, nodeID, args, values);
+    else if (!args.empty()) engine::newNode(defName, nodeID, args);
+    else engine::newNode(defName, nodeID);
     autoGo();
 }
 

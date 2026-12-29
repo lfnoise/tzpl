@@ -43,8 +43,8 @@ fn _apg(x S, delaySec Float, g Float) S =
 	x alpasn(delaySec, delaySec * (6.907755278982137 / (0.0 - g log)));
 
 -- feedback comb with a one-pole damping filter in the loop.
--- delaySec may be a signal; maxDelaySec must be constant.
-fn dampcomb(x S, delaySec AsSignal, maxDelaySec Float, decayTime AsSignal, damp AsSignal) S {
+-- delaySec may be a signal; maxDelaySec must be a constant or known at init.
+fn dampcomb(x S, delaySec AsSignal, maxDelaySec AsSignal, decayTime AsSignal, damp AsSignal) S {
 	let ds = (delaySec * fs()) clip(2.0, maxDelaySec * fs());
 	let y = delayVar(maxDelaySec * fs() + 4.0);
 	let tap = y vread(ds, Interpolation.linear);
@@ -160,7 +160,7 @@ fn rotary(x S, speed AsSignal = 0.7, m AsSignal = 1.0) S {
 
 -- echo: feedback delay mixed with the dry signal.
 fn echo(x S, time AsSignal = 0.4, fb AsSignal = 0.4, m AsSignal = 0.35,
-        maxTime Float = 2.0) S {
+        maxTime AsSignal = 2.0) S {
 	let d = delayVar(maxTime * fs() + 4.0);
 	let tap = d vread((time * fs()) clip(2.0, maxTime * fs()), Interpolation.linear);
 	d <- x + fb * tap;
@@ -170,7 +170,7 @@ fn echo(x S, time AsSignal = 0.4, fb AsSignal = 0.4, m AsSignal = 0.35,
 -- ping pong echoes: two cross-fed delay lines bouncing left/right.
 -- Mono in, stereo out.
 fn pingpong(x S, time AsSignal = 0.3, fb AsSignal = 0.5, m AsSignal = 0.35,
-            maxTime Float = 2.0) S {
+            maxTime AsSignal = 2.0) S {
 	let dl = delayVar(maxTime * fs() + 4.0);
 	let dr = delayVar(maxTime * fs() + 4.0);
 	let ts = (time * fs()) clip(2.0, maxTime * fs());
@@ -184,7 +184,7 @@ fn pingpong(x S, time AsSignal = 0.3, fb AsSignal = 0.5, m AsSignal = 0.35,
 -- multitap delay: one write head, a vector of read taps. times (seconds)
 -- and gains may be vectors; returns the per-tap signals (mix/pan yourself).
 -- Mono in.
-fn multitap(x S, times AsSignal, gains AsSignal, maxTime Float = 2.0) S {
+fn multitap(x S, times AsSignal, gains AsSignal, maxTime AsSignal = 2.0) S {
 	let d = delayVar(maxTime * fs() + 4.0);
 	d <- x;
 	d vread((times * fs()) clip(2.0, maxTime * fs()), Interpolation.linear) * gains
@@ -195,7 +195,7 @@ fn multitap(x S, times AsSignal, gains AsSignal, maxTime Float = 2.0) S {
 -- Stereo in, stereo out.
 fn matrixDelay(x S, timeL AsSignal = 0.375, timeR AsSignal = 0.5,
                fb AsSignal = 0.6, angle AsSignal = 0.5, m AsSignal = 0.35,
-               maxTime Float = 2.0) S {
+               maxTime AsSignal = 2.0) S {
 	let dl = delayVar(maxTime * fs() + 4.0);
 	let dr = delayVar(maxTime * fs() + 4.0);
 	let l = dl vread((timeL * fs()) clip(2.0, maxTime * fs()), Interpolation.linear);
@@ -334,8 +334,8 @@ fn multiFilter(x S, typ AsSignal, freq AsSignal, rq AsSignal) S {
 -- Pitch effects
 
 -- pitch shifter: two-tap crossfaded delay ("granular" shifter). windowSec
--- must be constant; larger windows smear more but warble less.
-fn pitchShift(x S, semitones AsSignal = 0.0, windowSec Float = 0.1) S {
+-- must be a constant or known at init; larger windows smear more but warble less.
+fn pitchShift(x S, semitones AsSignal = 0.0, windowSec AsSignal = 0.1) S {
 	let d = delayVar(windowSec * fs() + 8.0);
 	d <- x;
 	let ratio = semitones asSignal stratio;
@@ -359,7 +359,7 @@ fn _grain(d DelayVar, grainRate S, spreadSamps S, ratio S, maxIdx S, phase0 Floa
 -- ring buffer of the live input at random offsets up to `spread` seconds
 -- back, optionally repitched by `pitch` semitones.
 fn granulator(x S, grainRate AsSignal = 12.0, spread AsSignal = 0.25,
-              pitch AsSignal = 0.0, m AsSignal = 0.5, maxSpread Float = 1.0) S {
+              pitch AsSignal = 0.0, m AsSignal = 0.5, maxSpread AsSignal = 1.0) S {
 	let d = delayVar((maxSpread + 0.05) * fs());
 	d <- x;
 	let gr = grainRate asSignal;

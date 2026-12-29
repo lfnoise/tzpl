@@ -2017,7 +2017,7 @@ osc.<span class="fn">removeHandler</span>(<span class="str">"/trigger"</span>);<
 
 <table>
   <tr><th>Address</th><th>Arguments</th><th>Description</th></tr>
-  <tr><td><code>/engine/newNode</code></td><td><code>s</code> defName, <code>i</code> nodeID</td><td>Create a new node.</td></tr>
+  <tr><td><code>/engine/newNode</code></td><td><code>s</code> defName, <code>i</code> nodeID, then optional <code>i</code> args, then optional <code>s</code> name <code>f</code> values&hellip; groups</td><td>Create a new node. Integers after the ID are instantiation arguments, by position; each string after them names an input, and the numbers that follow it are its initial values (cyclic over its channels), the only way to give an init-only input a value: <code>/engine/newNode "echo" 100 "maxDelayTime" 4.0</code>.</td></tr>
   <tr><td><code>/engine/freeNode</code></td><td><code>i</code> nodeID</td><td>Free a node.</td></tr>
   <tr><td><code>/engine/freeAllNodes</code></td><td><em>none</em></td><td>Free all nodes.</td></tr>
   <tr><td><code>/engine/replaceNode</code></td><td><code>i</code> old, <code>i</code> new, <code>f</code> xfade, <code>i</code> curve</td><td>Replace a node with crossfade.</td></tr>
@@ -2291,7 +2291,7 @@ nats.<span class="fn">removeHandler</span>(<span class="str">"trigger"</span>);<
 
 <table>
   <tr><th>Subject</th><th>Payload</th><th>Description</th></tr>
-  <tr><td><code>engine.newNode</code></td><td><code>defName nodeID</code></td><td>Create a new node.</td></tr>
+  <tr><td><code>engine.newNode</code></td><td><code>defName nodeID [arg...] [name value...]...</code></td><td>Create a new node. Integers after the ID are instantiation arguments, by position; each name after them is an input, and the numbers that follow it are its initial values (cyclic over its channels), the only way to give an init-only input a value: <code>'echo 100 maxDelayTime 4.0'</code>.</td></tr>
   <tr><td><code>engine.freeNode</code></td><td><code>nodeID</code></td><td>Free a node.</td></tr>
   <tr><td><code>engine.freeAllNodes</code></td><td><em>none</em></td><td>Free all nodes.</td></tr>
   <tr><td><code>engine.replaceNode</code></td><td><code>oldID newID xfade curve</code></td><td>Replace a node with crossfade.</td></tr>

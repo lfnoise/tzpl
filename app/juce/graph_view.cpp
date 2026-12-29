@@ -277,7 +277,7 @@ void GraphView::rebuildLayout() {
     auto tf = titleFont();
     auto pf = portFont();
     for (auto& n : vm_.nodes) {
-        juce::String title(n.defName);
+        juce::String title(n.title());
         title << "  #" << juce::String((juce::int64)n.nodeID);
         float w = tf.getStringWidthFloat(title) + 2 * kBoxPadX;
         int rows = std::max((int)n.ins.size(), (int)n.outs.size());
@@ -444,7 +444,7 @@ void GraphView::paint(juce::Graphics& g) {
         auto tcol = n.defMissing || idle ? text.withAlpha(0.5f) : text;
         g.setColour(tcol);
         g.setFont(tf);
-        g.drawText(juce::String(n.defName), titleArea,
+        g.drawText(juce::String(n.title()), titleArea,
                    juce::Justification::centredLeft, true);
         g.setColour(tcol.withAlpha(0.6f));
         g.drawText("#" + juce::String((juce::int64)n.nodeID), titleArea,
