@@ -127,6 +127,23 @@ void TypeChecker::checkSwitchStmt(SwitchStmtNode* stmt) {
     stmt->resolvedType = resultType;
 }
 
+// Checks a tuple pattern's elements against the fields of ttype and binds a
+// named rest (`...rest`) to a tuple of the remaining fields. The caller has
+// checked the element count.
+void TypeChecker::checkTupleElements(TuplePattern* tp, TupleType* ttype, bool isMutable,
+                                     bool inMatch) {
+    for (size_t i = 0; i < tp->elements.size() && i < ttype->fields_.size(); ++i) {
+        checkPattern(tp->elements[i].get(), ttype->fields_[i], isMutable, inMatch);
+    }
+    if (tp->hasRest && !tp->restName.empty()) {
+        Vec<Type*> restFields(rt::STLAllocator<Type*>(nullptr));
+        for (size_t i = tp->elements.size(); i < ttype->fields_.size(); ++i) {
+            restFields.push_back(ttype->fields_[i]);
+        }
+        declareVar(tp->restName, compiler_.tupleType(restFields), isMutable);
+    }
+}
+
 void TypeChecker::checkPattern(Pattern* pat, Type* subjType, bool isMutable, bool inMatch) {
     switch (pat->kind) {
         case Pattern::LiteralPat: {
@@ -237,10 +254,13 @@ void TypeChecker::checkPattern(Pattern* pat, Type* subjType, bool isMutable, boo
                         } else if (tupPat && tupPat->structName.empty() && !caseTuple) {
                             error(pat->loc, "Enum case '" + ep->caseName +
                                   "' has a single field; match it with one pattern");
-                        } else if (tupPat && tupPat->structName.empty() && !tupPat->hasRest &&
-                                   tupPat->elements.size() != caseTuple->fields_.size()) {
+                        } else if (tupPat && tupPat->structName.empty() &&
+                                   (tupPat->hasRest
+                                        ? tupPat->elements.size() > caseTuple->fields_.size()
+                                        : tupPat->elements.size() != caseTuple->fields_.size())) {
                             error(pat->loc, "Enum case pattern has " +
                                   std::to_string(tupPat->elements.size()) +
+                                  (tupPat->hasRest ? " fixed" : "") +
                                   " elements but case data has " +
                                   std::to_string(caseTuple->fields_.size()) + " fields");
                         } else {
@@ -348,19 +368,25 @@ void TypeChecker::checkPattern(Pattern* pat, Type* subjType, bool isMutable, boo
                                         if (!tp->elements.empty()) {
                                             error(pat->loc, "Enum case '" + tp->structName + "' has no data");
                                         }
-                                    } else if (tp->elements.size() == 1) {
+                                    } else if (tp->elements.size() == 1 && !tp->hasRest) {
                                         checkPattern(tp->elements[0].get(), caseType, isMutable, inMatch);
                                     } else {
+                                        // Several patterns, or a trailing `...`:
+                                        // destructure the case's tuple data, as
+                                        // the qualified Name.caseName(...) does.
                                         auto* ttype = dynamic_cast<TupleType*>(caseType);
+                                        size_t n = tp->elements.size();
                                         if (!ttype) {
-                                            error(pat->loc, "Cannot destructure non-tuple enum case data with multiple patterns");
-                                        } else if (tp->elements.size() != ttype->fields_.size()) {
-                                            error(pat->loc, "Enum case pattern has " + std::to_string(tp->elements.size()) +
-                                                  " elements but case data has " + std::to_string(ttype->fields_.size()) + " fields");
+                                            error(pat->loc, "Enum case '" + tp->structName +
+                                                  "' has a single field; match it with one pattern");
+                                        } else if (tp->hasRest ? n > ttype->fields_.size()
+                                                               : n != ttype->fields_.size()) {
+                                            error(pat->loc, "Enum case pattern has " + std::to_string(n) +
+                                                  (tp->hasRest ? " fixed" : "") +
+                                                  " elements but case data has " +
+                                                  std::to_string(ttype->fields_.size()) + " fields");
                                         } else {
-                                            for (size_t j = 0; j < tp->elements.size(); ++j) {
-                                                checkPattern(tp->elements[j].get(), ttype->fields_[j], isMutable, inMatch);
-                                            }
+                                            checkTupleElements(tp, ttype, isMutable, inMatch);
                                         }
                                     }
                                     return;
@@ -420,18 +446,7 @@ void TypeChecker::checkPattern(Pattern* pat, Type* subjType, bool isMutable, boo
                           " elements but subject has " + std::to_string(ttype->fields_.size()));
                 }
             }
-            for (size_t i = 0; i < tp->elements.size() && i < ttype->fields_.size(); ++i) {
-                checkPattern(tp->elements[i].get(), ttype->fields_[i], isMutable, inMatch);
-            }
-            // Rest binding gets a tuple of the remaining fields
-            if (tp->hasRest && !tp->restName.empty()) {
-                Vec<Type*> restFields(rt::STLAllocator<Type*>(nullptr));
-                for (size_t i = tp->elements.size(); i < ttype->fields_.size(); ++i) {
-                    restFields.push_back(ttype->fields_[i]);
-                }
-                TupleType* restType = compiler_.tupleType(restFields);
-                declareVar(tp->restName, restType, isMutable);
-            }
+            checkTupleElements(tp, ttype, isMutable, inMatch);
             pat->resolvedType = ttype;
             break;
         }

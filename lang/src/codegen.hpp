@@ -805,6 +805,8 @@ private:
     // Pattern match code generation
     void genPatternMatch(Pattern* pat, u16 subjReg, Type* subjType,
                          std::vector<u32>& failJumps, bool isMutable = false);
+    void genTupleElementsMatch(TuplePattern* tp, u16 subjReg, TupleType* ttype,
+                               std::vector<u32>& failJumps, bool isMutable);
 
     // Helper for global store in pattern bindings
     void emitGlobalStoreIfNeeded(const std::string& name, u16 reg);

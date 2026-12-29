@@ -1627,18 +1627,18 @@ temp println;              <span class="cmt">-- Temperature(98.6)</span></code><
     <span class="num">0.0</span>
 }</code></pre>
 
-<p>A case with several fields can be matched with one pattern per field, with or without the enum name, or with one pattern that binds the fields together as a tuple, as <code>Shape.rect(dims)</code> does above. With the enum name, a trailing <code>...</code> (or <code>...rest</code>) skips the remaining fields.</p>
+<p>A case with several fields can be matched with one pattern per field, with or without the enum name, or with one pattern that binds the fields together as a tuple, as <code>Shape.rect(dims)</code> does above. A trailing <code>...</code> skips the remaining fields; <code>...rest</code> binds them as a tuple.</p>
 <pre><code><span class="kw">enum</span> Box { flat (<span class="kw">Float</span>, <span class="kw">Float</span>), solid (<span class="kw">Float</span>, <span class="kw">Float</span>, <span class="kw">Float</span>) }
 
 <span class="kw">fn</span> base(b Box) <span class="kw">Float</span> {
     <span class="kw">match</span> (b) {
         flat(w, h): w * h;                <span class="cmt">-- one pattern per field</span>
-        Box.solid(w, d, ...): w * d;      <span class="cmt">-- ... skips the rest</span>
+        solid(w, d, ...): w * d;          <span class="cmt">-- ... skips the rest</span>
     }
 }
 base(Box.flat(<span class="num">2.0</span>, <span class="num">3.0</span>)) println;          <span class="cmt">-- 6.0</span>
 base(Box.solid(<span class="num">4.0</span>, <span class="num">5.0</span>, <span class="num">6.0</span>)) println;    <span class="cmt">-- 20.0</span></code></pre>
-<p>The number of patterns must match the number of fields, unless the last is <code>...</code>; otherwise it is a type error.</p>
+<p>The number of patterns must match the number of fields; with a trailing <code>...</code> there may be fewer, but not more. Otherwise it is a type error.</p>
 
 <div class="note">
     <h4>Built-in Option&lt;T&gt;</h4>

@@ -11,10 +11,12 @@ documentation site as the Changelog page.
 
 - A qualified enum pattern takes one pattern per field: `Shape.rect(w, h)`
   matches a two-field case, as the bare `rect(w, h)` already did; before, it
-  was a parse error ("Expected ')', got ','"). A trailing `...` or `...rest`
-  skips the remaining fields, and a single pattern still binds all the
-  fields as one tuple (`Shape.rect(dims)`). A pattern count that does not
-  match the case is a type error naming the case.
+  was a parse error ("Expected ')', got ','"). In both forms a trailing
+  `...` skips the remaining fields and `...rest` binds them as a tuple
+  (`solid(w, ...rest)`); the bare form refused a rest before. A single
+  pattern still binds all the fields as one tuple (`Shape.rect(dims)`). A
+  pattern count that does not match the case is a type error naming the
+  case.
 - live pattern players are quantized: `play(proxy, events, ..., quant)`
   starts, and `pl replace(events, quant)` switches, on the next beat of a
   `quant`-beat grid, where the old sequence's notes are released. Left

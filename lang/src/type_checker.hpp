@@ -559,6 +559,7 @@ private:
 
     // Pattern checking (validates and introduces bindings)
     void checkPattern(Pattern* pat, Type* subjectType, bool isMutable = false, bool inMatch = false);
+    void checkTupleElements(TuplePattern* tp, TupleType* ttype, bool isMutable, bool inMatch);
 
     // Infer expression types (returns resolved type)
     Type* inferExpr(Expr* expr, Type* expectedType = nullptr);
