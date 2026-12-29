@@ -1627,6 +1627,19 @@ temp println;              <span class="cmt">-- Temperature(98.6)</span></code><
     <span class="num">0.0</span>
 }</code></pre>
 
+<p>A case with several fields can be matched with one pattern per field, with or without the enum name, or with one pattern that binds the fields together as a tuple, as <code>Shape.rect(dims)</code> does above. A trailing <code>...</code> skips the remaining fields; <code>...rest</code> binds them as a tuple.</p>
+<pre><code><span class="kw">enum</span> Box { flat (<span class="kw">Float</span>, <span class="kw">Float</span>), solid (<span class="kw">Float</span>, <span class="kw">Float</span>, <span class="kw">Float</span>) }
+
+<span class="kw">fn</span> base(b Box) <span class="kw">Float</span> {
+    <span class="kw">match</span> (b) {
+        flat(w, h): w * h;                <span class="cmt">-- one pattern per field</span>
+        solid(w, d, ...): w * d;          <span class="cmt">-- ... skips the rest</span>
+    }
+}
+base(Box.flat(<span class="num">2.0</span>, <span class="num">3.0</span>)) println;          <span class="cmt">-- 6.0</span>
+base(Box.solid(<span class="num">4.0</span>, <span class="num">5.0</span>, <span class="num">6.0</span>)) println;    <span class="cmt">-- 20.0</span></code></pre>
+<p>The number of patterns must match the number of fields; with a trailing <code>...</code> there may be fewer, but not more. Otherwise it is a type error.</p>
+
 <div class="note">
     <h4>Built-in Option&lt;T&gt;</h4>
     <p><code>Option&lt;T&gt;</code> is a built-in template enum with cases <code>some T</code> and <code>none</code>. It is returned by map subscript and <code>get(map, key)</code>. See <a href="#maps">Maps</a> and <a href="#templates">Templates</a> for details.</p>
@@ -1824,6 +1837,11 @@ a >= b        <span class="cmt">-- greater or equal</span>
 <pre><code>a && b        <span class="cmt">-- logical and</span>
 a || b        <span class="cmt">-- logical or</span>
 !a            <span class="cmt">-- logical not</span></code></pre>
+<p>On scalars, <code>&&</code> and <code>||</code> short-circuit: the right side is evaluated only when it decides the result. On an array or list of Bools (or Ints, where nonzero is true) they map one level, as comparisons do, and give an array of Bools; <code>@</code> on both operands pairs the elements. Any other element type is a type error.</p>
+<pre><code><span class="kw">let</span> bs = [<span class="kw">true</span>, <span class="kw">false</span>, <span class="kw">true</span>];
+(bs && <span class="kw">false</span>) println;                          <span class="cmt">-- [false, false, false]</span>
+([true, false] @ || [false, false] @) println;      <span class="cmt">-- [true, false]</span>
+([1, 5, 3] &gt; 2 && [true, true, false]) println;     <span class="cmt">-- [false, true, false]</span></code></pre>
 
 <h3 id="bitwise">9.4 Bitwise</h3>
 <pre><code><span class="num">255</span> & <span class="num">15</span>      <span class="cmt">-- bitwise and: 15</span>
@@ -2043,6 +2061,10 @@ Box { v: [[<span class="num">1</span>, <span class="num">2</span>], [<span class
 <span class="cmt">-- @@ unwraps two levels</span>
 <span class="kw">let</span> nested = [[<span class="num">1</span>, <span class="num">2</span>], [<span class="num">3</span>, <span class="num">4</span>]];
 nested @@ process println;           <span class="cmt">-- [[10, 20], [30, 40]]</span></code></pre>
+<p>A lambda value maps the same way, typed or untyped:</p>
+<pre><code><span class="kw">let</span> mag = <span class="kw">fn</span>(j) { j &gt; <span class="num">0.0</span> ? j : <span class="num">0.0</span> - j };
+[-<span class="num">1.5</span>, <span class="num">2.0</span>, -<span class="num">3.0</span>] @ mag println;      <span class="cmt">-- [1.5, 2.0, 3.0]</span></code></pre>
+<p>An <code>@</code> must mark something to map over: a call argument, an operator operand, or a literal element. A bare <code>f @</code> with nothing after it is a type error. To make a function that maps <code>f</code>, write <code>fn(xs) { xs @ f }</code>.</p>
 
 <h3 id="at-binary-operators">12.4 <code>@</code> on Binary Operators</h3>
 <p>On a binary operator <code>@</code> means what it means on a function argument: unwrap
@@ -2103,7 +2125,13 @@ add3([<span class="num">1</span>, <span class="num">2</span>] @1, [<span class="
 
 <span class="cmt">-- A non-mapped argument is broadcast across every combination</span>
 add3([<span class="num">1</span>, <span class="num">2</span>] @1, [<span class="num">10</span>, <span class="num">20</span>] @2, <span class="num">1000</span>) println;
-<span class="cmt">-- [[1011, 1021], [1012, 1022]]</span></code></pre>
+<span class="cmt">-- [[1011, 1021], [1012, 1022]]</span>
+
+<span class="cmt">-- Lambda values work too</span>
+<span class="kw">let</span> plus = <span class="kw">fn</span>(a <span class="kw">Int</span>, b <span class="kw">Int</span>) <span class="kw">Int</span> { a + b };
+plus([<span class="num">1</span>, <span class="num">2</span>] @1, [<span class="num">10</span>, <span class="num">20</span>] @2) println;
+<span class="cmt">-- [[11, 21], [12, 22]]</span></code></pre>
+<p>Dimensions are numbered from <code>@1</code> with no gaps, so <code>@2</code> without an <code>@1</code> is a type error. Cartesian dimensions cannot be combined with <code>@@</code> in the same call, and do not map over a <code>List</code>: use an array or a persistent vector.</p>
 
 <div class="note">
 <h4>Cartesian mapping over persistent vectors</h4>

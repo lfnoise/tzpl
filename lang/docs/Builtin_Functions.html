@@ -2566,9 +2566,9 @@ tag(Option.none) println;      <span class="cmt">-- 'none</span></code></pre>
             <h3>Logical Operators</h3>
             <table>
                 <tr><th>Operator</th><th>Types</th><th>Description</th></tr>
-                <tr><td><code>!</code></td><td>Bool</td><td>Logical NOT.</td></tr>
-                <tr><td><code>&&</code></td><td>Bool</td><td>Logical AND (short-circuit).</td></tr>
-                <tr><td><code>||</code></td><td>Bool</td><td>Logical OR (short-circuit).</td></tr>
+                <tr><td><code>!</code></td><td>Bool</td><td>Logical NOT. Maps over an array or list of Bools.</td></tr>
+                <tr><td><code>&&</code></td><td>Bool</td><td>Logical AND. Short-circuits on scalars; on an array or list of Bools or Ints it maps one level, as comparisons do.</td></tr>
+                <tr><td><code>||</code></td><td>Bool</td><td>Logical OR. Short-circuits on scalars; on an array or list of Bools or Ints it maps one level, as comparisons do.</td></tr>
             </table>
 
             <h3>Concatenation Operator</h3>

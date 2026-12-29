@@ -9,6 +9,14 @@ documentation site as the Changelog page.
 
 ### Added
 
+- A qualified enum pattern takes one pattern per field: `Shape.rect(w, h)`
+  matches a two-field case, as the bare `rect(w, h)` already did; before, it
+  was a parse error ("Expected ')', got ','"). In both forms a trailing
+  `...` skips the remaining fields and `...rest` binds them as a tuple
+  (`solid(w, ...rest)`); the bare form refused a rest before. A single
+  pattern still binds all the fields as one tuple (`Shape.rect(dims)`). A
+  pattern count that does not match the case is a type error naming the
+  case.
 - live pattern players are quantized: `play(proxy, events, ..., quant)`
   starts, and `pl replace(events, quant)` switches, on the next beat of a
   `quant`-beat grid, where the old sequence's notes are released. Left
@@ -156,6 +164,16 @@ documentation site as the Changelog page.
 
 ### Fixed
 
+- In an offline (`--nrt`) render, notes and other changes that a clock
+  handler or a coroutine scheduled at its own beat (`getBeats()`, or after
+  `await delayBeats`) play on that beat's sample. Before, they landed on
+  the next buffer boundary, up to one buffer late; live playback was
+  already exact.
+- A crossfade on an input that several sources are connected to now fades.
+  Before, `setInputX` changed the held value under a mix that kept playing,
+  and `disconnectInputX` cut the mix at once. Such an input now fades like
+  one with a single source, and the hidden mixer is released when the fade
+  ends.
 - A graph def node sized by the graph def's own argument crashed when the
   inner def was not built for sizes 1, 2 and 3 (the widths of its outputs
   were found by asking for those sizes); they are now found from the

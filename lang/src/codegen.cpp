@@ -2305,6 +2305,46 @@ void CodeGen::emitGlobalStoreIfNeeded(const std::string& name, u16 reg) {
     }
 }
 
+// Matches a tuple pattern's elements against the fields of ttype held in
+// subjReg, and binds a named rest (`...rest`) to a tuple of the remaining
+// fields. Shared by plain tuple patterns and unqualified enum case patterns.
+void CodeGen::genTupleElementsMatch(TuplePattern* tp, u16 subjReg, TupleType* ttype,
+                                    std::vector<u32>& failJumps, bool isMutable) {
+    for (size_t i = 0; i < tp->elements.size() && i < ttype->fields_.size(); ++i) {
+        Type* ft = ttype->fields_[i];
+        u16 elemReg = emitFieldGet(ttype, subjReg, (u16)i, ft);
+        genPatternMatch(tp->elements[i].get(), elemReg, ft, failJumps, isMutable);
+    }
+
+    // Rest binding: create sub-tuple from remaining fields
+    if (tp->hasRest && !tp->restName.empty()) {
+        Vec<Type*> restFields(rt::STLAllocator<Type*>(nullptr));
+        for (size_t i = tp->elements.size(); i < ttype->fields_.size(); ++i) {
+            restFields.push_back(ttype->fields_[i]);
+        }
+        TupleType* restType = compiler_.tupleType(restFields);
+        // Phase 4g.2: build the rest tuple from individual field reads
+        // so we transparently handle Inline parents and Inline results.
+        bool inlineRest = restType->repr_ == ts::Type::Repr::Inline;
+        u16 elemBase = nextReg_;
+        u16 cursor = elemBase;
+        for (size_t i = tp->elements.size(); i < ttype->fields_.size(); ++i) {
+            Type* ft = ttype->fields_[i];
+            u16 fieldReg = emitFieldGet(ttype, subjReg, (u16)i, ft);
+            u16 fieldSlotWords = inlineRest ? (u16)typeSlotWords(ft) : 1;
+            emitArgPlacement(cursor, fieldReg, inlineRest ? ft : nullptr);
+            cursor = (u16)(cursor + fieldSlotWords);
+            if (nextReg_ < cursor) { nextReg_ = cursor; if (nextReg_ > maxReg_) maxReg_ = nextReg_; }
+        }
+        u16 restReg = inlineRest ? allocSlot(restType) : allocReg();
+        emitOp(op_make_tuple);
+        emitRegs(restReg, elemBase, (u16)(ttype->fields_.size() - tp->elements.size()));
+        emitPtr(restType);
+        declareLocal(tp->restName, restReg, restType, isMutable);
+        emitGlobalStoreIfNeeded(tp->restName, restReg);
+    }
+}
+
 void CodeGen::genPatternMatch(Pattern* pat, u16 subjReg, Type* subjType,
                                std::vector<u32>& failJumps, bool isMutable) {
     switch (pat->kind) {
@@ -2604,17 +2644,10 @@ void CodeGen::genPatternMatch(Pattern* pat, u16 subjReg, Type* subjType,
                         emitPtr(pat->enumCaseDataType);
                     }
 
-                    if (tp->elements.size() == 1) {
+                    if (tp->elements.size() == 1 && !tp->hasRest) {
                         genPatternMatch(tp->elements[0].get(), valReg, pat->enumCaseDataType, failJumps, isMutable);
-                    } else {
-                        auto* ttype = dynamic_cast<TupleType*>(pat->enumCaseDataType);
-                        if (ttype) {
-                            for (size_t i = 0; i < tp->elements.size() && i < ttype->fields_.size(); ++i) {
-                                Type* ft = ttype->fields_[i];
-                                u16 elemReg = emitFieldGet(ttype, valReg, (u16)i, ft);
-                                genPatternMatch(tp->elements[i].get(), elemReg, ft, failJumps, isMutable);
-                            }
-                        }
+                    } else if (auto* ttype = dynamic_cast<TupleType*>(pat->enumCaseDataType)) {
+                        genTupleElementsMatch(tp, valReg, ttype, failJumps, isMutable);
                     }
                 }
                 break;
@@ -2671,39 +2704,7 @@ void CodeGen::genPatternMatch(Pattern* pat, u16 subjReg, Type* subjType,
                 break;
             }
 
-            for (size_t i = 0; i < tp->elements.size() && i < ttype->fields_.size(); ++i) {
-                Type* ft = ttype->fields_[i];
-                u16 elemReg = emitFieldGet(ttype, subjReg, (u16)i, ft);
-                genPatternMatch(tp->elements[i].get(), elemReg, ft, failJumps, isMutable);
-            }
-
-            // Rest binding: create sub-tuple from remaining fields
-            if (tp->hasRest && !tp->restName.empty()) {
-                Vec<Type*> restFields(rt::STLAllocator<Type*>(nullptr));
-                for (size_t i = tp->elements.size(); i < ttype->fields_.size(); ++i) {
-                    restFields.push_back(ttype->fields_[i]);
-                }
-                TupleType* restType = compiler_.tupleType(restFields);
-                // Phase 4g.2: build the rest tuple from individual field reads
-                // so we transparently handle Inline parents and Inline results.
-                bool inlineRest = restType->repr_ == ts::Type::Repr::Inline;
-                u16 elemBase = nextReg_;
-                u16 cursor = elemBase;
-                for (size_t i = tp->elements.size(); i < ttype->fields_.size(); ++i) {
-                    Type* ft = ttype->fields_[i];
-                    u16 fieldReg = emitFieldGet(ttype, subjReg, (u16)i, ft);
-                    u16 fieldSlotWords = inlineRest ? (u16)typeSlotWords(ft) : 1;
-                    emitArgPlacement(cursor, fieldReg, inlineRest ? ft : nullptr);
-                    cursor = (u16)(cursor + fieldSlotWords);
-                    if (nextReg_ < cursor) { nextReg_ = cursor; if (nextReg_ > maxReg_) maxReg_ = nextReg_; }
-                }
-                u16 restReg = inlineRest ? allocSlot(restType) : allocReg();
-                emitOp(op_make_tuple);
-                emitRegs(restReg, elemBase, (u16)(ttype->fields_.size() - tp->elements.size()));
-                emitPtr(restType);
-                declareLocal(tp->restName, restReg, restType, isMutable);
-                emitGlobalStoreIfNeeded(tp->restName, restReg);
-            }
+            genTupleElementsMatch(tp, subjReg, ttype, failJumps, isMutable);
             break;
         }
 
