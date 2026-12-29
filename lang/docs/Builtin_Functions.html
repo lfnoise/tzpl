@@ -463,6 +463,12 @@ lcm(7, 13)     <span class="cmt">-- 91</span>
 lcm(0, 5)      <span class="cmt">-- 0</span>
 lcm(-4, 6)     <span class="cmt">-- 12</span></code></pre>
 
+            <div class="note">
+                <h4>Signs and the lattice laws</h4>
+                <p>Divisibility does not order the integers: <code>a</code> divides <code>-a</code> and <code>-a</code> divides <code>a</code>. It is a lattice only with each number identified with its negative, so <code>gcd</code> and <code>lcm</code> return the non-negative one, as C++ <code>std::gcd</code>, Python's <code>math.gcd</code> and Haskell do. <code>gcd(a, 0)</code> is <code>|a|</code> and <code>gcd(0, 0)</code> is 0. A non-negative gcd is also what keeps a <code>Fraction</code>'s denominator positive when it is reduced.</p>
+                <p>The lattice laws hold with <code>|a|</code> where <code>a</code> stands alone: commutativity, associativity and both distributive laws as usual; absorption as <code>lcm(a, gcd(a, b)) == abs(a)</code> and <code>gcd(a, lcm(a, b)) == abs(a)</code>; idempotence as <code>gcd(a, a) == abs(a)</code>; and <code>gcd(a, b) * lcm(a, b) == abs(a * b)</code>.</p>
+            </div>
+
             <a href="#top" class="back-to-top">&uarr; Back to top</a>
         </div>
 
