@@ -5,10 +5,53 @@ in [git](https://github.com/lfnoise/tzpl/commits/main); this file records
 the changes worth knowing about as a user of the platform. Rendered on the
 documentation site as the Changelog page.
 
-## Unreleased
+## v0.4.0 (29 December 2026)
 
 ### Added
 
+- Graph defs: `defGraph(name, fn)` (`import graphdef.*;`) patches defs that
+  are already registered into a graph that plays as one node. No compiler
+  is involved, so a platform without one can still build patches, from
+  the ugen library below. `ugen(def, args)` adds a node and feeds its
+  inputs by position or name; `inlet`, `control` and `outlet` declare the
+  graph's own ports; `node`, `input` and `out` allow loops. Inside the
+  engine a graph def is a subgraph node: its inner nodes are sorted when
+  it is defined and read each other's buffers directly, and to the rest of
+  the graph it is an ordinary node (edits mid-block, crossfades, `setInput`
+  by inlet name, feedback). An inlet named `notes` feeding a voiced def
+  makes the graph def voiced.
+- Static plugins, for platforms with no compiler: defs can be linked into
+  the app instead of loaded as dylibs. Running a script that defines defs
+  with `TZPL_STATIC_PLUGIN_OUT=<dir>` writes their C++, and building with
+  `-DTZPL_STATIC_PLUGINS_DIR=<dir>` links them in and registers them on
+  every engine. With `-DTZPL_NO_COMPILER=ON` (or `TZPL_NO_COMPILER=1` in
+  the environment), `defSynth` uses a def that is already registered by
+  that name, and otherwise fails with an error that points to `defGraph`.
+- Instantiation arguments: a def can be sized when a node is made, with
+  `newNode(def, id, args)` or `play(def, [4])` / `play(def, ["chans": 4])`.
+  In a synthdef, `arg("chans", 2)` gives a size that depends on the
+  argument; it can be used wherever a channel count or shape goes, and
+  sizes computed from it (`n * 2`, `n // 2`) are exact. One plugin then
+  serves every size. `defSynth(fn, name, sizes)` also builds specialised
+  code for the listed sizes, and graph defs take arguments (`arg`, and
+  inner node sizes computed from them). The app's graph view shows a node's
+  own port shapes and arguments.
+- The voice count of a voiced def can be chosen per node: `newNode(def, id,
+  [voices])` runs up to the count the plugin was built for, and a def built
+  with `defSynthVoices` takes any count (measured at 1.04 to 1.36 times the
+  cost of a fixed count with every voice playing).
+- `music.play`: `play(..., quant)` starts, and `replace(p, events, quant)`
+  switches, on the next beat of a `quant`-beat grid (0: now), releasing
+  the old sequence's notes there. An endless stream can be swapped on the
+  beat or the bar.
+- `setInput` takes a map of inputs: `node setInput(['cutoff: 900.0, 'res:
+  0.5])`, with optional ramp time and curve, Symbol or String keys. A live
+  proxy's `p <- [...]` now sends all its values in one bundle this way, and
+  takes Symbol keys (`p <- ['freq: 130.0]`).
+- `trigger`, `toggle`, `choice`, `noteParam`, the random generators
+  (`frand`, `irand`, `exprand`, `coin`), the noise colours, `velvet`, the
+  `dust` family and `lfnoise0`/`1`/`3` take a shape in place of a channel
+  count, as `control` already did.
 - A qualified enum pattern takes one pattern per field: `Shape.rect(w, h)`
   matches a two-field case, as the bare `rect(w, h)` already did; before, it
   was a parse error ("Expected ')', got ','"). In both forms a trailing
@@ -164,6 +207,21 @@ documentation site as the Changelog page.
 
 ### Fixed
 
+- `spectralChain` effects were silent no-ops: the processed frame never
+  reached the inverse FFT, the body read the previous hop, two chains of
+  the same size shared a frame, and an identity body had a gain of
+  fftSize/hopSize. They now work, with an identity body being the input
+  delayed by fftSize, and new helpers (`specMag`, `specPhase`, `specPolar`
+  and others) for writing them.
+- `at()` and `after()` on the default clock fired their handler twice, or
+  again and again at the same beat, which hung NRT renders and could crash
+  a live session. They fire once.
+- `music.play`'s `replace` played everything after it late (a replace at
+  beat 1.3 was not heard until beat 3.0), and cut held notes at the call.
+  The new sequence now starts on time, and the old one plays up to the
+  switch.
+- A meter or scope on a node that is not running (cut off, or not yet
+  connected) shows silence. It froze at the node's last level.
 - In an offline (`--nrt`) render, notes and other changes that a clock
   handler or a coroutine scheduled at its own beat (`getBeats()`, or after
   `await delayBeats`) play on that beat's sample. Before, they landed on
