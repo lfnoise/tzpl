@@ -528,6 +528,26 @@ void engine::createPassArgsNode(Engine* e) {
 }
 
 // ===========================================================================
+// failalloc
+// ===========================================================================
+
+static tzpl_SynthData* FailAlloc_alloc(int32_t) { return nullptr; }
+
+void engine::createFailAllocNode(Engine* e) {
+    NodeDefInfo info{};
+    info.name = "failalloc";
+    info.num_ins = 1;
+    info.num_outs = 1;
+    info.ins = portArray({PortInfo{"in", f32Type(2)}});
+    info.outs = portArray({PortInfo{"out", f32Type(2)}});
+    info.funs.alloc = FailAlloc_alloc;
+    info.funs.free = freeT<tzpl_SynthData>;
+    info.funs.init = initNone;
+    info.funs.process = Pass_process<f32>;
+    addNodeDef(e, info);
+}
+
+// ===========================================================================
 // rec -- records its input
 // ===========================================================================
 

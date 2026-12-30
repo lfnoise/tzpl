@@ -1539,6 +1539,46 @@ void testSubgraphs() {
         copyNodeDefs(r.e, r2.e);
         check(r2.now([&] { newNode("bad", 12); }) == tzpl_errNone, "graph defs are copied to another engine");
     }
+    {
+        // A node whose construction fails part way leaves nothing behind:
+        // not its ID in the silo's NRT table (which once kept a pointer to
+        // the freed node, so the ID stayed taken until a restart), nor a
+        // reference to its def.
+        gCase = "graph def: a node that fails to build";
+        Rig r(64, 64);
+        createAddOpNode(r.e);
+        createFailAllocNode(r.e);
+        GraphDefDesc d;
+        d.name = "gfail";
+        d.nodes = {"+", "failalloc"};   // the first inner node builds, the second fails
+        d.links = {{0, 0, 1, 0}};
+        d.inlets = {{"x", {{0, 0}}}};
+        d.outlets = {{"out", 1, 0}};
+        check(defineGraph(r.e, d) == tzpl_errNone, "defineGraph gfail");
+        Silo& s = r.e->silos_[0];
+        NodeDef* gdef = getNodeDef(r.e, "gfail");
+        NodeDef* fdef = getNodeDef(r.e, "failalloc");
+        int gRefs = gdef->refCount_, fRefs = fdef->refCount_;
+
+        // a node already in the bin the failing IDs hash to
+        i64 const id = 40, sameBin = id + (i64)kHashBins;
+        check(r.now([&] { newNode("+", sameBin); }) == tzpl_errNone, "a node in the same bin");
+        for (int k = 0; k < 2; ++k) {
+            check(r.now([&] { newNode("gfail", id); }) == tzpl_errInternal,
+                  std::format("newNode of the graph def fails (try {})", k + 1));
+            check(s.nrt_getNode(id) == nullptr, "its ID is not in the NRT table");
+            check(s.nrt_nodeTable_[id & kHashMask] == s.nrt_getNode(sameBin)
+                  && s.nrt_getNode(sameBin)->nrt_list.next == nullptr,
+                  "the bin holds only the other node");
+        }
+        check(r.now([&] { newNode("failalloc", id); }) == tzpl_errInternal, "newNode of the failing def itself fails");
+        check(s.nrt_getNode(id) == nullptr, "and leaves no entry either");
+        check(gdef->refCount_ == gRefs && fdef->refCount_ == fRefs, "the def references are given back");
+        check(r.now([&] { newNode("+", id); connect({id, 0}, kOut); }) == tzpl_errNone, "the ID is free for a new node");
+        check(r.now([&] { freeAllNodes(); }) == tzpl_errNone, "free all");
+        r.renderTo(256);
+        check(s.nrt_getNode(id) == nullptr && s.nrt_getNode(sameBin) == nullptr, "both nodes gone after free all");
+    }
 }
 
 } // namespace

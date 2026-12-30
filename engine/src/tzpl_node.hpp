@@ -399,6 +399,12 @@ struct Node {
     // `shape`: the node's port shapes and arguments (nullptr: the def's own).
     tzpl_SynthData* setupSynth(Engine* e, NodeDefInfo const& info,
                                NodeShape const* shape = nullptr);
+    // Free the synth, the port arrays and the voicer (the destructor, and a
+    // constructor that throws part way).
+    void releaseParts();
+    // Enter / leave the silo's NRT table by ID (nodeID >= 0 only).
+    void linkNRT();
+    void unlinkNRT();
 };
 
 void deleteNodes(Node* node);
