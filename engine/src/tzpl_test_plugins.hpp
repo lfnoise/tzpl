@@ -84,6 +84,10 @@ void createVoicedArgsTestNode(Engine* e);
 void createPassArgsNode(Engine* e);
 extern int passNMonoInstances;
 
+// failalloc: in and out stereo f32, like "+"'s; its alloc always fails, so
+// every newNode of it (or of a graph def holding it) fails part way.
+void createFailAllocNode(Engine* e);
+
 // rec: records every sample of its input (any shape, f32) into
 // recordings[name][channel], from its first processed block on; outputs a
 // mono 0 so it can be pulled into the graph by connecting it to Audio Out.

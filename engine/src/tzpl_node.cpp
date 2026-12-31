@@ -322,8 +322,13 @@ Node::Node(Engine* e, Silo* silo, NodeDefInfo const& info)
     ++numNodesCreated;
 #endif
     started_ = true; // hidden nodes run from the block they are spliced in
-    synth = setupSynth(e, info);
-    init();
+    try {
+        synth = setupSynth(e, info);
+        init();
+    } catch (...) {
+        releaseParts();
+        throw;
+    }
 }
 
 tzpl_SynthData* Node::setupSynth(Engine* e, NodeDefInfo const& info, NodeShape const* shape) {
@@ -355,16 +360,6 @@ tzpl_SynthData* Node::setupSynth(Engine* e, NodeDefInfo const& info, NodeShape c
     synth->fs = e->streamParams_.sampleRate;
     synth->sd = 1. / synth->fs;
 
-    if (nodeID >= 0) {
-        // put Node into nodeTable of silo.
-        u32 bin = nodeID & kHashMask;
-        Node* head = silo_->nrt_nodeTable_[bin];
-        if (head) head->nrt_list.prev = this;
-        nrt_list.prev = nullptr;
-        nrt_list.next = head;
-        silo_->nrt_nodeTable_[bin] = this;
-    }
-
     ins.resize(info.num_ins);
     abiIns_.resize(info.num_ins);
     for (int i = 0; i < info.num_ins; ++i) {
@@ -377,7 +372,7 @@ tzpl_SynthData* Node::setupSynth(Engine* e, NodeDefInfo const& info, NodeShape c
         int n = tzpl::chans(port.type_.shape);
         port.chans_ = n;
         port.chanPtrs_ = new void*[n];
-        port.ownBufs_ = new void*[n];
+        port.ownBufs_ = new void*[n](); // null until allocated: see releaseParts
         port.isConst_ = new u8[n];
         port.version_ = new u32[n];
         port.ownVersion_ = new u32[n];
@@ -412,7 +407,7 @@ tzpl_SynthData* Node::setupSynth(Engine* e, NodeDefInfo const& info, NodeShape c
         if (shape) port.type_.shape = shape->outs[i];
         int n = tzpl::chans(port.type_.shape);
         port.chans_ = n;
-        port.bufs_ = new void*[n];
+        port.bufs_ = new void*[n]();
         port.isConst_ = new u8[n]();
         port.version_ = new u32[n]();
         allocChannelBuffers(port.bufs_, n, maxBlock, pi.type.elem);
@@ -432,65 +427,76 @@ Node::Node(Engine* e, Silo* silo, NodeDef* def, i64 nodeID, NodeShape const* sha
     ++numNodesCreated;
 #endif
 
-    if (def) def->refCount_++;
-
-    NodeDefInfo& info = def->info_;
-    // A def with arguments is always built through them, so that a node made
-    // with none is the same as one made with every default spelled out.
-    NodeShape defaults;
-    if (!shape && info.argDefs.num_args > 0) {
-        tzpl_SErr err = resolveNodeShape(def, {}, defaults);
-        if (err != tzpl_errNone) { def->refCount_--; throw err; }
-        shape = &defaults;
-    }
-    int voices = shape ? shape->voices : 0;
-    // (true for a graph def with arguments too, whose voiced inner node is sized)
-    bool sized = info.argDefs.num_args > 0;
-    synth = setupSynth(e, info, shape);
-    // Initial values, before anything reads the inputs: the inner nodes of
-    // a graph def (which read the outer inputs at their init) and init.
-    if (inits) {
-        for (InputInit const& v : *inits) {
-            InPort& port = ins[v.port];
-            if (v.values.empty()) continue;
-            for (int c = 0; c < port.chans_; ++c) {
-                f64 x = v.values[(usize)c % v.values.size()];
-                port.stages_[c].value = x;
-                fillBuffer(port.ownBufs_[c], port.type_.elem, x, 0, synth->maxBlock);
-            }
+    def->refCount_++;
+    // Construction can throw (a failed allocation, an inner node of a graph
+    // def refusing). Then no destructor runs: release what was made, and
+    // enter the node in the silo's NRT table only once it is complete, or
+    // the table would keep a pointer to the freed node and its ID would stay
+    // taken (newNode: errNodeIDAlreadyTaken) until the engine is restarted.
+    try {
+        NodeDefInfo& info = def->info_;
+        // A def with arguments is always built through them, so that a node made
+        // with none is the same as one made with every default spelled out.
+        NodeShape defaults;
+        if (!shape && info.argDefs.num_args > 0) {
+            tzpl_SErr err = resolveNodeShape(def, {}, defaults);
+            if (err != tzpl_errNone) throw err;
+            shape = &defaults;
         }
-    }
-    if (def->graph_) buildSubgraph(e, this);
-
-    if (info.voiced) {
-        notesPort_ = def->inputIndex("notes");
-        if (notesPort_ >= 0) {
-            InPort const& np = ins[notesPort_];
-            int rows = (int)np.type_.shape.dims[2];
-            int cols = (int)np.type_.shape.dims[3];
-            // A sized instance has as many voices as its `notes` has rows;
-            // the def's maxVoices is the count at the default arguments.
-            int maxVoices = (!sized && info.maxVoices > 0) ? std::min(info.maxVoices, rows) : rows;
-            // A node may be limited to fewer voices than the plugin was
-            // built for: the allocator then never uses the upper rows, which
-            // stay at their defaults (gate 0), and the plugin skips them.
-            if (voices > 0) maxVoices = std::min(maxVoices, voices);
-            voicer_ = new NoteVoicer(maxVoices, cols - 1);
-            if (info.noteDefaults) {
-                // Every row starts at the column defaults (gate column 0).
-                voicer_->defaults.assign(info.noteDefaults, info.noteDefaults + cols);
-                voicer_->defaults[0] = 0.f;
-                InPort& np = ins[notesPort_];
-                for (int c = 0; c < np.chans_; ++c) {
-                    f64 v = voicer_->defaults[c % cols];
-                    np.stages_[c].value = v;
-                    fillBuffer(np.ownBufs_[c], np.type_.elem, v, 0, synth->maxBlock);
+        int voices = shape ? shape->voices : 0;
+        // (true for a graph def with arguments too, whose voiced inner node is sized)
+        bool sized = info.argDefs.num_args > 0;
+        synth = setupSynth(e, info, shape);
+        // Initial values, before anything reads the inputs: the inner nodes of
+        // a graph def (which read the outer inputs at their init) and init.
+        if (inits) {
+            for (InputInit const& v : *inits) {
+                InPort& port = ins[v.port];
+                if (v.values.empty()) continue;
+                for (int c = 0; c < port.chans_; ++c) {
+                    f64 x = v.values[(usize)c % v.values.size()];
+                    port.stages_[c].value = x;
+                    fillBuffer(port.ownBufs_[c], port.type_.elem, x, 0, synth->maxBlock);
                 }
             }
         }
-    }
+        if (def->graph_) buildSubgraph(e, this);
 
-    if (runInit) init();
+        if (info.voiced) {
+            notesPort_ = def->inputIndex("notes");
+            if (notesPort_ >= 0) {
+                InPort const& np = ins[notesPort_];
+                int rows = (int)np.type_.shape.dims[2];
+                int cols = (int)np.type_.shape.dims[3];
+                // A sized instance has as many voices as its `notes` has rows;
+                // the def's maxVoices is the count at the default arguments.
+                int maxVoices = (!sized && info.maxVoices > 0) ? std::min(info.maxVoices, rows) : rows;
+                // A node may be limited to fewer voices than the plugin was
+                // built for: the allocator then never uses the upper rows, which
+                // stay at their defaults (gate 0), and the plugin skips them.
+                if (voices > 0) maxVoices = std::min(maxVoices, voices);
+                voicer_ = new NoteVoicer(maxVoices, cols - 1);
+                if (info.noteDefaults) {
+                    // Every row starts at the column defaults (gate column 0).
+                    voicer_->defaults.assign(info.noteDefaults, info.noteDefaults + cols);
+                    voicer_->defaults[0] = 0.f;
+                    InPort& np = ins[notesPort_];
+                    for (int c = 0; c < np.chans_; ++c) {
+                        f64 v = voicer_->defaults[c % cols];
+                        np.stages_[c].value = v;
+                        fillBuffer(np.ownBufs_[c], np.type_.elem, v, 0, synth->maxBlock);
+                    }
+                }
+            }
+        }
+
+        if (runInit) init();
+    } catch (...) {
+        releaseParts();
+        releaseNodeDef(e, def);
+        throw;
+    }
+    if (nodeID >= 0) linkNRT();
 }
 
 Node::~Node() {
@@ -517,7 +523,24 @@ Node::~Node() {
         }
     }
 
-    funs.free(synth);
+    releaseParts();
+
+    // Release the def reference. May unload a superseded dylib.
+    if (def) {
+        releaseNodeDef(engine, def);
+    }
+
+    if (nodeID >= 0) unlinkNRT();
+#if DEBUG_NODES
+    ++numNodesDeleted;
+#endif
+}
+
+// What setupSynth and the constructors allocate, for the destructor and for
+// a constructor that throws part way: every pointer is null until made.
+void Node::releaseParts() {
+    if (synth && funs.free) funs.free(synth);
+    synth = nullptr;
 
     for (InPort& p : ins) {
         freeChannelBuffers(p.ownBufs_, p.chans_);
@@ -538,22 +561,27 @@ Node::~Node() {
         delete[] p.version_;
     }
     delete voicer_;
+    voicer_ = nullptr;
+    ins.clear();
+    outs.clear();
+}
 
-    // Release the def reference. May unload a superseded dylib.
-    if (def) {
-        releaseNodeDef(engine, def);
-    }
+// The silo's NRT table, by node ID (newNode's "ID already taken" check and
+// every lookup by ID before the node reaches the audio thread).
+void Node::linkNRT() {
+    u32 bin = nodeID & kHashMask;
+    Node* head = silo_->nrt_nodeTable_[bin];
+    if (head) head->nrt_list.prev = this;
+    nrt_list.prev = nullptr;
+    nrt_list.next = head;
+    silo_->nrt_nodeTable_[bin] = this;
+}
 
-    // remove from nrt_list
-    if (nodeID >= 0) {
-        int bin = nodeID & kHashMask;
-        if (nrt_list.next) nrt_list.next->nrt_list.prev = nrt_list.prev;
-        if (nrt_list.prev) nrt_list.prev->nrt_list.next = nrt_list.next;
-        else silo_->nrt_nodeTable_[bin] = nrt_list.next;
-    }
-#if DEBUG_NODES
-    ++numNodesDeleted;
-#endif
+void Node::unlinkNRT() {
+    u32 bin = nodeID & kHashMask;
+    if (nrt_list.next) nrt_list.next->nrt_list.prev = nrt_list.prev;
+    if (nrt_list.prev) nrt_list.prev->nrt_list.next = nrt_list.next;
+    else silo_->nrt_nodeTable_[bin] = nrt_list.next;
 }
 
 void Node::borrowOutput(int k, OutPort const& src) {
