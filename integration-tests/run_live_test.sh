@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# The live proxy system (lang/modules/live*): eight stages.
+# The live proxy system (lang/modules/live*): ten stages.
 #   1. live.plan  -- pure planning layer (scans, op ordering, quant math)
 #   2. live.proxy -- functional choreography, engine stopped (bundles inline)
 #   3. live.graph -- graph def sources (`p <- fn() G`, `p <- "name"`), the same way
 #   4. live.init  -- init-only inputs: values given at newNode, a changed
 #      value makes the source anew
 #   5. live.pattern -- pattern proxies (auto-derived Voice, player lifecycle)
-#   6. NRT render -- a full session rendered offline; output must be audible
-#   7. NRT null -- one session with synthdef sources and with graph def
+#   6. live.freeall -- after "free all nodes": ids forgotten, redefine builds
+#      afresh, play makes a lost source anew with the sources it reads
+#   7. NRT render -- a full session rendered offline; output must be audible
+#   8. NRT null -- one session with synthdef sources and with graph def
 #      sources; the two renders must agree
-#   8. NRT init level -- an init-only value is heard, before and after a set
-#   9. NRT pattern quant -- a pattern player starts and switches on the
+#   9. NRT init level -- an init-only value is heard, before and after a set
+#  10. NRT pattern quant -- a pattern player starts and switches on the
 #      quant grid, and releases the old sequence there
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -36,6 +38,7 @@ run_stage "live.proxy"   live_proxy_check.x   "LIVE PROXY ALL PASS"
 run_stage "live.graph"   live_graph_check.x   "LIVE GRAPH ALL PASS"
 run_stage "live.init"    live_init_check.x    "LIVE INIT ALL PASS"
 run_stage "live.pattern" live_pattern_check.x "LIVE PATTERN ALL PASS"
+run_stage "live.freeall" live_freeall_check.x "LIVE FREEALL ALL PASS"
 
 "$APP" --nogui --nrt /tmp/live_nrt.wav --duration 10 "${MODS[@]}" \
     "$SCRIPTS/live_nrt_render.x" >/dev/null 2>&1

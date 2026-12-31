@@ -1880,6 +1880,12 @@ seconds first:</p>
 <pre><code><span class="cmt">-- stop cell:</span>
 endAll(<span class="num">2.0</span>) await;
 engineStop();</code></pre>
+<p>The app's &ldquo;free all nodes&rdquo; button (or <code>freeAllNodes</code> in
+a script) stops proxies too: it frees their nodes along with everything else.
+The proxies keep their definitions and stored parameters, and stop playing. Run
+<code>p play</code> to hear one again: it remakes the proxy's last source, and
+the sources of the proxies it reads. Or redefine it with <code>&lt;-</code>,
+which builds it afresh.</p>
 <p>Proxies work unchanged inside an offline render &mdash; the same session code
 writes a WAV under <code>renderNRT</code> (see
 <a href="#render">chapter 9</a>).</p>
@@ -2088,15 +2094,21 @@ pad &lt;- <span class="kw">fn</span>() <span class="typ">G</span> {
 pad play;</code></pre>
 <pre><code>pad set(<span class="str">"freq"</span>, <span class="num">147.0</span>);</code></pre>
 <p>In a <code>G</code> graph, <code>pad g</code> reads another proxy, as
-<code>pad()</code> does in an <code>S</code> graph. Here an echo listens to the
-pad:</p>
-<pre><code><span class="kw">let</span> echo = ndef(<span class="num">2</span>);
-echo &lt;- <span class="kw">fn</span>() <span class="typ">G</span> { pad g combn(<span class="num">0.25</span>, <span class="num">3.0</span>) * <span class="num">0.4</span> };
-echo play;</code></pre>
+<code>pad()</code> does in an <code>S</code> graph. Here a flanger listens to
+the pad:</p>
+<pre><code><span class="kw">let</span> flange = ndef(<span class="num">2</span>);
+flange &lt;- <span class="kw">fn</span>() <span class="typ">G</span> { pad g flanger(<span class="num">0.1</span>, <span class="num">1.0</span>, <span class="num">0.7</span>, <span class="num">1.0</span>) * <span class="num">0.6</span> };
+flange play;</code></pre>
+<p>The arguments are the sweep rate in Hz, the depth, the feedback and the
+mix. A mix of <code>1.0</code> makes the flanger's output the delayed signal
+alone. The pad is still playing, so you hear it summed with its own delayed
+copy. As the delay sweeps, the notches that sum makes move through the pad's
+harmonics. An echo would be a poor choice here: a delayed copy of a steady
+tone sounds the same as the tone, so its echoes can't be heard.</p>
 <p>A proxy can also be given the name of any def already registered: a graph
 def of yours, a library def, or one made with <code>defSynth</code>. This
 crossfades the pad to the <code>wobble</code> graph def of &sect;13.1, and the
-echo keeps listening:</p>
+flanger keeps listening:</p>
 <pre><code>pad &lt;- <span class="str">"wobble"</span>;</code></pre>
 <pre><code><span class="cmt">-- stop cell:</span>
 endAll(<span class="num">1.0</span>) <span class="kw">await</span>;</code></pre>
