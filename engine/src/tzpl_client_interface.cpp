@@ -1294,6 +1294,7 @@ struct BundleOp
     // to `out`, and journal any topology changes into `edits`. Runs on the
     // submitting (NRT) thread.
     virtual tzpl_SErr apply(Engine* e, Silo* s, CommandList& out, ShadowEdits& edits) = 0;
+    virtual bool freesAll() const { return false; }
 };
 
 struct CmdBundle
@@ -1865,6 +1866,7 @@ struct FreeAllNodesOp : BundleOp
         edits.push_back({ShadowEdit::Clear});
         return tzpl_errNone;
     }
+    bool freesAll() const override { return true; }
 };
 
 struct NewNodeOp : BundleOp
@@ -2080,7 +2082,9 @@ tzpl_SErr sched(int silo, int clock, f64 beat, SchedPolicy policy) {
     // shadow journal is discarded with them (nothing was committed).
     CommandList cmds;
     ShadowEdits edits;
+    bool freesAll = false;
     for (BundleOp* op = tBundle.head; op; op = op->next_) {
+        freesAll = freesAll || op->freesAll();
         tzpl_SErr err = op->apply(e, s, cmds, edits);
         if (err != tzpl_errNone) {
             {
@@ -2094,6 +2098,7 @@ tzpl_SErr sched(int silo, int clock, f64 beat, SchedPolicy policy) {
         }
     }
     tBundle.reset();
+    if (freesAll) s->freeAllCount_.fetch_add(1, std::memory_order_relaxed);
 
     // The shadow commit travels as the bundle's LAST command: it executes
     // when the bundle does (wherever scheduling lands it), so the graph
@@ -2213,6 +2218,11 @@ tzpl_SErr freeAllNodes() {
     if (!tBundle.engine) return tzpl_errNoActiveBundle;
     tBundle.add(new FreeAllNodesOp(new RemoveAllNodesCmd{}));
     return tzpl_errNone;
+}
+
+i64 freeAllCount(Engine* e, int silo) {
+    if (!e || silo < 0 || silo >= (int)e->silos_.size()) return -1;
+    return e->silos_[silo].freeAllCount_.load(std::memory_order_relaxed);
 }
 
 tzpl_SErr channelOffset(i32 offset) {

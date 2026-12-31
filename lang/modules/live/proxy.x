@@ -20,6 +20,12 @@
 --     verb amp(0.5);                -- monitor volume (dependents unaffected)
 --     endAll(2.0);                  -- fade everything out and free it
 --
+-- "Free all nodes" (the app's panic button, or freeAllNodes in a script)
+-- frees the proxies' nodes with everything else. The module notices at its
+-- next call in that silo: the proxies go silent and stop playing, keeping
+-- their definitions and stored params. `<-` builds a proxy afresh, and play
+-- re-makes the source it had, with the sources of the proxies it reads.
+--
 -- A source can also be a graph def of precompiled ugens (import
 -- graphugens), ready at once with no compile, or any registered def:
 --
@@ -95,6 +101,8 @@ struct ProxyState {
     vol Float,                  -- last monitor volume (survives reshape)
     reads [(Int, Int)],         -- (referenced proxy serial, own inlet port)
     tap Int,                    -- meter tap id, 0 = no meter
+    lost Bool,                  -- its source was freed by "free all nodes":
+                                -- play (or a reader's rebuild) makes it anew
 }
 
 struct Proxy {
@@ -157,6 +165,52 @@ fn _fade(p Proxy) Float {
 fn _curve(p Proxy) FadeCurve = (*_siloDefaults(p.silo)).curve;
 
 ---------------------------------------------------------------------------
+-- After "free all nodes"
+--
+-- The engine counts the bundles holding freeAllNodes each silo is sent
+-- (freeAllCount). Every call that acts on a proxy compares that count to
+-- the one last seen; when it has moved, every node of the silo's proxies
+-- is gone, so their ids are forgotten: no anchor, source, monitor or meter,
+-- and not playing. Definitions, stored params and volumes stay. A proxy
+-- that had a source is marked lost: play makes it anew (PxSource.again),
+-- and so does a reader's rebuild that refers to it.
+
+var _seenFreeAll [Int: Int] = [:];  -- silo -> freeAllCount last seen, in place
+
+fn _syncFreeAll(silo Int) Void {
+    let n = freeAllCount(silo);
+    match (_seenFreeAll[silo]) {
+        some(seen): if (seen == n) { return; }
+        none: {
+            -- first sight of the silo: no proxy of it has nodes yet
+            _seenFreeAll[silo] = n;
+            return;
+        }
+    }
+    _seenFreeAll[silo] = n;
+    for (q : _registry) {
+        if (q.silo == silo) {
+            let s = *q.state;
+            q.state <- ProxyState { ...s, anchor: 0, monitor: 0, src: 0,
+                                    playing: false, tap: 0,
+                                    lost: s.lost || s.src != 0 };
+        }
+    }
+}
+
+fn _sync(p Proxy) Void { _syncFreeAll(p.silo); }
+
+-- A lost proxy's source, made anew from what it was last built as.
+fn _restore(p Proxy) Void {
+    let s = *p.state;
+    if (!s.lost || s.building) { return; }
+    match (_built[p.serial]) {
+        some(b): _defineAsync(p, PxSource.again);
+        none: p.state <- ProxyState { ...s, lost: false };
+    }
+}
+
+---------------------------------------------------------------------------
 -- Silo-wide settings
 
 -- Default crossfade time (seconds) for redefines/play/stop in a silo.
@@ -199,6 +253,7 @@ fn quantClock(clock Int, silo Int = 0) Void {
 -- A proxy carries one signal shape: a count of channels (a row), or any
 -- shape (a Shape or its dims, as ndef([2, 2])). The default is a stereo row.
 fn ndef(shape AsShape = 2, silo Int = 0) Proxy {
+    _syncFreeAll(silo);
     let sh = shape asShape;
     var params [String: Float] = [:];
     let st = &ProxyState {
@@ -207,7 +262,7 @@ fn ndef(shape AsShape = 2, silo Int = 0) Proxy {
         params: params, ctlNames: [String](), initNames: [String](),
         noteNames: [Symbol](),
         noteDefaults: [Float](), fadeTime: -1.0,
-        vol: 1.0, reads: [(Int, Int)](), tap: 0,
+        vol: 1.0, reads: [(Int, Int)](), tap: 0, lost: false,
     };
     let p = Proxy { silo: silo, serial: _takeSerial(), state: st };
     _registry push!(p);
@@ -356,6 +411,7 @@ fn _isRegistered(p Proxy) Bool {
 }
 
 async fn _defineAsync(p Proxy, src PxSource) Result<String, String> {
+    _sync(p);
     -- a freed handle being deliberately redefined re-enters the registry
     if (!(p _isRegistered)) { _registry push!(p); }
     if ((*p.state).building) {
@@ -519,6 +575,8 @@ async fn _swapIn(p Proxy, b PxBuilt) Result<String, String> {
     if (!(p _isRegistered)) {
         return Result<String, String>.ok("abandoned (proxy was freed)");
     }
+    -- "free all nodes" may have run while the source was built
+    _sync(p);
 
     -- Anchors: this proxy's own, then every referenced proxy's.
     if (!(_ensureAnchor(p) await)) {
@@ -532,6 +590,7 @@ async fn _swapIn(p Proxy, b PxBuilt) Result<String, String> {
         if (!(_ensureAnchor(rp) await)) {
             return Result<String, String>.err("referenced proxy's anchor creation failed");
         }
+        rp _restore;                    -- a proxy read here, lost to free all
     }
 
     -- Stored params filtered against the new def's controls and init-only
@@ -572,7 +631,7 @@ async fn _swapIn(p Proxy, b PxBuilt) Result<String, String> {
     _built[p.serial] = b;
     p.state <- ProxyState { ...(*p.state), src: newID, ctlNames: ctls, initNames: b.inits,
                             noteNames: b.noteNames, noteDefaults: b.noteDefaults,
-                            reads: reads };
+                            reads: reads, lost: false };
     if (old != 0) {
         _freeLater(p.silo, old, fade + 0.25 + _quantDelaySecs(d));
     }
@@ -589,7 +648,9 @@ async fn _swapIn(p Proxy, b PxBuilt) Result<String, String> {
 fn play(p Proxy, vol Float = 1.0) Future<Int> = _playAsync(p, vol);
 
 async fn _playAsync(p Proxy, vol Float) Int {
+    _sync(p);
     if (!(_ensureAnchor(p) await)) { return -1; }
+    p _restore;
     let s = *p.state;
     let d = *_siloDefaults(p.silo);
     if (s.playing && s.monitor != 0) {
@@ -619,6 +680,7 @@ async fn _playAsync(p Proxy, vol Float) Int {
 -- Fade this proxy's monitor out of Audio Out. Other playing proxies are
 -- untouched; the monitor node stays for instant replay.
 fn stop(p Proxy) Void {
+    _sync(p);
     let s = *p.state;
     if (!s.playing || s.monitor == 0) { return; }
     let d = *_siloDefaults(p.silo);
@@ -628,6 +690,7 @@ fn stop(p Proxy) Void {
 
 -- Monitor volume, ramped over `fade` seconds.
 fn amp(p Proxy, v Float, fade Float = 0.05) Void {
+    _sync(p);
     let s = *p.state;
     p.state <- ProxyState { ...s, vol: v };
     if (s.monitor == 0) { return; }
@@ -644,6 +707,7 @@ fn amp(p Proxy, v Float, fade Float = 0.05) Void {
 -- An init-only input cannot change on a running node: setting one to a new
 -- value crossfades to a new node of the same def made with it (no build).
 fn set(p Proxy, name String, value Float) Void {
+    _sync(p);
     let s = *p.state;
     let stored = s.params;
     let changed = _differs(stored, name, value);
@@ -683,6 +747,7 @@ fn reshape(p Proxy, chans Int) Future<Int> = _reshapeAsync(p, row(chans max(1)))
 fn reshape(p Proxy, sh Shape) Future<Int> = _reshapeAsync(p, sh);
 
 async fn _reshapeAsync(p Proxy, newShape Shape) Int {
+    _sync(p);
     let s = *p.state;
     if (newShape == s.shape) { return 0; }
     if (s.anchor == 0) {
@@ -752,6 +817,7 @@ async fn _reshapeAsync(p Proxy, newShape Shape) Int {
 fn meter(p Proxy) Future<Int> = _meterAsync(p);
 
 async fn _meterAsync(p Proxy) Int {
+    _sync(p);
     let s = *p.state;
     if (s.tap != 0) { return s.tap; }
     if (!(_ensureAnchor(p) await)) { return 0; }
@@ -768,16 +834,19 @@ async fn _meterAsync(p Proxy) Int {
 }
 
 fn peak(p Proxy) Float {
+    _sync(p);
     let t = (*p.state).tap;
     t == 0 ? 0.0 : tapPeak(t)
 }
 
 fn rms(p Proxy) Float {
+    _sync(p);
     let t = (*p.state).tap;
     t == 0 ? 0.0 : tapRms(t)
 }
 
 fn unmeter(p Proxy) Void {
+    _sync(p);
     let t = (*p.state).tap;
     if (t == 0) { return; }
     begin(); untap(t); go(p.silo);
@@ -790,6 +859,8 @@ fn unmeter(p Proxy) Void {
 -- Fade the source out and free it; the proxy stays (anchor, monitor,
 -- stored params) and can be redefined.
 fn silence(p Proxy) Void {
+    _sync(p);
+    p.state <- ProxyState { ...(*p.state), lost: false };
     let s = *p.state;
     if (s.src == 0) { return; }
     let d = *_siloDefaults(p.silo);
@@ -803,6 +874,7 @@ fn silence(p Proxy) Void {
 -- reference inlet falls back to silence. The handle can be redefined later,
 -- which re-creates its nodes from scratch.
 fn free(p Proxy) Void {
+    _sync(p);
     let s = *p.state;
     let d = *_siloDefaults(p.silo);
     let fade = _fade(p);
@@ -820,7 +892,7 @@ fn free(p Proxy) Void {
     if (s.monitor != 0) { _freeLater(p.silo, s.monitor, margin); }
     if (s.anchor != 0) { _freeLater(p.silo, s.anchor, margin); }
     p.state <- ProxyState { ...(*p.state), src: 0, monitor: 0, anchor: 0,
-                            playing: false, tap: 0 };
+                            playing: false, tap: 0, lost: false };
     _unregister(p);
     _forgetName(p);
 }
@@ -828,6 +900,7 @@ fn free(p Proxy) Void {
 -- Free every registered proxy in the silo -- the recovery for orphaned
 -- proxies whose handles were rebound. Never touches non-proxy nodes.
 fn clearAll(silo Int = 0) Void {
+    _syncFreeAll(silo);
     -- filter first: free() unregisters, so don't iterate _registry itself
     _registry filter(fn(q Proxy) Bool = q.silo == silo) free;
 }
@@ -837,6 +910,7 @@ fn clearAll(silo Int = 0) Void {
 fn endAll(fade Float, silo Int = 0) Future<Void> = _endAllAsync(fade, silo);
 
 async fn _endAllAsync(fade Float, silo Int) Void {
+    _syncFreeAll(silo);
     let d = *_siloDefaults(silo);
     for (q : _registry) {
         let s = *q.state;
@@ -859,6 +933,7 @@ fn _unregister(p Proxy) Void {
 -- Introspection
 
 fn dump(silo Int = 0) String {
+    _syncFreeAll(silo);
     var out = "";
     for (q : _registry) {
         if (q.silo == silo) {
@@ -869,6 +944,7 @@ fn dump(silo Int = 0) String {
                 $ " src=" $ s.src toString
                 $ " monitor=" $ s.monitor toString
                 $ (s.playing ? " playing" : "")
+                $ (s.lost ? " lost" : "")
                 $ "\n";
         }
     }
@@ -951,8 +1027,11 @@ fn _quantDelaySecs(d SiloDefaults) Float {
 }
 
 -- The engine sends no fade-completion event, so freeing a faded-out node is
--- timed client-side. A stale free (node already gone) is a harmless error.
+-- timed client-side. Skipped when "free all nodes" ran in the meantime: the
+-- node is gone already (and ids are never reused).
 async fn _freeLater(silo Int, id Int, secs Float) Void {
+    let count = freeAllCount(silo);
     delayReal(secs) await;
+    if (freeAllCount(silo) != count) { return; }
     bundle() freeNode(id) go(silo);
 }
