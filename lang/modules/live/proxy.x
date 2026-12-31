@@ -24,7 +24,7 @@
 -- graphugens), ready at once with no compile, or any registered def:
 --
 --     drone <- fn() G { sinosc(g([220.0, 220.7])) * 0.2 };
---     verb <- fn() G { drone g combn(0.25, 3.0) * 0.4 };
+--     verb <- fn() G { drone g flanger(0.1, 1.0, 0.7, 1.0) * 0.6 };
 --     drone <- "wobble";            -- a defGraph, library def or defSynth
 --
 -- Topology: each proxy owns a hidden passthrough "anchor" node. The anchor
