@@ -1880,6 +1880,12 @@ seconds first:</p>
 <pre><code><span class="cmt">-- stop cell:</span>
 endAll(<span class="num">2.0</span>) await;
 engineStop();</code></pre>
+<p>The app's &ldquo;free all nodes&rdquo; button (or <code>freeAllNodes</code> in
+a script) stops proxies too: it frees their nodes along with everything else.
+The proxies keep their definitions and stored parameters, and stop playing. Run
+<code>p play</code> to hear one again: it remakes the proxy's last source, and
+the sources of the proxies it reads. Or redefine it with <code>&lt;-</code>,
+which builds it afresh.</p>
 <p>Proxies work unchanged inside an offline render &mdash; the same session code
 writes a WAV under <code>renderNRT</code> (see
 <a href="#render">chapter 9</a>).</p>

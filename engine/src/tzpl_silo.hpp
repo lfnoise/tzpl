@@ -120,6 +120,10 @@ struct Silo
     // per-sample engine did), or a block at a time with them a block late
     // (1, cheaper). Set from any thread; read once per block.
     std::atomic<int> feedbackMode_{0};
+    // Bundles holding freeAllNodes submitted to this silo, counted at
+    // submit: a client that keeps node IDs (the live module) compares it to
+    // the count it last saw, to learn its nodes were freed under it.
+    std::atomic<i64> freeAllCount_{0};
 
     // ---- The current block (RT) ----
     // Commands and tasks are applied in time order. Each runs with now_ set

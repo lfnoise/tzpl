@@ -486,6 +486,9 @@ tzpl_SErr newNode(const char* defName, i64 nodeID, std::span<i64 const> args,
                   std::span<InputValue const> values);
 tzpl_SErr freeNode(i64 nodeID);
 tzpl_SErr freeAllNodes();
+// How many bundles holding freeAllNodes have been submitted to the silo
+// (any thread). -1 for a silo out of range.
+i64 freeAllCount(Engine* e, int silo);
 
 // node connections
 tzpl_SErr connect(PortAddr src, PortAddr dst, f64 xfadeTime = 0., FadeCurve curve = fadeLinear);

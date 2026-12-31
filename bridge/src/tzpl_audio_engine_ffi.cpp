@@ -437,6 +437,14 @@ static void ffi_freeNode(ts::VM& vm, u16 dst, u16, u16 argBase) {
     returnErr(vm, dst, engine::freeNode(nodeID), __func__);
 }
 
+// fn freeAllCount(silo Int) -> Int
+// Bundles holding freeAllNodes submitted to the silo so far (the app's
+// "free all nodes" included); -1 with no engine or no such silo.
+static void ffi_freeAllCount(ts::VM& vm, u16 dst, u16, u16 argBase) {
+    engine::Engine* eng = getEngine(vm);
+    vm.reg(dst).i = eng ? engine::freeAllCount(eng, (int)vm.reg(argBase).i) : -1;
+}
+
 // fn freeAllNodes() -> Int
 static void ffi_freeAllNodes(ts::VM& vm, u16 dst, u16, u16) {
     if (!bridge::currentRenderContext()) {
@@ -2342,6 +2350,7 @@ void registerAudioEngineFFI(ts::Compiler& compiler) {
     }
     reg("freeNode",         Int, {Int},            ffi_freeNode,      true);
     reg("freeAllNodes",     Int, {},               ffi_freeAllNodes,  true);
+    reg("freeAllCount",     Int, {Int},            ffi_freeAllCount,  true);
     reg("channelOffset",    Int, {Int},            ffi_channelOffset, true);
 
     // Buffers (bundled; loadBuffer reads the file at submit on the caller)
