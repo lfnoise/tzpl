@@ -195,10 +195,17 @@ GraphView::GraphView(bridge::AppContext& appCtx)
 }
 
 // Show what the engine currently holds, without echoing it back as a set.
+// Polled with the topology: the status bar's gain, or a script, may change
+// either. Not while the user is dragging the slider or typing its value.
 void GraphView::syncMasterControls() {
     if (!appCtx_.engine) return;
-    masterGainSlider_.setValue(dbFromGain(engine::masterGain(appCtx_.engine)),
-                               juce::dontSendNotification);
+    bool editing = masterGainSlider_.isMouseButtonDown()
+                || masterGainSlider_.getCurrentPopupDisplay() != nullptr
+                || (getCurrentlyFocusedComponent() != nullptr
+                    && masterGainSlider_.isParentOf(getCurrentlyFocusedComponent()));
+    if (!editing)
+        masterGainSlider_.setValue(dbFromGain(engine::masterGain(appCtx_.engine)),
+                                   juce::dontSendNotification);
     limiterButton_.setToggleState(engine::safetyLimiterEnabled(appCtx_.engine),
                                   juce::dontSendNotification);
 }
@@ -241,8 +248,12 @@ void GraphView::visibilityChanged() {
 
 void GraphView::timerCallback(int timerID) {
     if (!isShowing()) return;
-    if (timerID == kTopologyTimer) pollNow();
-    else pollMeters();
+    if (timerID == kTopologyTimer) {
+        pollNow();
+        syncMasterControls();
+    } else {
+        pollMeters();
+    }
 }
 
 void GraphView::pollNow() {
