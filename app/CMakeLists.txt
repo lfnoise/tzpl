@@ -451,6 +451,11 @@ if(TZPL_BUILD_APP_JUCE)
                 "$<TARGET_BUNDLE_DIR:tzpl_app_juce>/Contents/Resources/Notebook-Icon.icns"
             COMMENT "Rebuilding Icon.icns + Notebook-Icon.icns with all representations"
         )
+        # A POST_BUILD step runs only when the app relinks: relink when an
+        # icon changes, or a new icon never reaches the bundle.
+        set_property(TARGET tzpl_app_juce APPEND PROPERTY LINK_DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/Tzopilotl-Icon.png"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Tzopilotl-Notebook-Icon.png")
     endif()
 
     # The bundle goes at the root of the distribution folder, next to
