@@ -197,12 +197,18 @@ GraphView::GraphView(bridge::AppContext& appCtx)
 // Show what the engine currently holds, without echoing it back as a set.
 // Polled with the topology: the status bar's gain, or a script, may change
 // either. Not while the user is dragging the slider or typing its value.
+// Typing means a text editor inside the slider has the focus: focus alone
+// is not enough, because a click on the slider gives it to the slider's
+// value box (an editable Label, so focusable) and it stays there after the
+// drag, which would lock the slider out of every later sync.
 void GraphView::syncMasterControls() {
     if (!appCtx_.engine) return;
-    bool editing = masterGainSlider_.isMouseButtonDown()
+    auto* focused = getCurrentlyFocusedComponent();
+    bool typing = dynamic_cast<juce::TextEditor*>(focused) != nullptr
+               && masterGainSlider_.isParentOf(focused);
+    bool editing = masterGainSlider_.isMouseButtonDown(true)
                 || masterGainSlider_.getCurrentPopupDisplay() != nullptr
-                || (getCurrentlyFocusedComponent() != nullptr
-                    && masterGainSlider_.isParentOf(getCurrentlyFocusedComponent()));
+                || typing;
     if (!editing)
         masterGainSlider_.setValue(dbFromGain(engine::masterGain(appCtx_.engine)),
                                    juce::dontSendNotification);
